@@ -24,7 +24,7 @@ Every number here is in a result file under `loadtest/results/`, named next to i
 
 No request failed in either step. The 300 step looks like the 2026-12-14 ones. The 200 step has a tail I cannot explain: p99 528 ms and slowest 1,235 ms through the gateway, and `gateway_ms` p99 of 29 ms, against at most 1 ms in every other step in these files at 300 or below. The direct run just before it also had a tail (p99 82 ms, slowest 361 ms), so some of it came from the machine. It was the first step after the run started and I did not repeat it. I ran 400 and 500 afterwards, below.
 
-I ran 400 and 500 later that morning with `loadtest/run.sh "400 500" 30s`, file `20261215-083308.jsonl` (AC power, nothing else running, current code):
+I ran 400 and 500 later that morning with `loadtest/run.sh "400 500" 30s`, file `20261215-083308.jsonl` (current code; I ran it on AC power with nothing else running, which the file does not record):
 
 | Requests/s | Requests through gateway | 200 / 429 / 503 | Not started by k6 | Direct p50 / p99 (ms) | Through gateway p50 / p99 (ms) | gateway_ms p50 / p99 | Usage rows / 200s |
 |---|---|---|---|---|---|---|---|
@@ -55,7 +55,7 @@ What the table shows:
 
 - Up to 300 requests per second every request succeeded in every 2026-12-14 run, `gateway_ms` was at most 1 ms at p99, and the p50 through the gateway was 1.2 to 2.2 ms above the direct p50. That meets the latency and throughput targets in REQUIREMENTS.md for those runs.
 - The p99 through the gateway at 50 and 100 requests per second (38.0 and 41.4 ms) is 9 and 17 ms above the direct p99, while `gateway_ms` stayed at 1 ms. So the extra time is outside the part the gateway times itself (uvicorn, sending the response, the hop to the mock inside Docker, or the laptop). I have not found which. It is unexplained.
-- At 400 requests per second the single process fell behind in both 2026-12-14 evening runs: p50 is still normal but p99 is about 7 seconds and k6 could not start 730 to 837 requests. The gateway container's CPU, sampled with `docker stats` every few seconds during the second run (`docker-stats-20261214-210028.txt`), was between 45% and 50% of one core during the 300 step and climbed from 61% to 100% during the 400 step. It kept up once at 400 in the side-by-side check below, so one process tops out around 400 on this laptop. The first run of that day, on the earlier build, had 400 clean (`20261214-144436.jsonl`), so the 400 result is not stable.
+- At 400 requests per second the single process fell behind in both 2026-12-14 evening runs: p50 is still normal but p99 is about 7 seconds and k6 could not start 730 to 837 requests. The gateway container's CPU, sampled with `docker stats` every few seconds during the second run (`docker-stats-20261214-210028.txt`), was between 45% and 50% of one core during the 300 step and climbed from 61% to 100% during the 400 step. It kept up once at 400 in the side-by-side check below, so 400 is mixed on this laptop: the 2026-12-14 runs were clean once and bad twice (plus one clean and one bad in the side-by-side check). The first run of that day, on the earlier build, had 400 clean (`20261214-144436.jsonl`), so the 400 result is not stable.
 - At 500 it is overloaded. 706 requests got 503 and 688 usage rows were lost; both are explained under "What overload looked like" below.
 - More throughput would need more uvicorn workers or more gateway containers. Limits and usage already live in Redis and Postgres, so copies share them; health and breaker state would not be shared.
 
@@ -72,7 +72,7 @@ To check whether the limiter changes caused that, I built the old commit (262d60
 | old (262d609) | 2 | 24.4 / 7,972 | 863 | 0 |
 | current | 2 | 23.0 / 28.8 | 0 | 0 |
 
-The old build did no better than the current one, so the drop is not from the code changes. Something about the laptop was different in the evening. The current build also passed 400 cleanly once here, so 400 is right at the edge. I do not know what changed on the machine: `pmset -g therm` had recorded no thermal or CPU speed warning. One guess I could not check is that macOS put the Docker VM's busy thread on an efficiency core.
+The old build did no better than the current one, so the drop is not from the code changes. Something about the laptop was different in the evening. The current build also passed 400 cleanly once here, so 400 gave mixed results that day. On 2026-12-15 one 400 run on the current code was clean and 500 broke. I do not know what changed on the machine: `pmset -g therm` had recorded no thermal or CPU speed warning. One guess I could not check is that macOS put the Docker VM's busy thread on an efficiency core.
 
 ### What overload looked like
 
