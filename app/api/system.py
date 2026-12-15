@@ -1,0 +1,63 @@
+import asyncio
+import hmac
+import logging
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST
+
+from app.errors import GatewayError
+
+router = APIRouter()
+log = logging.getLogger(__name__)
+CHECK_TIMEOUT_S = 2
+
+
+async def check_postgres(request: Request) -> None:
+    async with request.app.state.db.acquire() as conn:
+        await conn.fetchval("select 1")
+
+
+@router.get("/health")
+async def health() -> dict:
+    return {"status": "ok"}
+
+
+@router.get("/ready")
+async def ready(request: Request) -> JSONResponse:
+    checks = {"redis": request.app.state.redis.ping(), "postgres": check_postgres(request)}
+    failed = []
+    for name, check in checks.items():
+        try:
+            await asyncio.wait_for(check, CHECK_TIMEOUT_S)
+        except Exception as exc:
+            log.warning("readiness check failed", extra={"check": name, "reason": repr(exc)})
+            failed.append(name)
+    if failed:
+        return JSONResponse({"status": "unavailable", "failed": failed}, status_code=503)
+    return JSONResponse({"status": "ready"})
+
+
+@router.get("/v1/status")
+async def provider_states(request: Request) -> dict:
+    status = request.app.state.provider_status
+    return {
+        "providers": [
+            {
+                "name": name,
+                "healthy": status.usable(name),
+                "last_seen": status.health[name].last_seen,
+            }
+            for name in request.app.state.providers.providers
+        ]
+    }
+
+
+@router.get("/metrics")
+async def metrics(request: Request) -> Response:
+    token = request.app.state.settings.metrics_token
+    if token:
+        sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        if not hmac.compare_digest(sent.encode(), token.encode()):
+            raise GatewayError(401, "invalid_api_key", "metrics token required")
+    return Response(request.app.state.metrics.render(), media_type=CONTENT_TYPE_LATEST)
