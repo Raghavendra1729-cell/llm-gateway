@@ -174,6 +174,18 @@ async def test_revoke_is_503_when_the_revoked_marker_cannot_be_written(make_gate
     assert active is False
 
 
+@pytest.mark.parametrize("change", [{"rpm_limit": 1}, {"active": True}])
+async def test_change_to_an_active_key_is_503_when_the_cached_copy_cannot_be_dropped(
+    make_gateway, mock, change
+):
+    gw = make_gateway(mock.url, redis_url="redis://127.0.0.1:1/0")
+    created = await create_key(gw)
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        r = await client.patch(f"{gw.url}/admin/keys/{created['id']}", json=change, headers=ADMIN)
+    assert r.status_code == 503
+    assert r.json()["error"]["code"] == "cache_unavailable"
+
+
 async def test_limits_above_the_int4_column_are_400_not_500(gateway):
     created = await create_key(gateway)
     too_big = 2**31

@@ -111,7 +111,7 @@ The `key:` name is HMAC-SHA256 of the sha256 of the key, with the secret `KEY_CA
 
 ### Keys
 
-A key is `gw_` plus a random string. Only its sha256 is stored, plus a 10 character prefix for display. The full key is shown once. PATCH removes the cached record, or writes a `revoked` tombstone when the key is now inactive, so changes apply at once. Lookups fill the cache with `SET NX`, so they never overwrite a tombstone.
+A key is `gw_` plus a random string. Only its sha256 is stored, plus a 10 character prefix for display. The full key is shown once. PATCH removes the cached record, or writes a `revoked` tombstone when the key is now inactive, so changes apply at once; when Redis cannot be reached the PATCH answers 503 `cache_unavailable` instead of 200, because the old cached record would live on. Lookups fill the cache with `SET NX`, so they never overwrite a tombstone. A token that does not have the issued shape is a 401 before Redis or Postgres is asked, and a well-shaped key Postgres does not know is remembered as `unknown` for 10 seconds.
 
 ### Admission and settle
 

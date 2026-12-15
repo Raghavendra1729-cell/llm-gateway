@@ -138,11 +138,10 @@ async def invalidate(redis: Redis, key_hash: str, active: bool, ttl: int, secret
             await redis.set(name, REVOKED, ex=ttl)
     except (RedisError, OSError) as exc:
         log.warning("could not update cached key record")
-        if not active:
-            # Postgres says revoked, but a cached copy could keep the key working for `ttl`.
-            raise GatewayError(
-                503,
-                "cache_unavailable",
-                "the key is revoked in the database but the cache could not be updated; retry",
-                {"Retry-After": "5"},
-            ) from exc
+        # Postgres has the change, but the cached copy would keep the old one alive for `ttl`.
+        raise GatewayError(
+            503,
+            "cache_unavailable",
+            "the change is saved in the database but the cache could not be updated; retry",
+            {"Retry-After": "5"},
+        ) from exc

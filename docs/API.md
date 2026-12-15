@@ -62,7 +62,7 @@ When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 20
 | 503 | `no_provider_available` | none usable for the alias (down, disabled, breaker open, unconfigured); `Retry-After`; costs no quota |
 | 503 | `usage_backlog_full` | unwritten usage rows plus requests in flight reached `USAGE_BUFFER_MAX` |
 | 503 | `budget_unavailable`, `limiter_unavailable` | Redis lost the budget and Postgres cannot rebuild it / Redis did not answer in time (`Retry-After`) |
-| 503 | `cache_unavailable` | turning a key off: saved in Postgres, but the revoked marker could not be written to Redis; retry |
+| 503 | `cache_unavailable` | changing a key: saved in Postgres, but the cached copy in Redis could not be dropped or marked revoked; retry |
 | 503 | `auth_unavailable` | key not cached and Postgres cannot be read; `Retry-After` |
 | 504 | `upstream_timeout` | no answer in time and nothing left to try |
 
