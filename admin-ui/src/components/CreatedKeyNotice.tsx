@@ -8,7 +8,10 @@ export function CreatedKeyNotice({ created, onDismiss }: { created: CreatedKey; 
   const [copyState, setCopyState] = useState<CopyState>("idle");
   const box = useRef<HTMLDivElement>(null);
 
-  useEffect(() => box.current?.scrollIntoView?.({ block: "nearest" }), []);
+  useEffect(() => {
+    // Chrome's scrollIntoView returns a promise, and React would call a returned value as cleanup.
+    void box.current?.scrollIntoView?.({ block: "nearest" });
+  }, []);
 
   async function copy() {
     try {

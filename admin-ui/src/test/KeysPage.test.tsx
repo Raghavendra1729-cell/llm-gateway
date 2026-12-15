@@ -26,6 +26,9 @@ it("shows the new key once with a warning and removes it on dismiss", async () =
   vi.stubGlobal("fetch", vi.fn().mockImplementation(async (_url: string, init?: RequestInit) =>
     init?.method === "POST" ? json(created, 201) : json([]),
   ));
+  // Chrome's scrollIntoView returns a promise; the notice must not hand it to React as an effect cleanup.
+  const scrollIntoView = vi.fn().mockReturnValue(Promise.resolve());
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
   renderPage(<KeysPage />);
   await userEvent.type(await screen.findByLabelText("Name"), "diablo");
   await userEvent.click(screen.getByRole("button", { name: "New key" }));
@@ -35,6 +38,8 @@ it("shows the new key once with a warning and removes it on dismiss", async () =
 
   await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   expect(screen.queryByText("gw_abcd_FULLSECRETVALUE")).not.toBeInTheDocument();
+  expect(scrollIntoView).toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "New key" })).toBeInTheDocument();
 });
 
 it("rejects a limit below 1 without calling the API", async () => {
