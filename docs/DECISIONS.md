@@ -102,7 +102,7 @@ Each entry: what I chose, the main alternative I rejected, and why. Limits I acc
 - **Choice:** Clients ask for an alias; `providers.yaml` maps it. `main` = hf then sasta, `small` = sasta then hf, `mock` = mock then mock-b (tests and demos). A provider with an empty `api_key_env` is skipped. With no usable real provider the caller gets 503 `no_provider_available`.
 - **Rejected:** The mock inside `main`/`small` (a demo could look real).
 - **Why:** I can change providers without touching Diablo.
-- **Limit:** Diablo sends `main` for its chat turns and `small` for one short email-cleanup call, so once `HF_TOKEN` is set every chat turn tries Hugging Face first and spends credit. The HF path has never returned a real answer (no token); it is tested against a local stand-in. Different providers give different models.
+- **Limit:** Diablo sends `main` for its chat turns and `small` for one short email-cleanup call, so once `HF_TOKEN` is set every chat turn tries Hugging Face first and spends credit. The automated tests only reach a local stand-in for Hugging Face; the real answers so far are Diablo's `main` requests in the request log of 2026-12-15. Different providers give different models.
 
 ## D19. I removed the response cache
 - **Choice:** No cache (header, `CACHE_TTL_S`, metric, `cache_hit` column gone).
@@ -151,7 +151,7 @@ Each entry: what I chose, the main alternative I rejected, and why. Limits I acc
 ## D27. Dashboard: confirm what stops traffic, keep filters in the URL
 - **Choice:** Disabling a key or a provider asks once, inline, and says what will happen; enabling does not ask. Request filters, the refusal reason and the key search live in the query string, so a reload or a shared link keeps them; the admin key never goes there. Every time on the page uses one format: the time alone for today, with the day otherwise, local time, and the full date with the time zone on hover. Keys are listed newest first, so a new key lands at the top and is marked.
 - **Rejected:** `window.confirm` (cannot be styled or tested, and it blocks the page). A separate page for a new key.
-- **Why:** A mis-click on a production key stops a caller at once. Filters lost on reload were the most common annoyance in the browser test.
+- **Why:** A mis-click on a production key stops a caller at once. A reload logs me out (D26), so without the query string every reload would also lose the filters.
 - **Limit:** The key search runs in the browser over the whole list, which is fine for tens of keys.
 
 ## Limits I accept
@@ -164,5 +164,5 @@ Each entry: what I chose, the main alternative I rejected, and why. Limits I acc
 - Rows in memory and refusal counters die with the process (D14, D15).
 - Everything is per process (D22).
 - No cap on open streams per key.
-- HF path never tested against the real service (D18).
+- No automated test reaches the real Hugging Face service (D18).
 - Anyone sharing my address can lock me out of the dashboard for up to 10 minutes (D26).

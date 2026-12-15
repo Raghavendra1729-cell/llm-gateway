@@ -75,6 +75,6 @@ Checked by hand on 2026-12-15: a request with `response_format` to `small` skips
 ## Not tested
 
 - The CI workflow has not run, because the repo has never been pushed. I ran Trivy locally instead (above).
-- The dashboard has passed its unit tests but I have not clicked through it in a browser.
-- The automated tests use stand-ins for Sasta Ollama and Hugging Face. I sent a few requests to the real Sasta by hand through the gateway (`load-test.md`, shutdown section). Hugging Face has never been reached.
+- The dashboard has unit tests and a build check. There is no automated browser test; the screenshots in the README are from the running dashboard.
+- The automated tests use stand-ins for Sasta Ollama and Hugging Face. I sent a few requests to the real Sasta by hand through the gateway (`load-test.md`, shutdown section). No test reaches Hugging Face; the request log of 2026-12-15 has Diablo's `main` requests answered by `hf` after I put a token in `.env`.
 - Nothing has been deployed, so the deploy steps in the runbook are unchecked.

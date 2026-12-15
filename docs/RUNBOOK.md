@@ -104,17 +104,17 @@ Nothing is deployed. What exists and has been run locally: the Dockerfile and th
 For a real host I would use one small VM running this same Compose file plus Caddy in front for HTTPS:
 
 1. Create the VM (I want to do this with Terraform; not written yet). Open ports 80 and 443, and 22 from my IP only. Postgres and Redis stay on the Compose network and are not published to the host.
-2. Copy `docker-compose.yml` and a `.env` (mode 600) with `ADMIN_KEY`, `METRICS_TOKEN`, `HF_TOKEN` and a strong Postgres password. Remove the `ports:` lines for Postgres, Redis and the mocks. Set `KEY_CACHE_SECRET` if more than one gateway process will run.
+2. Copy `docker-compose.yml`, `docker-compose.prod.yml` and a `.env` (mode 600) with `ADMIN_KEY`, `METRICS_TOKEN`, `HF_TOKEN`, `POSTGRES_PASSWORD` and `REDIS_PASSWORD`. Set `KEY_CACHE_SECRET` if more than one gateway process will run.
 3. Put Caddy in front. It gets a certificate on its own, and this Caddyfile keeps `/metrics` off the internet while passing `/v1`, `/admin` and `/dashboard` (the dashboard is meant to be reached from anywhere; see "Deploying with the dashboard"):
 
        gateway.example.com {
            respond /metrics 404
            reverse_proxy gateway:8100
        }
-4. `docker compose pull && docker compose up -d`, then the smoke test: `curl https://<host>/ready` and one request on the `mock` alias.
-5. Roll back by setting the previous image tag and running `docker compose up -d` again.
+4. `docker compose -f docker-compose.yml -f docker-compose.prod.yml pull`, then the same with `up -d`, then the smoke test: `curl https://<host>/ready` and one request on the `mock` alias (the mocks only start with `--profile mocks`).
+5. Roll back by setting the previous image tag and running the same `up -d` again.
 
-Steps 2 and 4 use `docker-compose.prod.yml` on top of the local file: `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`. It refuses to start until `.env` has `POSTGRES_PASSWORD` and `REDIS_PASSWORD` (letters and digits only, they are put into the connection URLs), publishes no port on the host, so no `ports:` line has to be removed by hand, drops the `host.docker.internal` entry, and leaves the mocks out; add `--profile mocks` for the smoke test on the `mock` alias. Postgres only reads its password when the data volume is first created, so set it before the first start. Checked with `docker compose config` only, not on a host.
+`docker-compose.prod.yml` goes on top of the local file. It refuses to start until `.env` has `POSTGRES_PASSWORD` and `REDIS_PASSWORD` (letters and digits only, they are put into the connection URLs), publishes no port on the host, so no `ports:` line has to be removed by hand, drops the `host.docker.internal` entry, and leaves the mocks out. Postgres only reads its password when the data volume is first created, so set it before the first start. Checked with `docker compose config` only, not on a host.
 
 ## Deploying with the dashboard
 
@@ -129,7 +129,7 @@ The dashboard has one login: the `ADMIN_KEY`. To put it on a public host:
 3. Set `TRUST_X_FORWARDED_FOR=true`, because failed logins are limited per client address and behind Caddy every request comes from Caddy's address: with it off, all visitors share one bucket and anyone can lock the dashboard. Leave it `false` when nothing sits in front: then the header is ignored, otherwise any caller could send a new address with every guess. Caddy replaces the header with the address it saw, and the gateway reads only the last entry.
 4. After `docker compose up -d`, check `docker compose logs gateway | grep "admin API"` says `admin API on` with `trust_x_forwarded_for` as expected.
 
-After 10 wrong keys from one address, every admin call from it gets 429, even with the right key, until attempts refill (one per minute, so at most 10 minutes after the wrong keys stop). The dashboard shows how long to wait. This is a trade-off I accept: someone on the same network as me can lock me out for that long. The long random key is what really protects the dashboard; the limit is a second layer. If I am locked out and cannot wait: `docker compose exec redis redis-cli del rl:admin:<my address>`. To keep the dashboard off the internet entirely, add `@admin path /admin* /dashboard*` and `respond @admin 404` for every address except mine (`not remote_ip <my ip>`) to the Caddyfile; I do not, because I log in from different networks.
+After 10 wrong keys from one address, every admin call from it gets 429, even with the right key, until attempts refill (one per minute, so at most 10 minutes after the wrong keys stop). The dashboard shows how long to wait. This is a trade-off I accept: someone on the same network as me can lock me out for that long. The long random key is what really protects the dashboard; the limit is a second layer. If I am locked out and cannot wait: `docker compose exec redis redis-cli del rl:admin:<my address>`. When `REDIS_PASSWORD` is set, Redis refuses that without the password: `docker compose exec redis redis-cli -a <password> del rl:admin:<my address>`. To keep the dashboard off the internet entirely, add `@admin path /admin* /dashboard*` and `respond @admin 404` for every address except mine (`not remote_ip <my ip>`) to the Caddyfile; I do not, because I log in from different networks.
 
 ## When something breaks
 
@@ -142,7 +142,7 @@ After 10 wrong keys from one address, every admin call from it gets 429, even wi
 | HF budget used up | Clients of that key get 429 `budget_exceeded` until UTC midnight. Raise the key's `daily_tokens` with `PATCH /admin/keys/<id>` only if the spend is expected. |
 | A gateway key leaked | `PATCH /admin/keys/<id>` with `{"active": false}`. It stops working at once (see the key revocation decision). |
 | Admin key leaked | Change `ADMIN_KEY` in `.env` and `docker compose up -d gateway`. The old one stops working on restart. |
-| Dashboard says too many attempts | 10 wrong admin keys came from this address. Wait the time it shows, or `redis-cli del rl:admin:<address>`. If nobody here typed a wrong key, someone at this address (or, with `TRUST_X_FORWARDED_FOR` off behind a proxy, anyone) is guessing. `docker compose logs gateway | grep "admin action"` shows what was changed and from where. |
+| Dashboard says too many attempts | 10 wrong admin keys came from this address. Wait the time it shows, or `docker compose exec redis redis-cli del rl:admin:<address>` (with `-a <password>` after `redis-cli` when `REDIS_PASSWORD` is set). If nobody here typed a wrong key, someone at this address (or, with `TRUST_X_FORWARDED_FOR` off behind a proxy, anyone) is guessing. `docker compose logs gateway | grep "admin action"` shows what was changed and from where. |
 | HF answers 401, 402 or 403 | The token is wrong or the account is out of credit. Requests fail over to the next provider and `hf` stays down until I enable it again, because a good health ping does not bring it back. Fix the token or the credit, then `POST /admin/providers/hf/enable` (or restart the gateway after changing the token). |
 | 503 `usage_backlog_full` with Postgres up | The gateway is overloaded, or a slot leaked. `/metrics`: `gateway_usage_slots_held` should drop to 0 when no requests are running; if it stays above 0, restart the gateway and write down what happened. |
 | HF token leaked | Revoke it on Hugging Face, put the new one in `.env`, `docker compose up -d gateway`. |
