@@ -1,0 +1,9 @@
+{"target":"direct","rate":300,"duration":"30s","requests":9001,"failed_rate":0,"dropped":0,"p50_ms":21.739,"p90_ms":22.267,"p99_ms":24.106,"max_ms":58.576,"status":{"200":9001,"429":0,"503":0,"other":0}}
+{"target":"gateway","rate":300,"duration":"30s","requests":9001,"failed_rate":0,"dropped":0,"p50_ms":22.946,"p90_ms":23.494,"p99_ms":26.049,"max_ms":73.253,"status":{"200":9001,"429":0,"503":0,"other":0}}
+{"target" : "gateway_ms", "rate" : 300, "rows" : 9001, "p50_ms" : 0, "p99_ms" : 1}
+{"target":"direct","rate":400,"duration":"30s","requests":12000,"failed_rate":0,"dropped":0,"p50_ms":21.586,"p90_ms":21.999,"p99_ms":22.26301,"max_ms":33.313,"status":{"200":12000,"429":0,"503":0,"other":0}}
+{"target":"gateway","rate":400,"duration":"30s","requests":11271,"failed_rate":0,"dropped":730,"p50_ms":24.613,"p90_ms":2694.828,"p99_ms":6997.051099999997,"max_ms":11988.416,"status":{"200":11271,"429":0,"503":0,"other":0}}
+{"target" : "gateway_ms", "rate" : 400, "rows" : 11271, "p50_ms" : 1, "p99_ms" : 1043}
+{"target":"direct","rate":500,"duration":"30s","requests":15001,"failed_rate":0,"dropped":0,"p50_ms":21.553,"p90_ms":21.95,"p99_ms":22.281,"max_ms":35.807,"status":{"200":15001,"429":0,"503":0,"other":0}}
+{"target":"gateway","rate":500,"duration":"30s","requests":11972,"failed_rate":0.05897093217507517,"dropped":3029,"p50_ms":1982.693,"p90_ms":8143.256600000001,"p99_ms":13332.658829999998,"max_ms":15631.055,"status":{"200":11266,"429":0,"503":706,"other":0}}
+{"target" : "gateway_ms", "rate" : 500, "rows" : 10578, "p50_ms" : 28, "p99_ms" : 2377.6899999999996}

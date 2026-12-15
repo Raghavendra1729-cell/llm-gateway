@@ -1,0 +1,119 @@
+# Load and failure tests
+
+Every number here is in a result file under `loadtest/results/`, named next to it. There are two sets of runs. The newest is from the morning of 2026-12-15, on the current code (`20261215-054923.jsonl`, `failure-20261215-055137.jsonl`, `shutdown-20261215-055528.txt`). The older ones are from 2026-12-14, before the response cache was removed and the refusal counters and default `max_tokens` were added. I have not re-run the older steps (400 and 500 requests per second, the comparison with the old build) on the current code, so those rows describe the code of that day.
+
+## Setup
+
+- Machine: Apple M2 (4 performance and 4 efficiency cores), 16 GB, macOS 27.2, plugged in. Docker Desktop VM with 8 CPUs and 7.7 GB.
+- Everything ran on this one laptop at the same time: k6 on the Mac, and Postgres, Redis, the two mock providers and the gateway (one uvicorn process) in Compose. On 2026-12-14 other apps (editor, browser) were open and three idle dev servers from my other projects were running; the 2026-12-15 runs were on AC power with nothing else running. So the numbers say how one gateway process behaves next to its load generator on a laptop, not what it would do on a server.
+- Request: non-streaming, alias `mock`, a short prompt, `max_tokens` 16. The mock answers after a fixed 20 ms (`MOCK_LATENCY_MS=20`, the script's default).
+- Each step is 30 seconds at a constant arrival rate. Every rate is run twice: straight at the mock, then through the gateway. The difference is what the gateway adds.
+- The gateway also writes `gateway_ms` on every usage row: the time spent inside the gateway, not waiting on the provider. It is stored in whole milliseconds, so 0 means under 1 ms.
+- Commands: `loadtest/run.sh` (the default rates 50, 100, 200, 400) and `loadtest/run.sh "300 400 500" 30s` on 2026-12-14; `loadtest/run.sh "200 300" 30s` on 2026-12-15.
+
+## Results
+
+### 2026-12-15, current code
+
+`loadtest/run.sh "200 300" 30s`, file `20261215-054923.jsonl`:
+
+| Requests/s | Direct p50 / p99 (ms) | Through gateway p50 / p99 (ms) | gateway_ms p50 / p99 | Answered 200 | Not started by k6 |
+|---|---|---|---|---|---|
+| 200 | 21.6 / 82.2 | 23.1 / 527.9 | 0 / 29 | 6,000 of 6,000 | 0 |
+| 300 | 21.6 / 22.5 | 22.9 / 25.2 | 0 / 1 | 9,001 of 9,001 | 0 |
+
+No request failed in either step. The 300 step looks like the 2026-12-14 ones. The 200 step has a tail I cannot explain: p99 528 ms and slowest 1,235 ms through the gateway, and `gateway_ms` p99 of 29 ms, against at most 1 ms in every other step in these files at 300 or below. The direct run just before it also had a tail (p99 82 ms, slowest 361 ms), so some of it came from the machine. It was the first step after the run started and I did not repeat it. I did not run 400 or 500 on 2026-12-15.
+
+### 2026-12-14
+
+| Requests/s | Direct p50 / p99 (ms) | Through gateway p50 / p99 (ms) | gateway_ms p50 / p99 | Failed | Not started by k6 | File |
+|---|---|---|---|---|---|---|
+| 50 | 23.5 / 29.2 | 25.7 / 38.0 | 0 / 1 | 0 | 0 | `20261214-205505.jsonl` |
+| 100 | 22.0 / 24.3 | 23.8 / 41.4 | 0 / 1 | 0 | 0 | `20261214-205505.jsonl` |
+| 200 | 21.8 / 30.6 | 23.0 / 31.1 | 0 / 1 | 0 | 0 | `20261214-205505.jsonl` |
+| 300 | 21.7 / 24.1 | 22.9 / 26.0 | 0 / 1 | 0 | 0 | `20261214-210028.jsonl` |
+| 400 | 21.7 / 32.2 | 24.4 / 6,957 | 0 / 698 | 0 | 837 | `20261214-205505.jsonl` |
+| 400 | 21.6 / 22.3 | 24.6 / 6,997 | 1 / 1,043 | 0 | 730 | `20261214-210028.jsonl` |
+| 500 | 21.6 / 22.3 | 1,983 / 13,333 | 28 / 2,378 | 706 (503) | 3,029 | `20261214-210028.jsonl` |
+
+Files are in `loadtest/results/`. "Not started" means k6 had no free virtual user left, because the earlier requests were still waiting. Those requests never reached the gateway.
+
+What the table shows:
+
+- Up to 300 requests per second every request succeeded in every 2026-12-14 run, `gateway_ms` was at most 1 ms at p99, and the p50 through the gateway was 1.2 to 2.2 ms above the direct p50. That meets the latency and throughput targets in REQUIREMENTS.md for those runs.
+- The p99 through the gateway at 50 and 100 requests per second (38.0 and 41.4 ms) is 9 and 17 ms above the direct p99, while `gateway_ms` stayed at 1 ms. So the extra time is outside the part the gateway times itself (uvicorn, sending the response, the hop to the mock inside Docker, or the laptop). I have not found which. It is unexplained.
+- At 400 requests per second the single process falls behind in both runs: p50 is still normal but p99 is about 7 seconds and k6 could not start 730 to 837 requests. The gateway container's CPU, sampled with `docker stats` every few seconds during the second run (`docker-stats-20261214-210028.txt`), was between 45% and 50% of one core during the 300 step and climbed from 61% to 100% during the 400 step. It kept up once at 400 in the side-by-side check below, so one process tops out around 400 on this laptop. The first run of that day, on the earlier build, had 400 clean (`20261214-144436.jsonl`), so the 400 result is not stable.
+- At 500 it is overloaded. 706 requests got 503 and 688 usage rows were lost; both are explained under "What overload looked like" below.
+- More throughput would need more uvicorn workers or more gateway containers. Limits and usage already live in Redis and Postgres, so copies share them; health and breaker state would not be shared.
+
+### Compared with the first run of the day
+
+The first load test, around 14:44 on 2026-12-14 on the build from before the limiter changes, had every request succeed at 400 requests per second (p99 26.3 ms) and a p99 of 712 ms at 500 (`20261214-144436.jsonl`, `20261214-145030.jsonl`). So the evening numbers are worse.
+
+To check whether the limiter changes caused that, I built the old commit (262d609) as a second container next to the current one, on the same Postgres, Redis and mock, and ran 400 requests per second against each in turn, twice (`ab-20261214-210425.jsonl`):
+
+| Build | Round | p50 / p99 (ms) | Not started by k6 | 503 |
+|---|---|---|---|---|
+| old (262d609) | 1 | 740 / 12,582 | 1,761 | 68 |
+| current | 1 | 23.7 / 2,391 | 75 | 0 |
+| old (262d609) | 2 | 24.4 / 7,972 | 863 | 0 |
+| current | 2 | 23.0 / 28.8 | 0 | 0 |
+
+The old build did no better than the current one, so the drop is not from the code changes. Something about the laptop was different in the evening. The current build also passed 400 cleanly once here, so 400 is right at the edge. I do not know what changed on the machine: `pmset -g therm` had recorded no thermal or CPU speed warning. One guess I could not check is that macOS put the Docker VM's busy thread on an efficiency core.
+
+### What overload looked like
+
+At 500 requests per second the gateway logged two things besides slow answers:
+
+- 688 times `usage queue full, row dropped`. The gateway made 11,266 successful answers but wrote 10,578 usage rows. The queue is checked before a request is admitted (503 `usage_backlog_full` when it is full), but requests that were already admitted and finish while the queue is full lose their row. This is in `incidents.md`.
+- A few Redis errors classed as "unsure" (a `ConnectionError`, most likely no free connection in the 100-connection pool while the event loop was too busy). Each one makes the limiter answer 503 `limiter_unavailable` for 5 seconds (see the Redis down decision).
+
+k6 counts 503s but not their error codes, so I cannot say how the 706 split between `usage_backlog_full` and `limiter_unavailable`.
+
+The Redis errors follow the Redis down decision as written: an error that does not show a refused connection is "unsure", so I left that alone.
+
+After the usage slot change I ran the 500 step again (`20261214-213905.jsonl`): 7,304 answers with 200, 7,304 usage rows, 7,096 requests got 503 and 601 were not started by k6. The gateway's own time on the rows was p50 19 ms and p99 44 ms, against 28 ms and 2,378 ms before, because requests past the queue size are refused at once instead of waiting.
+
+## Failure runs
+
+`loadtest/failure.sh` sends 50 requests per second to the `mock` alias (mock first, then mock-b) for 30 seconds and breaks one thing 10 seconds in. Before each run it restarts the gateway and resets the mocks, so breaker state does not carry over. The mocks add no latency. "Not started" is k6's `dropped_iterations`: a request k6 was due to send but had no free virtual user for, so it was never sent.
+
+### 2026-12-15, current code (`failure-20261215-055137.jsonl`)
+
+| What broke | Requests sent | 200 | 429 | 503 | Not started | Usage rows |
+|---|---|---|---|---|---|---|
+| `mock` container killed | 1,501 | 1,501 | 0 | 0 | 0 | 1,501, all `ok`: 504 mock, 997 mock-b |
+| `mock` hangs (accepts, never answers) | 1,274 | 1,274 | 0 | 0 | 226 | 1,274, all `ok`: 500 mock, 774 mock-b |
+| Redis stopped | 1,501 | 521 | 724 | 256 | 0 | 521, all `ok` (mock) |
+| Postgres stopped | 1,500 | 1,500 | 0 | 0 | 0 | 1,500, all `ok` (mock) |
+
+What each row means, from the code:
+
+- Killed provider: a refused connection happens before any byte reaches the client, so the router tries the next provider. No request was lost. The slowest request took 3.0 s (`max_ms` 3010). That is the 3 s connect timeout (`connect=3` in `app/clients/provider.py`), not a refusal: it waited out the connect against the killed container and then failed over. p99 was 7.6 ms.
+- Hung provider: no request got an error, but 226 of the 1,500 that were due were never sent. The mock has `timeout_s: 10` in `providers.yaml`, and a non-streaming call has no first-token deadline, so every request that reached `mock` after it hung waited 10 s (p90 10,009 ms) before failing over to mock-b. The 226 were requests k6 could not start while those were waiting. I allowed 1,000 virtual users and did not find out why that was not enough. A likely cause, which I have not verified: the gateway's HTTP client allows at most 500 connections with a 5 s wait for a free one (`create_http_client` and `_timeout` in `app/clients/provider.py`), and about 500 requests sit on the hung mock at once, so new calls, including the failovers, wait for a connection. The 1,274 that were sent all got 200 and a usage row.
+- Redis stopped: 1,501 requests, 521 answered. The limiter (`app/services/limiter.py`, `app/clients/redis.py`) falls back to in-memory buckets only when the failure proves no command reached Redis (connection refused). Any other Redis error is "unsure", and for `REDIS_RETRY_S` (5 s) the gateway answers 503 `limiter_unavailable` rather than risk letting through more than the limit. The 256 503s are about 5 s of traffic at 50 requests per second, which fits one unsure window right after Redis stopped (connections that were open when it stopped fail differently from a refused one). I did not log the error class in this run, so that is my reading of the code. After the window the fallback allowed `FALLBACK_RPM` (10) requests per minute for the one key, and everything else got 429 with `Retry-After`: 724 of them. The 521 that passed are about the 500 sent before Redis stopped plus what the fallback let through. A 10 per minute fallback should add only about a dozen, so a gap of 8 or 9 is unexplained. Requests stayed fast (p99 7.3 ms) because Redis is skipped for 5 s between tries.
+- Postgres stopped: all 1,500 answered, because the key was still in the Redis key cache (`KEY_CACHE_TTL_S`, 60 s) for the 20 s the database was down. Usage rows were queued in memory and written after Postgres came back (1,500 rows). This run does not show the failure case: a key that is not cached gets 503 `auth_unavailable`. The earlier run below does.
+
+### 2026-12-14
+
+Commands: `loadtest/failure.sh provider_killed provider_hang postgres_down` after the limiter and breaker changes (`failure-20261214-210757.jsonl`), and the Redis run earlier that afternoon (`failure-20261214-175648.jsonl`).
+
+| What broke | Requests sent | 200 | 429 | 503 | Not started | File |
+|---|---|---|---|---|---|---|
+| `mock` killed | 1,500 | 1,500 | 0 | 0 | 0 | `failure-20261214-210757.jsonl` |
+| `mock` hangs | 1,274 | 1,274 | 0 | 0 | 227 | `failure-20261214-210757.jsonl` |
+| Redis stopped | 1,501 | 517 | 984 | 0 | 0 | `failure-20261214-175648.jsonl` |
+| Postgres stopped | 1,500 | 750 | 0 | 750 (`auth_unavailable`) | 0 | `failure-20261214-210757.jsonl` |
+
+- The Redis runs differ: on 12-14 there were no 503s, on 12-15 there were 256. In both, Redis was stopped 10 s in. On 12-14 the failure was classed as a refused connection straight away. On 12-15 I think an in-flight connection failed first and opened the 5 s unsure window. That is from reading the code, not from a log.
+- The Postgres runs differ: on 12-14 the cached key ran out part-way through the outage and half the requests got 503 `auth_unavailable`; on 12-15 it did not run out. How long the key had been cached when Postgres stopped decides it. Without the cache entry, a Postgres outage refuses every request.
+- The hang found a real problem on 12-14, fixed with `timeout_s: 10` for the mocks (`incidents.md`).
+- `tests/integration/test_provider_killed.py` does the same kill with a real subprocess and a 0.5 s health interval and checks that every non-streaming request succeeds.
+
+## Shutdown with a stream open (`shutdown-20261215-055528.txt`)
+
+I opened a streamed request to the alias `small` (served by `sasta`, `max_tokens` 400) and ran `docker compose stop` 3 s into the stream. The stop took 7 s. The client got all 404 data lines and `data: [DONE]`, curl exited 0, and after `docker compose up -d` the usage row was there: provider `sasta`, status `ok`, 39 prompt and 400 completion tokens. The stream was short enough to finish inside the 10 s graceful window. A stream longer than that is cancelled and written as `client_cancelled`; `tests/integration/test_shutdown.py` covers that, and I did not repeat it by hand.
+
+## Concurrency test of the limiter
+
+`LIMIT_TEST_RUNS=50 pytest -q -m concurrency` runs two tests 50 times each, so 100 results: 200 parallel requests against a key limit of 20, and 200 against a per-user limit of 5. On 2026-12-14 one earlier full pass had one failure and I did not save its output, so I do not know which test failed or why. My guess is that the test opened up to 200 connections at once and macOS refused some (`kern.ipc.somaxconn` caps the accept queue at 128), which would fail a connect without saying anything about the limiter. I could not prove it. I changed the test to use at most 100 keep-alive connections and three connect retries, and the assertion messages now print the status codes. After that, one full pass: 100 passed (`loadtest/results/concurrency-20261214-175829.txt`).

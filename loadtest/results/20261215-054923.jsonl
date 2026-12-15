@@ -1,0 +1,6 @@
+{"target":"direct","rate":200,"duration":"30s","requests":6001,"failed_rate":0,"dropped":0,"p50_ms":21.61,"p90_ms":22.279,"p99_ms":82.211,"max_ms":361.192,"status":{"200":6001,"429":0,"503":0,"other":0}}
+{"target":"gateway","rate":200,"duration":"30s","requests":6000,"failed_rate":0,"dropped":0,"p50_ms":23.087,"p90_ms":23.9131,"p99_ms":527.9109999999998,"max_ms":1235.415,"status":{"200":6000,"429":0,"503":0,"other":0}}
+{"target" : "gateway_ms", "rate" : 200, "rows" : 6000, "p50_ms" : 0, "p99_ms" : 29.00999999999995}
+{"target":"direct","rate":300,"duration":"30s","requests":9001,"failed_rate":0,"dropped":0,"p50_ms":21.586,"p90_ms":22.126,"p99_ms":22.513,"max_ms":31.323,"status":{"200":9001,"429":0,"503":0,"other":0}}
+{"target":"gateway","rate":300,"duration":"30s","requests":9001,"failed_rate":0,"dropped":0,"p50_ms":22.936,"p90_ms":23.474,"p99_ms":25.175,"max_ms":56.738,"status":{"200":9001,"429":0,"503":0,"other":0}}
+{"target" : "gateway_ms", "rate" : 300, "rows" : 9001, "p50_ms" : 0, "p99_ms" : 1}

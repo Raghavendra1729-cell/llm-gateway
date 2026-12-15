@@ -1,0 +1,23 @@
+Shutdown check, 2026-12-15 05:55 IST
+A streamed request to alias small (served by sasta, max_tokens 400) was open when I ran: docker compose stop (started 3 s into the stream, took 7 s)
+
+client: curl exit 0, 404 data lines, last lines:
+es": [{"index": 0, "delta": {}, "finish_reason": "length"}]}
+
+data: {"id": "chatcmpl-b04a8860f132409bbc9b26de", "object": "chat.completion.chunk", "created": 1797294325, "model": "mlx-community/Qwen2.5-3B-Instruct-4bit", "choices": [], "usage": {"prompt_tokens": 39, "completion_tokens": 400, "total_tokens": 439}}
+
+data: [DONE]
+
+
+response headers:
+x-gateway-provider: sasta
+x-gateway-failovers: 0
+x-gateway-request-id: gw_9c68c14d46654f7bbda606cf86ed1201
+x-request-id: req_d10shutdowncheck01
+
+usage row after docker compose up -d:
+             request_id              | provider | status | prompt_tokens | completion_tokens 
+-------------------------------------+----------+--------+---------------+-------------------
+ gw_9c68c14d46654f7bbda606cf86ed1201 | sasta    | ok     |            39 |               400
+(1 row)
+

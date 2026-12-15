@@ -1,0 +1,1 @@
+{"run": "redis_down", "clients": {"target":"gateway","rate":50,"duration":"30s","requests":1501,"failed_rate":0.6555629580279814,"dropped":0,"p50_ms":4.157,"p90_ms":5.434,"p99_ms":7.44,"max_ms":25.106,"status":{"200":517,"429":984,"503":0,"other":0}}, "usage": {"rows" : 517, "by_provider_status" : { "mock:ok" : 517 }}}

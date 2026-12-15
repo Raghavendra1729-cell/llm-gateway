@@ -1,0 +1,12 @@
+{"target":"direct","rate":50,"duration":"30s","requests":1500,"failed_rate":0,"dropped":0,"p50_ms":23.509500000000003,"p90_ms":25.2861,"p99_ms":29.19411999999999,"max_ms":50.423,"status":{"200":1500,"429":0,"503":0,"other":0}}
+{"target":"gateway","rate":50,"duration":"30s","requests":1500,"failed_rate":0,"dropped":0,"p50_ms":25.662,"p90_ms":27.2162,"p99_ms":38.02689999999995,"max_ms":64.434,"status":{"200":1500,"429":0,"503":0,"other":0}}
+{"target" : "gateway_ms", "rate" : 50, "rows" : 1500, "p50_ms" : 0, "p99_ms" : 1}
+{"target":"direct","rate":100,"duration":"30s","requests":3001,"failed_rate":0,"dropped":0,"p50_ms":22.011,"p90_ms":22.686,"p99_ms":24.332,"max_ms":36.451,"status":{"200":3001,"429":0,"503":0,"other":0}}
+{"target":"gateway","rate":100,"duration":"30s","requests":3001,"failed_rate":0,"dropped":0,"p50_ms":23.826,"p90_ms":24.639,"p99_ms":41.445,"max_ms":117.968,"status":{"200":3001,"429":0,"503":0,"other":0}}
+{"target" : "gateway_ms", "rate" : 100, "rows" : 3001, "p50_ms" : 0, "p99_ms" : 1}
+{"target":"direct","rate":200,"duration":"30s","requests":6001,"failed_rate":0,"dropped":0,"p50_ms":21.83,"p90_ms":22.223,"p99_ms":30.599,"max_ms":61.741,"status":{"200":6001,"429":0,"503":0,"other":0}}
+{"target":"gateway","rate":200,"duration":"30s","requests":6000,"failed_rate":0,"dropped":0,"p50_ms":23.005,"p90_ms":23.496,"p99_ms":31.06841999999994,"max_ms":82.649,"status":{"200":6000,"429":0,"503":0,"other":0}}
+{"target" : "gateway_ms", "rate" : 200, "rows" : 6000, "p50_ms" : 0, "p99_ms" : 1}
+{"target":"direct","rate":400,"duration":"30s","requests":12000,"failed_rate":0,"dropped":0,"p50_ms":21.664,"p90_ms":22.128,"p99_ms":32.211449999999985,"max_ms":69.841,"status":{"200":12000,"429":0,"503":0,"other":0}}
+{"target":"gateway","rate":400,"duration":"30s","requests":11164,"failed_rate":0,"dropped":837,"p50_ms":24.382,"p90_ms":2387.8728,"p99_ms":6956.878459999998,"max_ms":9939.561,"status":{"200":11164,"429":0,"503":0,"other":0}}
+{"target" : "gateway_ms", "rate" : 400, "rows" : 11164, "p50_ms" : 0, "p99_ms" : 698.3699999999999}

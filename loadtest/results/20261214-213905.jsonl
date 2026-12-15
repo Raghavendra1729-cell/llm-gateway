@@ -1,0 +1,3 @@
+{"target":"direct","rate":500,"duration":"30s","requests":15000,"failed_rate":0,"dropped":0,"p50_ms":21.562,"p90_ms":22.067,"p99_ms":22.72602,"max_ms":40.12,"status":{"200":15000,"429":0,"503":0,"other":0}}
+{"target":"gateway","rate":500,"duration":"30s","requests":14400,"failed_rate":0.49277777777777776,"dropped":601,"p50_ms":220.898,"p90_ms":6521.792800000001,"p99_ms":15453.624219999996,"max_ms":27649.742,"status":{"200":7304,"429":0,"503":7096,"other":0}}
+{"target" : "gateway_ms", "rate" : 500, "rows" : 7304, "p50_ms" : 19, "p99_ms" : 44}

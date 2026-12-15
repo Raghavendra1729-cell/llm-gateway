@@ -1,0 +1,15 @@
+{"target":"direct","rate":50,"duration":"30s","requests":1500,"failed_rate":0,"dropped":0,"p50_ms":23.879,"p90_ms":25.5974,"p99_ms":27.97514,"max_ms":32.135}
+{"target":"gateway","rate":50,"duration":"30s","requests":1501,"failed_rate":0,"dropped":0,"p50_ms":26.965,"p90_ms":28.777,"p99_ms":30.691,"max_ms":38.77}
+{"target" : "gateway_ms", "rate" : 50, "rows" : 1501, "p50_ms" : 0, "p99_ms" : 1}
+{"target":"direct","rate":100,"duration":"30s","requests":3001,"failed_rate":0,"dropped":0,"p50_ms":23.168,"p90_ms":24.569,"p99_ms":31.282,"max_ms":255.967}
+{"target":"gateway","rate":100,"duration":"30s","requests":3000,"failed_rate":0,"dropped":0,"p50_ms":24.615499999999997,"p90_ms":25.5911,"p99_ms":26.82379,"max_ms":55.507}
+{"target" : "gateway_ms", "rate" : 100, "rows" : 3000, "p50_ms" : 0, "p99_ms" : 1}
+{"target":"direct","rate":200,"duration":"30s","requests":6000,"failed_rate":0,"dropped":0,"p50_ms":22.6535,"p90_ms":23.8871,"p99_ms":25.493029999999997,"max_ms":36.186}
+{"target":"gateway","rate":200,"duration":"30s","requests":6001,"failed_rate":0,"dropped":0,"p50_ms":23.434,"p90_ms":24.135,"p99_ms":25.096,"max_ms":37.266}
+{"target" : "gateway_ms", "rate" : 200, "rows" : 6001, "p50_ms" : 0, "p99_ms" : 1}
+{"target":"direct","rate":400,"duration":"30s","requests":12001,"failed_rate":0,"dropped":0,"p50_ms":21.92,"p90_ms":22.826,"p99_ms":23.716,"max_ms":41.681}
+{"target":"gateway","rate":400,"duration":"30s","requests":12000,"failed_rate":0,"dropped":0,"p50_ms":23.049,"p90_ms":24.244,"p99_ms":26.2831,"max_ms":65.973}
+{"target" : "gateway_ms", "rate" : 400, "rows" : 12000, "p50_ms" : 0, "p99_ms" : 1}
+{"target":"direct","rate":800,"duration":"30s","requests":24001,"failed_rate":0,"dropped":0,"p50_ms":21.561,"p90_ms":22.118,"p99_ms":22.451,"max_ms":28.054}
+{"target":"gateway","rate":800,"duration":"30s","requests":5403,"failed_rate":0.12474551175272997,"dropped":18598,"p50_ms":31341.786,"p90_ms":47141.9176,"p99_ms":50627.69974,"max_ms":51844.691}
+{"target" : "gateway_ms", "rate" : 800, "rows" : 4393, "p50_ms" : 24, "p99_ms" : 219}
