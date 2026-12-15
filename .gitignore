@@ -21,3 +21,14 @@ htmlcov/
 .idea/
 .vscode/
 *.swp
+
+# personal notes
+READ_TO_UNDERSTAND*
+read_to_understand*
+*_to_understand*
+*.handoff.md
+handoff*.md
+build-status.md
+morning-summary.md
+notes.local/
+scratch/
