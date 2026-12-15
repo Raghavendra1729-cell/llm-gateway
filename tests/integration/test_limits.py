@@ -178,8 +178,8 @@ async def test_redis_that_never_answers_is_503_then_fast_while_the_guard_is_open
 ):
     with silent_server() as port:
         gw = make_gateway(mock.url, redis_url=f"redis://127.0.0.1:{port}/0?socket_timeout=0.5")
+        key = (await create_key(gw))["key"]
         began = time.monotonic()
-        key = (await create_key(gw))["key"]  # the admin login check meets the silent Redis first
         first = await post(gw, key)
         first_took = time.monotonic() - began
         began = time.monotonic()

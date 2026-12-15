@@ -24,7 +24,7 @@ Create a key and send a request:
       -H "Authorization: Bearer <key>" -H "Content-Type: application/json" \
       -d '{"model": "main", "messages": [{"role": "user", "content": "hi"}]}'
 
-`/metrics` is open when `METRICS_TOKEN` is empty, which is fine on a laptop. When it is set, Prometheus must send it:
+`/metrics` is open when `METRICS_TOKEN` is empty, which is fine on a laptop (the gateway logs a warning at startup). When it is set, Prometheus must send it:
 
     scrape_configs:
       - job_name: gateway
@@ -105,7 +105,12 @@ For a real host I would use one small VM running this same Compose file plus Cad
 
 1. Create the VM (I want to do this with Terraform; not written yet). Open ports 80 and 443, and 22 from my IP only. Postgres and Redis stay on the Compose network and are not published to the host.
 2. Copy `docker-compose.yml` and a `.env` (mode 600) with `ADMIN_KEY`, `METRICS_TOKEN`, `HF_TOKEN` and a strong Postgres password. Remove the `ports:` lines for Postgres, Redis and the mocks. Set `KEY_CACHE_SECRET` if more than one gateway process will run.
-3. Put Caddy in front: a Caddyfile with `gateway.example.com { reverse_proxy gateway:8100 }` gets a certificate on its own.
+3. Put Caddy in front. It gets a certificate on its own, and this Caddyfile keeps `/metrics` off the internet while passing `/v1`, `/admin` and `/dashboard` (the dashboard is meant to be reached from anywhere; see "Deploying with the dashboard"):
+
+       gateway.example.com {
+           respond /metrics 404
+           reverse_proxy gateway:8100
+       }
 4. `docker compose pull && docker compose up -d`, then the smoke test: `curl https://<host>/ready` and one request on the `mock` alias.
 5. Roll back by setting the previous image tag and running `docker compose up -d` again.
 
@@ -122,7 +127,7 @@ The dashboard has one login: the `ADMIN_KEY`. To put it on a public host:
 3. Set `TRUST_X_FORWARDED_FOR=true`, because failed logins are limited per client address and behind Caddy every request comes from Caddy's address. Leave it `false` when nothing sits in front: then the header is ignored, otherwise any caller could send a new address with every guess. Caddy replaces the header with the address it saw, and the gateway reads only the last entry.
 4. After `docker compose up -d`, check `docker compose logs gateway | grep "admin API"` says `admin API on` with `trust_x_forwarded_for` as expected.
 
-After 10 wrong keys from one address, admin calls from it get 429 for a while (one more try per minute). The dashboard shows how long to wait. If that locked me out: wait, or `docker compose exec redis redis-cli del rl:admin:<my address>`.
+After 10 wrong keys from one address, wrong keys from it get 429 for a while (one more try per minute). The right key always gets in, so this cannot lock me out. To keep the dashboard off the internet entirely, add `@admin path /admin* /dashboard*` and `respond @admin 404` for every address except mine (`not remote_ip <my ip>`) to the Caddyfile; I do not, because I log in from different networks.
 
 ## When something breaks
 
@@ -135,7 +140,7 @@ After 10 wrong keys from one address, admin calls from it get 429 for a while (o
 | HF budget used up | Clients of that key get 429 `budget_exceeded` until UTC midnight. Raise the key's `daily_tokens` with `PATCH /admin/keys/<id>` only if the spend is expected. |
 | A gateway key leaked | `PATCH /admin/keys/<id>` with `{"active": false}`. It stops working at once (see the key revocation decision). |
 | Admin key leaked | Change `ADMIN_KEY` in `.env` and `docker compose up -d gateway`. The old one stops working on restart. |
-| Dashboard says too many attempts | 10 wrong admin keys came from this address. Wait the time it shows, or clear it with `redis-cli del rl:admin:<address>`. If it happens with no wrong keys typed, someone else at that address is guessing. |
+| Dashboard says too many attempts | 10 wrong admin keys came from this address; the right key still works. If nobody here typed a wrong key, someone at that address is guessing: `docker compose logs gateway | grep admin` shows what was changed and from where. |
 | HF answers 401, 402 or 403 | The token is wrong or the account is out of credit. Requests fail over to the next provider and `hf` stays down until I enable it again, because a good health ping does not bring it back. Fix the token or the credit, then `POST /admin/providers/hf/enable` (or restart the gateway after changing the token). |
 | 503 `usage_backlog_full` with Postgres up | The gateway is overloaded, or a slot leaked. `/metrics`: `gateway_usage_slots_held` should drop to 0 when no requests are running; if it stays above 0, restart the gateway and write down what happened. |
 | HF token leaked | Revoke it on Hugging Face, put the new one in `.env`, `docker compose up -d gateway`. |

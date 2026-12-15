@@ -24,6 +24,12 @@ class Health:
     def seen(self) -> None:
         self.last_seen = datetime.now(UTC)
 
+    def served(self) -> None:
+        """A real answer from a provider that has no health URL: the only sign it is up."""
+        self.seen()
+        if self.state == "unknown" and not self.credentials_rejected:
+            self._set("up")
+
     def record(self, ok: bool, latency_ms: int | None) -> str | None:
         """Returns "down" or "up" when a provider goes down or comes back, else None."""
         self.last_latency_ms = latency_ms

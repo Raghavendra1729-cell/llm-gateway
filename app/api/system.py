@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST
 
 from app.errors import GatewayError
+from app.services.auth import bearer_token
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -57,7 +58,7 @@ async def provider_states(request: Request) -> dict:
 async def metrics(request: Request) -> Response:
     token = request.app.state.settings.metrics_token
     if token:
-        sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        sent = bearer_token(request.headers.get("authorization")) or ""
         if not hmac.compare_digest(sent.encode(), token.encode()):
             raise GatewayError(401, "invalid_api_key", "metrics token required")
     return Response(request.app.state.metrics.render(), media_type=CONTENT_TYPE_LATEST)

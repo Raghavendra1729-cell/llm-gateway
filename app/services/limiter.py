@@ -45,19 +45,15 @@ class TokenBucket:
         self.tokens = capacity
         self.updated = clock()
 
-    def wait(self, amount: float = 1) -> float:
-        """0 when `amount` is there, else the seconds until it is. Takes nothing."""
+    def take(self, amount: float = 1) -> float:
+        """0 when `amount` was taken, else the seconds to wait."""
         now = self.clock()
         self.tokens = min(self.capacity, self.tokens + (now - self.updated) * self.per_second)
         self.updated = now
-        return 0.0 if self.tokens >= amount else (amount - self.tokens) / self.per_second
-
-    def take(self, amount: float = 1) -> float:
-        """0 when `amount` was taken, else the seconds to wait."""
-        missing = self.wait(amount)
-        if not missing:
+        if self.tokens >= amount:
             self.tokens -= amount
-        return missing
+            return 0.0
+        return (amount - self.tokens) / self.per_second
 
 
 def retry_after(seconds: float) -> str:
@@ -233,23 +229,22 @@ class Limiter:
             estimate, key, remaining_requests=int(requests.tokens), settle_in_redis=False
         )
 
-    async def attempt(self, name: str, capacity: int, per_minute: float, cost: int) -> int:
-        """Seconds until `name` may try again, 0 when it may; an allowed attempt is charged `cost`.
+    async def attempt(self, name: str, capacity: int, per_minute: float) -> int:
+        """Charges one attempt to `name` and returns 0, or the seconds to wait if none is left.
 
-        Without Redis this uses an in-process bucket whatever the failure was: a few extra
-        attempts are harmless here, while refusing every attempt would lock the admin out.
+        Check and charge are one step, so parallel attempts cannot all pass. Without Redis this
+        uses an in-process bucket whatever the failure was: a few extra attempts are harmless.
         """
         if not self.guard.skip():
             try:
-                left = await self.attempts_script(keys=[name], args=[capacity, per_minute, cost])
+                left = await self.attempts_script(keys=[name], args=[capacity, per_minute])
             except RedisError as exc:
                 self.guard.failure(exc)
             else:
                 self.guard.success()
                 return int(left)
         bucket = self.attempt_buckets.get(name, capacity, per_minute / 60)
-        missing = bucket.take(cost) if cost else bucket.wait(1)
-        return math.ceil(missing)
+        return math.ceil(bucket.take(1))
 
     async def settle(
         self, admission: Admission, actual: int, refund_requests: bool = False

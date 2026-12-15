@@ -77,3 +77,26 @@ def test_rejected_credentials_while_already_down_blocks_ping_recovery():
     assert status.state("p") == "down"
     assert not status.usable("p")
     assert events == [("p", "down")]
+
+
+def test_a_provider_without_health_url_is_up_after_a_real_answer():
+    status, events = setup()
+    assert status.snapshot("p")["health_check"] is False
+    assert status.state("p") == "unknown"
+    status.succeeded("p", status.begin("p"))
+    assert status.state("p") == "up" and status.snapshot("p")["last_seen"] is not None
+    assert events == []
+
+
+def test_rejected_credentials_keep_a_provider_without_health_url_down():
+    status, _ = setup()
+    status.rejected_credentials("p", status.begin("p"))
+    status.health["p"].served()
+    assert status.state("p") == "down"
+
+
+def test_a_pinged_provider_waits_for_its_check():
+    status, _ = setup()
+    status.config.providers["p"].health_url = "http://p/health"
+    status.succeeded("p", status.begin("p"))
+    assert status.state("p") == "unknown" and status.snapshot("p")["health_check"] is True

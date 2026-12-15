@@ -57,7 +57,10 @@ class ProviderStatus:
         self.breakers[name].release(generation)
 
     def succeeded(self, name: str, generation: int) -> None:
-        self.health[name].seen()
+        if self.config.providers[name].health_url is None:
+            self.health[name].served()
+        else:
+            self.health[name].seen()
         self.breakers[name].success(generation)
 
     def failed(self, name: str, generation: int) -> None:
@@ -102,6 +105,7 @@ class ProviderStatus:
             "last_latency_ms": health.last_latency_ms,
             "last_seen": health.last_seen,
             "enabled": name not in self.disabled,
+            "health_check": self.config.providers[name].health_url is not None,
         }
 
     def _health_event(self, name: str, event: str | None) -> None:

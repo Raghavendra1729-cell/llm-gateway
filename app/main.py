@@ -60,7 +60,7 @@ def mount_dashboard(app: FastAPI, directory: Path) -> None:
         app.mount("/dashboard", SinglePageFiles(directory=directory, html=True), name="dashboard")
 
 
-def log_admin_mode(settings: Settings) -> None:
+def log_access_settings(settings: Settings) -> None:
     if admin_enabled(settings):
         log.info(
             "admin API on, failed logins limited per client address",
@@ -71,6 +71,8 @@ def log_admin_mode(settings: Settings) -> None:
             f"admin API off: ADMIN_KEY is empty or shorter than {MIN_ADMIN_KEY_LENGTH} characters,"
             " every /admin request gets 503"
         )
+    if not settings.metrics_token:
+        log.warning("/metrics is open: set METRICS_TOKEN before the gateway is reachable by others")
 
 
 def write_event(app: FastAPI, provider: str, event: str) -> None:
@@ -87,7 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         setup_logging(settings.log_level)
-        log_admin_mode(settings)
+        log_access_settings(settings)
         app.state.settings = settings
         # Random per process when unset; set KEY_CACHE_SECRET to share cache across processes.
         app.state.key_cache_secret = settings.key_cache_secret.encode() or secrets.token_bytes(32)
@@ -134,7 +136,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             stack.push_async_callback(cancel, checks)
             yield
 
-    app = FastAPI(title="LLM gateway", lifespan=lifespan)
+    docs = settings.api_docs
+    app = FastAPI(
+        title="LLM gateway",
+        lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+    )
     app.add_middleware(RequestContextMiddleware, max_body_bytes=settings.max_body_bytes)
     app.add_middleware(SecurityHeadersMiddleware)
     install_error_handlers(app)

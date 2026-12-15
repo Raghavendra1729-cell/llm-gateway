@@ -75,6 +75,8 @@ When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 20
 | GET | `/v1/status` | public provider list for Diablo's status page |
 | GET | `/metrics` | Prometheus text; needs `Authorization: Bearer <METRICS_TOKEN>` when that is set |
 
+`/docs`, `/redoc` and `/openapi.json` are off unless `API_DOCS=true`.
+
 `/v1/status` returns `{"providers": [{"name": "mock", "healthy": true, "last_seen": "2026-12-14T08:49:10Z"}]}`. `last_seen` is the last successful check or request, `null` if never.
 
 `healthy` is not live. A provider is marked down after two failed pings in a row, one every `HEALTH_INTERVAL_S` (5 s by default, `.env.example`) with a 2 s ping timeout. After a provider dies it can still show `healthy: true` for about 10 s when connections are refused, and up to about 14 s when it hangs instead. A failed chat request does not change `healthy` by itself; it only counts toward the breaker, which makes `healthy` false after 5 failures in 30 s. Compare `last_seen` with the current time to see how old the last good sign is.
@@ -102,13 +104,14 @@ If `ADMIN_KEY` is empty or shorter than 32 characters every admin request gets 5
 | Method | Path | What |
 |---|---|---|
 | POST | `/admin/keys` | create a key; the full key is in the response once |
+| GET | `/admin/session` | `{"ok": true}` when the key is right; touches neither Postgres nor Redis, so the dashboard can log in while they are down |
 | GET | `/admin/keys` | list keys with limits and `tokens_used_today` (the Redis counter, or today's Postgres total when Redis has none). |
 | PATCH | `/admin/keys/{id}` | change limits (`rpm_limit`, `tpm_limit`, `daily_tokens`, `user_rpm_limit`) or `active`; `active: false` revokes at once |
 | GET | `/admin/usage/summary?day=YYYY-MM-DD` | totals for a UTC day (default today), `per_minute` by provider for the last 60 minutes, `refused` (counts of all five reasons for the day) and `refused_per_minute` (`[{minute, status, count}]`, last 60 minutes) |
 | GET | `/admin/refusals?key_id=&status=&limit=` | refused-request counters, newest first |
 | GET | `/admin/requests` | usage rows newest first. Filters: `key_id`, `provider`, `status`, `failovers_gt0`, `client_request_id`. Paging: `limit` (1 to 200), `cursor` (`next_cursor` of the last page) |
 | GET | `/admin/requests/{gateway_request_id}` | one row |
-| GET | `/admin/providers` | state, breaker, failures in a row, since, last latency, last seen, enabled, last 20 events |
+| GET | `/admin/providers` | state, breaker, failures in a row, since, last ping latency, last seen (last successful ping or request), enabled, `health_check` (false when the provider has no health URL: its state is then `unknown` until its first real answer and `up` after it), last 20 events (empty with `events_unavailable: true` when Postgres cannot be read; disable and enable still work then) |
 | POST | `/admin/providers/{name}/disable` | take a provider out by hand |
 | POST | `/admin/providers/{name}/enable` | put it back and reset its health to unknown, so a provider marked down after a 401 is tried again |
 

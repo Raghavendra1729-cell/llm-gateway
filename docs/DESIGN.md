@@ -133,7 +133,7 @@ Settle runs once per call, from `Call.finish` (awaited for a non-streaming answe
 
 Health and breaker state live in one `ProviderStatus` per process. A request checks it again before each attempt, so a skipped provider does not use up a try.
 
-Health: a background task pings each health URL every `HEALTH_INTERVAL_S`. Two failures in a row mark it down. One success marks it up. No health URL counts as up. A provider marked down for credentials ignores pings until enabled again. State changes write a `provider_events` row.
+Health: a background task pings each health URL every `HEALTH_INTERVAL_S`. Two failures in a row mark it down. One success marks it up. A provider with no health URL (Hugging Face) starts as unknown, which routing treats as up, and is shown up after its first real answer; only the breaker and a credential error take it out. A provider marked down for credentials ignores pings until enabled again. State changes write a `provider_events` row.
 
 Breaker, per provider:
 

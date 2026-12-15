@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     redis_url: str = "redis://127.0.0.1:6380/0"
     admin_key: str = ""
     trust_x_forwarded_for: bool = False
+    api_docs: bool = False
     providers_file: str = "providers.yaml"
     max_body_bytes: int = 1_000_000
     default_max_tokens: int = 512
