@@ -151,7 +151,7 @@ Each entry: what I chose, the main alternative I rejected, and why. Limits I acc
 ## D27. Dashboard: confirm what stops traffic, keep filters in the URL
 - **Choice:** Disabling a key or a provider asks once, inline, and says what will happen; enabling does not ask. Request filters, the refusal reason and the key search live in the query string, so a reload or a shared link keeps them; the admin key never goes there. Every time on the page uses one format: the time alone for today, with the day otherwise, local time, and the full date with the time zone on hover. Keys are listed newest first, so a new key lands at the top and is marked.
 - **Rejected:** `window.confirm` (cannot be styled or tested, and it blocks the page). A separate page for a new key.
-- **Why:** A mis-click on a production key stops a caller at once. A reload logs me out (D26), so without the query string every reload would also lose the filters.
+- **Why:** A mis-click on a production key stops a caller at once. A reload logs me out (D26); filters in the query string are still there after it.
 - **Limit:** The key search runs in the browser over the whole list, which is fine for tens of keys.
 
 ## Limits I accept
