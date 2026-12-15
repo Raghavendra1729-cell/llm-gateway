@@ -4,14 +4,14 @@
 
 ### Parts
 
-- HTTP layer: FastAPI, async, one shared httpx client for upstream calls.
+- HTTP layer: FastAPI, async, one shared httpx client for upstream calls. I used Python 3.13 and FastAPI so all three projects share one stack.
 - Auth: gateway key to key record.
-- Limits: one atomic Redis script for requests per minute, tokens per minute, tokens per day and an optional per-user requests per minute. This gateway is the one place rate limiting lives.
-- Router: alias to an ordered list of providers. It skips providers that are down, disabled, unconfigured (empty `api_key_env`, such as HF locally), have an open breaker or lack a capability the request uses.
-- Usage queue with a background writer to Postgres, and a counter for refused requests with its own writer.
+- Limits: one atomic Redis script for requests per minute, tokens per minute, tokens per day and an optional per-user requests per minute. I used one script and not separate checks because a request failing a later check would already be charged for the earlier ones (D1). This gateway is the one place rate limiting lives (D25).
+- Router: alias to an ordered list of providers, so I can change providers without touching Diablo (D18). It skips providers that are down, disabled, unconfigured (empty `api_key_env`, such as HF locally), have an open breaker or lack a capability the request uses.
+- Usage queue with a background writer to Postgres, and a counter for refused requests with its own writer. I did not write the row inside the request because that fails when Postgres is down (D14).
 - Provider client, stream relay and a background health checker.
 - Admin API and a small React dashboard served at `/dashboard`. The Dockerfile has three targets: `dashboard` (builds the UI), `mock` and `gateway` (the default, API plus built UI).
-- Two mock providers (OpenAI format) for tests, demos and the load test.
+- Two mock providers (OpenAI format) for tests, demos and the load test. They are real servers with runtime controls; I did not patch HTTP in the tests (D22).
 
 ### One request
 
