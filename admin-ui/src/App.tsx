@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { createQueryClient } from "./api/queryClient";
 import { AdminKeyProvider, useAdminKeyState } from "./auth/AdminKeyContext";
@@ -13,6 +13,7 @@ import { RequestsPage } from "./pages/RequestsPage";
 function Authed() {
   const { expire } = useAdminKeyState();
   const [client] = useState(() => createQueryClient(expire));
+  useEffect(() => () => void client.cancelQueries(), [client]);
   return (
     <QueryClientProvider client={client}>
       <Routes>

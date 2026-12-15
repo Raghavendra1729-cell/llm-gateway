@@ -12,6 +12,8 @@ import type {
   Summary,
 } from "./types";
 
+export const checkSession = (adminKey: string) => request<{ ok: boolean }>("/admin/session", { adminKey });
+
 export const listKeys = (adminKey: string, signal?: AbortSignal) =>
   request<ApiKey[]>("/admin/keys", { adminKey, signal });
 

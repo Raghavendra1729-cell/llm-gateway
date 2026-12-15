@@ -3,6 +3,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly retryAfter: number | null = null,
   ) {
     super(message);
   }
@@ -37,7 +38,8 @@ async function errorFrom(response: Response): Promise<ApiError> {
   const code = typeof detail?.code === "string" ? detail.code : "unknown";
   const message =
     typeof detail?.message === "string" ? detail.message : response.statusText || `Request failed (${response.status})`;
-  return new ApiError(response.status, code, message);
+  const wait = Number(response.headers.get("Retry-After"));
+  return new ApiError(response.status, code, message, Number.isFinite(wait) && wait > 0 ? wait : null);
 }
 
 export async function request<T>(path: string, options: Options): Promise<T> {
