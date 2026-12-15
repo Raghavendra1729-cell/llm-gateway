@@ -229,22 +229,26 @@ class Limiter:
             estimate, key, remaining_requests=int(requests.tokens), settle_in_redis=False
         )
 
-    async def attempt(self, name: str, capacity: int, per_minute: float) -> int:
-        """Charges one attempt to `name` and returns 0, or the seconds to wait if none is left.
+    async def attempt(self, name: str, capacity: int, per_minute: float, cost: int = 1) -> int:
+        """Reserves an attempt (cost 1) or gives one back (cost -1) for `name`.
 
-        Check and charge are one step, so parallel attempts cannot all pass. Without Redis this
-        uses an in-process bucket whatever the failure was: a few extra attempts are harmless.
+        Returns 0, or the seconds to wait when nothing is left to reserve. Check and charge are
+        one step, so parallel attempts cannot all pass. Without Redis this uses an in-process
+        bucket whatever the failure was: a few extra attempts are harmless.
         """
         if not self.guard.skip():
             try:
-                left = await self.attempts_script(keys=[name], args=[capacity, per_minute])
+                left = await self.attempts_script(keys=[name], args=[capacity, per_minute, cost])
             except RedisError as exc:
                 self.guard.failure(exc)
             else:
                 self.guard.success()
                 return int(left)
         bucket = self.attempt_buckets.get(name, capacity, per_minute / 60)
-        return math.ceil(bucket.take(1))
+        if cost < 0:
+            bucket.tokens = min(capacity, bucket.tokens - cost)
+            return 0
+        return math.ceil(bucket.take(cost))
 
     async def settle(
         self, admission: Admission, actual: int, refund_requests: bool = False

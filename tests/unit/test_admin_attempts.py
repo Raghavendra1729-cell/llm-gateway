@@ -37,6 +37,19 @@ async def test_attempts_fall_back_to_a_local_bucket_when_redis_fails(error):
     wait = await limiter.attempt("rl:admin:1.2.3.4", 3, 1)
     assert 1 <= wait <= 60
     assert await limiter.attempt("rl:admin:5.6.7.8", 3, 1) == 0
+    assert await limiter.attempt("rl:admin:1.2.3.4", 3, 1, cost=-1) == 0
+    assert await limiter.attempt("rl:admin:1.2.3.4", 3, 1) == 0
+
+
+async def test_giving_back_never_goes_above_the_capacity():
+    async def script(keys, args):
+        raise refused()
+
+    limiter = Limiter(ScriptRedis(script), pool=None, guard=RedisGuard(5), fallback_rpm=10)
+    for _ in range(5):
+        await limiter.attempt("rl:admin:a", 2, 1, cost=-1)
+    assert [await limiter.attempt("rl:admin:a", 2, 1) for _ in range(2)] == [0, 0]
+    assert await limiter.attempt("rl:admin:a", 2, 1) > 0
 
 
 def headers_for(tmp_path, path: str):

@@ -4,6 +4,7 @@ import json
 import httpx
 import pytest
 
+from app.api import deps
 from app.api.deps import FAILED_ADMIN_LOGINS, MIN_ADMIN_KEY_LENGTH
 from tests.conftest import ADMIN_KEY, HTTP_TIMEOUT, create_key
 
@@ -43,19 +44,28 @@ async def test_parallel_wrong_keys_are_each_charged(gateway):
     assert codes == [401] * FAILED_ADMIN_LOGINS + [429] * 5
 
 
-async def test_the_right_key_gets_in_while_the_address_is_limited(gateway):
+async def test_a_limited_address_is_refused_even_with_the_right_key(gateway):
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-        await fail(client, gateway.url, FAILED_ADMIN_LOGINS + 1)
+        await fail(client, gateway.url, FAILED_ADMIN_LOGINS)
         right = await client.get(f"{gateway.url}/admin/keys", headers=ADMIN)
-        still = await client.get(f"{gateway.url}/admin/keys", headers=WRONG)
-    assert right.status_code == 200 and still.status_code == 429
+    assert right.status_code == 429
 
 
-async def test_the_right_key_does_not_use_up_attempts(gateway):
+async def test_a_run_of_right_keys_never_trips_the_limit(gateway):
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-        for _ in range(FAILED_ADMIN_LOGINS + 5):
+        await fail(client, gateway.url, FAILED_ADMIN_LOGINS - 1)
+        for _ in range(3 * FAILED_ADMIN_LOGINS):
             assert (await client.get(f"{gateway.url}/admin/keys", headers=ADMIN)).status_code == 200
-        assert await fail(client, gateway.url, 1) == [401]
+        assert await fail(client, gateway.url, 2) == [401, 429]
+
+
+async def test_the_right_key_works_again_once_an_attempt_refills(make_gateway, mock, monkeypatch):
+    monkeypatch.setattr(deps, "FAILED_ADMIN_LOGINS_PER_MINUTE", 600)
+    gw = make_gateway(mock.url)
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        await fail(client, gw.url, FAILED_ADMIN_LOGINS + 3)
+        await asyncio.sleep(0.3)
+        assert (await client.get(f"{gw.url}/admin/keys", headers=ADMIN)).status_code == 200
 
 
 async def test_forwarded_for_is_ignored_unless_trusted(gateway):

@@ -44,13 +44,11 @@ async def require_admin(request: Request, x_admin_key: str | None = Header(None)
             f"the admin API is off: ADMIN_KEY is empty or shorter than {MIN_ADMIN_KEY_LENGTH}"
             " characters",
         )
-    # The right key always gets in, so nobody sharing my address can lock me out. A wrong one
-    # is charged first; whether it gets 401 or 429 depends only on that address's count.
-    if x_admin_key and same_secret(x_admin_key, settings.admin_key):
-        return
-    wait = await request.app.state.limiter.attempt(
-        f"rl:admin:{client_address(request)}", FAILED_ADMIN_LOGINS, FAILED_ADMIN_LOGINS_PER_MINUTE
-    )
+    # One attempt is reserved before the key is looked at and given back when it is right, so
+    # parallel wrong keys are each counted and a limited address learns nothing about its key.
+    limit = (f"rl:admin:{client_address(request)}", FAILED_ADMIN_LOGINS)
+    limiter = request.app.state.limiter
+    wait = await limiter.attempt(*limit, FAILED_ADMIN_LOGINS_PER_MINUTE)
     if wait:
         raise GatewayError(
             429,
@@ -58,6 +56,9 @@ async def require_admin(request: Request, x_admin_key: str | None = Header(None)
             f"too many failed admin logins from this address, try again in {wait} s",
             {"Retry-After": str(wait)},
         )
+    if x_admin_key and same_secret(x_admin_key, settings.admin_key):
+        await limiter.attempt(*limit, FAILED_ADMIN_LOGINS_PER_MINUTE, cost=-1)
+        return
     raise GatewayError(401, "invalid_api_key", "invalid admin key")
 
 

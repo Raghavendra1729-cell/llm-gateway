@@ -99,12 +99,12 @@ When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 20
 
 ## Admin (header `X-Admin-Key`)
 
-If `ADMIN_KEY` is empty or shorter than 32 characters every admin request gets 503 `admin_disabled`. A missing or wrong key is 401 `invalid_api_key`. After 10 failed attempts from one client address (one more is allowed each minute) every admin request from it gets 429 `admin_login_limited` with `Retry-After`, even with the right key. The client address is the socket peer, or the last `X-Forwarded-For` entry when `TRUST_X_FORWARDED_FOR=true`. Admin answers carry `Cache-Control: no-store`; there are no CORS headers.
+If `ADMIN_KEY` is empty or shorter than 32 characters every admin request gets 503 `admin_disabled`. A missing or wrong key is 401 `invalid_api_key`. After 10 failed attempts from one client address (one more is allowed each minute) every admin request from it gets 429 `admin_login_limited` with `Retry-After`, even with the right key; requests with the right key do not count. The client address is the socket peer, or the last `X-Forwarded-For` entry when `TRUST_X_FORWARDED_FOR=true`. Admin answers carry `Cache-Control: no-store`; there are no CORS headers.
 
 | Method | Path | What |
 |---|---|---|
 | POST | `/admin/keys` | create a key; the full key is in the response once |
-| GET | `/admin/session` | `{"ok": true}` when the key is right; touches neither Postgres nor Redis, so the dashboard can log in while they are down |
+| GET | `/admin/session` | `{"ok": true}` when the key is right; does not touch Postgres, so the dashboard can log in while it is down |
 | GET | `/admin/keys` | list keys with limits and `tokens_used_today` (the Redis counter, or today's Postgres total when Redis has none). |
 | PATCH | `/admin/keys/{id}` | change limits (`rpm_limit`, `tpm_limit`, `daily_tokens`, `user_rpm_limit`) or `active`; `active: false` revokes at once |
 | GET | `/admin/usage/summary?day=YYYY-MM-DD` | totals for a UTC day (default today), `per_minute` by provider for the last 60 minutes, `refused` (counts of all five reasons for the day) and `refused_per_minute` (`[{minute, status, count}]`, last 60 minutes) |
