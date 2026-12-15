@@ -21,7 +21,7 @@ The dashboard is at http://localhost:8100/dashboard and asks for the `ADMIN_KEY`
 
 It needs Docker with Compose and nothing else. The tests need Python 3.13 and Node 20 or newer, the load tests need k6, and `main` and `small` only give real answers when Sasta Ollama runs on port 8000 (its own repo) or `HF_TOKEN` is set.
 
-Ports: gateway 8100, Postgres 5433, Redis 6380, mocks 9100 and 9101. If one is taken, `GATEWAY_PORT`, `POSTGRES_PORT`, `REDIS_PORT`, `MOCK_PORT` and `MOCK_B_PORT` change the host ports. All of them listen on 127.0.0.1 only; `GATEWAY_BIND=0.0.0.0` in `.env` opens the gateway port to other machines. `POSTGRES_PASSWORD` and `REDIS_PASSWORD` can stay empty on a laptop: Postgres then uses the password `gateway` and Redis has none. For a public host there is `docker-compose.prod.yml`, which refuses to start without both passwords and publishes no port; [`docs/RUNBOOK.md`](docs/RUNBOOK.md) has the steps.
+Ports: gateway 8100, Postgres 5433, Redis 6380, mocks 9100 and 9101. If one is taken, `GATEWAY_PORT`, `POSTGRES_PORT`, `REDIS_PORT`, `MOCK_PORT` and `MOCK_B_PORT` change the host ports. All of them listen on 127.0.0.1 only; `GATEWAY_BIND=0.0.0.0` in `.env` opens the gateway port to other machines. `POSTGRES_PASSWORD` and `REDIS_PASSWORD` can stay empty on a laptop: Postgres then uses the password `gateway` and Redis has none. For a public host there is `docker-compose.prod.yml`, which refuses to start without both passwords and publishes no port; [`docs/DEPLOY.md`](docs/DEPLOY.md) has the steps.
 
 ## Measured results
 
@@ -92,7 +92,8 @@ The docs:
 - [`docs/DESIGN.md`](docs/DESIGN.md): how it works
 - [`docs/DECISIONS.md`](docs/DECISIONS.md): the choices I made and what I gave up
 - [`docs/API.md`](docs/API.md): endpoints and error codes
-- [`docs/RUNBOOK.md`](docs/RUNBOOK.md): running, connecting, deploying, fixing
+- [`docs/RUNBOOK.md`](docs/RUNBOOK.md): running, connecting, fixing
+- [`docs/DEPLOY.md`](docs/DEPLOY.md): deploying to a public host, Trivy, Prometheus, Grafana, backups
 - [`docs/TESTING.md`](docs/TESTING.md) and [`docs/load-test.md`](docs/load-test.md): how I checked it
 - [`docs/incidents.md`](docs/incidents.md): bugs I found and how I fixed them
 
