@@ -1,7 +1,7 @@
 import json
 from collections.abc import AsyncIterator
 
-from app.services.tokens import usage_numbers
+from app.services.tokens import output_chars, usage_numbers
 
 
 async def data_events(lines: AsyncIterator[str]) -> AsyncIterator[str]:
@@ -22,23 +22,13 @@ def event_bytes(data: str) -> bytes:
     return f"{lines}\n".encode()
 
 
-def read_chunk(data: str) -> tuple[int, tuple[int, int] | None, bool]:
-    """Content characters in a chunk, the (prompt, completion) usage if it carries one, and
-    whether it carries any output (content, tool calls or reasoning)."""
+def read_chunk(data: str) -> tuple[int, tuple[int, int] | None]:
+    """Output characters in a chunk (content, reasoning and tool calls) and the
+    (prompt, completion) usage if it carries one."""
     try:
         obj = json.loads(data)
     except ValueError:
-        return 0, None, False
+        return 0, None
     if not isinstance(obj, dict):
-        return 0, None, False
-    chars = 0
-    output = False
-    for choice in obj.get("choices") or []:
-        delta = choice.get("delta") or {}
-        content = delta.get("content")
-        if isinstance(content, str):
-            chars += len(content)
-        output = output or bool(
-            content or delta.get("tool_calls") or delta.get("reasoning_content")
-        )
-    return chars, usage_numbers(obj.get("usage")), output
+        return 0, None
+    return output_chars(obj, "delta"), usage_numbers(obj.get("usage"))

@@ -50,32 +50,46 @@ async def test_sse_keeps_unterminated_last_event():
 
 def test_read_chunk_content_and_usage():
     chunk = '{"choices": [{"delta": {"content": "hello"}}]}'
-    assert sse.read_chunk(chunk) == (5, None, True)
+    assert sse.read_chunk(chunk) == (5, None)
     final = '{"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 4}}'
-    assert sse.read_chunk(final) == (0, (3, 4), False)
+    assert sse.read_chunk(final) == (0, (3, 4))
 
 
 @pytest.mark.parametrize(
-    "delta",
+    ("delta", "chars"),
     [
-        {"tool_calls": [{"index": 0, "function": {"name": "f"}}]},
-        {"reasoning_content": "thinking"},
-        {"content": "hi"},
+        ({"tool_calls": [{"index": 0, "function": {"name": "f", "arguments": '{"a":'}}]}, 6),
+        ({"reasoning_content": "thinking"}, 8),
+        ({"content": "hi", "reasoning_content": "hm"}, 4),
     ],
 )
-def test_read_chunk_says_when_a_chunk_carries_output(delta):
-    assert sse.read_chunk(json.dumps({"choices": [{"delta": delta}]}))[2] is True
+def test_read_chunk_counts_tool_calls_and_reasoning_as_output(delta, chars):
+    assert sse.read_chunk(json.dumps({"choices": [{"delta": delta}]})) == (chars, None)
 
 
 def test_read_chunk_role_only_chunk_has_no_output():
     chunk = json.dumps({"choices": [{"delta": {"role": "assistant", "content": ""}}]})
-    assert sse.read_chunk(chunk) == (0, None, False)
+    assert sse.read_chunk(chunk) == (0, None)
 
 
 def test_read_chunk_ignores_garbage():
-    assert sse.read_chunk("[DONE]") == (0, None, False)
-    assert sse.read_chunk("[1, 2]") == (0, None, False)
-    assert sse.read_chunk('{"usage": {"prompt_tokens": "x"}}') == (0, None, False)
+    assert sse.read_chunk("[DONE]") == (0, None)
+    assert sse.read_chunk("[1, 2]") == (0, None)
+    assert sse.read_chunk('{"usage": {"prompt_tokens": "x"}}') == (0, None)
+
+
+@pytest.mark.parametrize(
+    "choices", [[None], [3, "x"], [{"delta": None}], [{"delta": "x"}], {"delta": {}}, 7]
+)
+def test_read_chunk_survives_choices_that_are_not_what_they_should_be(choices):
+    assert sse.read_chunk(json.dumps({"choices": choices})) == (0, None)
+
+
+def test_answer_without_usage_is_charged_for_tool_calls_and_reasoning():
+    call = {"id": "c1", "type": "function", "function": {"name": "f", "arguments": '{"a":1}'}}
+    message = {"content": None, "reasoning_content": "hmm", "tool_calls": [call]}
+    payload = {"choices": [{"message": message}, None, {"message": {"content": "hello"}}]}
+    assert tokens.output_chars(payload, "message") == len("hmm" + "c1function" + 'f{"a":1}hello')
 
 
 def test_bucket_allows_capacity_then_waits():

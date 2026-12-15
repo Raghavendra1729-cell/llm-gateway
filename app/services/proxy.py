@@ -191,15 +191,6 @@ def check_error(error: object) -> None:
     raise TargetFailed("request rejected in a 200 answer", status=400)
 
 
-def count_completion(payload: dict) -> int:
-    chars = 0
-    for choice in payload.get("choices") or []:
-        content = (choice.get("message") or {}).get("content")
-        if isinstance(content, str):
-            chars += len(content)
-    return tokens.chars_to_tokens(chars)
-
-
 async def complete(
     client: httpx.AsyncClient,
     targets: list[Target],
@@ -233,7 +224,7 @@ async def complete(
         result.prompt_tokens, result.completion_tokens = numbers
     else:
         result.prompt_tokens = result.prompt_estimate
-        result.completion_tokens = count_completion(payload)
+        result.completion_tokens = tokens.chars_to_tokens(tokens.output_chars(payload, "message"))
         result.tokens_estimated = True
     return payload
 
@@ -303,9 +294,9 @@ async def relay_stream(
         async with opened.stack:
             data = opened.first
             while True:
-                piece, found, output = sse.read_chunk(data)
+                piece, found = sse.read_chunk(data)
                 chars += piece
-                if output and result.ttft_ms is None:
+                if piece and result.ttft_ms is None:
                     result.ttft_ms = result.elapsed_ms()
                 usage = found or usage
                 yield sse.event_bytes(data)
