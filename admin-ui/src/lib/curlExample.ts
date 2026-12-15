@@ -1,0 +1,1 @@
+export const CURL_EXAMPLE = `curl http://localhost:8100/v1/chat/completions -H "Authorization: Bearer $GATEWAY_KEY" -H "Content-Type: application/json" -d '{"model":"mock","messages":[{"role":"user","content":"hi"}]}'`;

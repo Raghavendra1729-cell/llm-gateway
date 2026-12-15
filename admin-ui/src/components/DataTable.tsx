@@ -1,0 +1,87 @@
+import { Fragment, type ReactNode } from "react";
+
+export type Column<T> = {
+  header: string;
+  cell: (row: T) => ReactNode;
+  align?: "right";
+  hideHeader?: boolean;
+};
+
+type Props<T> = {
+  columns: Column<T>[];
+  rows: T[];
+  rowKey: (row: T) => string | number;
+  onRowClick?: (row: T) => void;
+  rowLabel?: (row: T) => string;
+  selectedKey?: string | number;
+  expandedRow?: (row: T) => ReactNode;
+  newKeys?: Set<string | number>;
+};
+
+const rowBorder = "border-b border-rule last:border-0";
+
+export function DataTable<T>({ columns, rows, rowKey, onRowClick, rowLabel, selectedKey, expandedRow, newKeys }: Props<T>) {
+  return (
+    <div className="overflow-x-auto rounded-md border border-rule bg-panel">
+      <table className="w-full border-collapse text-left">
+        <thead>
+          <tr className="border-b border-rule">
+            {columns.map((column, index) => (
+              <th
+                key={index}
+                scope="col"
+                className={`h-8 bg-bg px-3 text-xs font-medium text-ink-2 ${column.align === "right" ? "text-right" : ""}`}
+              >
+                {column.hideHeader ? <span className="sr-only">{column.header}</span> : column.header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const key = rowKey(row);
+            const selected = key === selectedKey;
+            const expanded = expandedRow?.(row);
+            const isNew = newKeys?.has(key) ?? false;
+            const state = selected
+              ? "bg-accent-soft [&>td:first-child]:shadow-[inset_2px_0_0_var(--color-accent)]"
+              : onRowClick
+                ? "hover:bg-row-hover"
+                : "";
+            return (
+              <Fragment key={key}>
+                <tr
+                  className={`${expanded ? "border-b border-rule" : rowBorder} ${onRowClick ? "cursor-pointer" : ""} ${state} ${isNew ? "row-new" : ""}`}
+                  data-new={isNew ? "" : undefined}
+                  onClick={onRowClick && (() => onRowClick(row))}
+                >
+                  {columns.map((column, index) => (
+                    <td key={index} className={`px-3 py-2 text-sm ${column.align === "right" ? "text-right" : ""}`}>
+                      {index === 0 && onRowClick ? (
+                        <button
+                          type="button"
+                          aria-current={selected ? "true" : undefined}
+                          className="text-left text-ink underline-offset-2 hover:text-accent hover:underline"
+                        >
+                          {column.cell(row)}
+                          <span className="sr-only">{rowLabel?.(row)}</span>
+                        </button>
+                      ) : (
+                        column.cell(row)
+                      )}
+                    </td>
+                  ))}
+                </tr>
+                {expanded && (
+                  <tr className={`bg-bg ${rowBorder}`}>
+                    <td colSpan={columns.length} className="px-3 py-3 text-sm">{expanded}</td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

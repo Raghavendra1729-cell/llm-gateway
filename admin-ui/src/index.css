@@ -1,0 +1,89 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-sans--font-feature-settings: "tnum";
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+
+  --color-bg: #f1f4f6;
+  --color-panel: #ffffff;
+  --color-ink: #131a21;
+  --color-ink-2: #45525e;
+  --color-ink-3: #5f6b76;
+  --color-rule: #e1e6ea;
+  --color-rule-strong: #c9d1d8;
+  --color-field: #8d98a3;
+  --color-accent: #2b4acb;
+  --color-accent-strong: #2340b3;
+  --color-row-hover: #f6f8fa;
+  --color-accent-soft: #ecf0fb;
+  --color-ok: #17794a;
+  --color-ok-soft: #e3f2ea;
+  --color-warn: #9a5b00;
+  --color-warn-soft: #fbf0dc;
+  --color-bad: #b3261e;
+  --color-bad-soft: #fbe7e5;
+  --color-off: #5f6b76;
+  --color-off-soft: #eef1f3;
+
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;
+  --text-sm--line-height: 20px;
+  --text-base: 14px;
+  --text-base--line-height: 20px;
+  --text-md: 16px;
+  --text-md--line-height: 24px;
+  --text-lg: 20px;
+  --text-lg--line-height: 28px;
+  --text-fig: 28px;
+  --text-fig--line-height: 32px;
+  --text-fig--letter-spacing: -0.01em;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    background: var(--color-bg);
+    color: var(--color-ink);
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .input {
+    height: 32px;
+    border: 1px solid var(--color-field);
+    border-radius: 4px;
+    background: var(--color-panel);
+    padding: 0 8px;
+  }
+  .input:disabled {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes row-new {
+    from {
+      background-color: var(--color-accent-soft);
+    }
+    to {
+      background-color: transparent;
+    }
+  }
+  .row-new {
+    animation: row-new 1.5s ease-out 1;
+  }
+}
