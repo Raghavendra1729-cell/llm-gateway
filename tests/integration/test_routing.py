@@ -29,6 +29,13 @@ async def wait_for_state(gw, name: str, state: str, timeout: float = 4) -> None:
         await asyncio.sleep(0.05)
 
 
+async def wait_out_cooldown(opened_seen: float, cooldown_s: float) -> None:
+    """The breaker opened no later than `opened_seen`, so it allows a trial after this."""
+    remaining = opened_seen + cooldown_s - time.monotonic()
+    if remaining > 0:
+        await asyncio.sleep(remaining + 0.05)
+
+
 async def admin_post(gw, path: str) -> httpx.Response:
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
         return await client.post(f"{gw.url}{path}", headers={"X-Admin-Key": ADMIN_KEY})
@@ -60,8 +67,9 @@ async def test_trial_after_the_cooldown_closes_the_breaker(start_mocks, make_gat
     for _ in range(2):
         await post(gw, key)
     assert (await provider_states(gw))["mock"]["breaker"] == "open"
+    opened_seen = time.monotonic()
     first.set_behaviour(error_rate=0)
-    await asyncio.sleep(0.5)
+    await wait_out_cooldown(opened_seen, 0.4)
     r = await post(gw, key)
     assert r.headers["x-gateway-provider"] == "mock"
     assert (await provider_states(gw))["mock"]["breaker"] == "closed"
@@ -74,7 +82,9 @@ async def test_failed_trial_keeps_the_breaker_open(start_mocks, make_gateway):
     key = (await create_key(gw))["key"]
     for _ in range(2):
         await post(gw, key)
-    await asyncio.sleep(0.5)
+    assert (await provider_states(gw))["mock"]["breaker"] == "open"
+    opened_seen = time.monotonic()
+    await wait_out_cooldown(opened_seen, 0.4)
     r = await post(gw, key)
     assert r.status_code == 200 and r.headers["x-gateway-failovers"] == "1"
     assert first.stats()["requests"] == 3
