@@ -1,0 +1,169 @@
+# Design
+
+## High level
+
+### Parts
+
+- HTTP layer: FastAPI, async, one shared httpx client for upstream calls.
+- Auth: gateway key to key record.
+- Limits: one atomic Redis script for requests per minute, tokens per minute, tokens per day and an optional per-user requests per minute. This gateway is the one place rate limiting lives.
+- Router: alias to an ordered list of providers. It skips providers that are down, disabled, unconfigured (empty `api_key_env`, such as HF locally), have an open breaker or lack a capability the request uses.
+- Usage queue with a background writer to Postgres, and a counter for refused requests with its own writer.
+- Provider client, stream relay and a background health checker.
+- Admin API and a small React dashboard served at `/dashboard`. The Dockerfile has three targets: `dashboard` (builds the UI), `mock` and `gateway` (the default, API plus built UI).
+- Two mock providers (OpenAI format) for tests, demos and the load test.
+
+### One request
+
+```mermaid
+flowchart TD
+    C[Client] --> A[Auth: key lookup]
+    A -->|bad key| E1[401]
+    A --> Q[Reserve a usage slot]
+    Q -->|queue full| E3[503]
+    Q --> L[Admit script: limits and budget]
+    L -->|over limit| E2[429 or 503, counted as refused]
+    L --> R[Router: targets with the needed capabilities, usable ones in order]
+    R --> P[Provider attempt]
+    P -->|fails before first chunk| R
+    P --> S[Relay to client]
+    S --> CL[Call.close: row queued, limits settled]
+    CL --> U[Usage queue]
+    U --> W[Writer]
+    W --> PG[(Postgres)]
+```
+
+Failures before the first chunk go back to the router for the next target, at most `MAX_TRIES` in all.
+
+### Stores
+
+| Store | Holds | Why |
+|---|---|---|
+| Postgres | keys, usage records, refused counts, provider events | Must survive restarts; unique request id |
+| Redis | rate limit buckets, daily budget counters, key cache | Fast and atomic; losing it is acceptable |
+| Process memory | provider health, breaker state, disable flags, usage queue, refusal counters, Redis-down fallback buckets | Per copy of the gateway |
+| YAML config | providers, aliases, capabilities | Changes rarely, reviewed in git |
+
+### Failures
+
+| What breaks | What happens |
+|---|---|
+| Provider down (health check) | Marked down after two failed pings; router skips it |
+| Provider fails before first chunk | Next target. Connection errors, timeouts and 5xx count toward the breaker |
+| Provider returns 429 | Next target, breaker untouched. If nothing else is left, 429 with its Retry-After goes to the client |
+| Provider returns 401, 402 or 403 | Next target. The provider is marked down and an error is logged (my misconfiguration). It stays down, health pings do not bring it back; only enabling it in the admin API (or a restart) does. This also works for a provider with no health URL |
+| Provider returns 404 | Next target, error logged (wrong model or URL), breaker untouched |
+| Provider returns another 4xx | Next target, breaker untouched. If nothing else answers, the caller gets the last failure's error; for a 4xx that is `upstream_rejected` with the provider's status |
+| Provider never answers | Fails at `timeout_s` (non-streaming) or `first_token_timeout_s` (streaming), then the next target |
+| Provider fails after first chunk | Error event, then `[DONE]`, status `stream_error`, partial usage recorded. No retry |
+| All targets fail | The last failure decides: 502, 504 for a timeout, 429 for rate limiting, the provider's 4xx for a rejection |
+| No usable provider | 503 `no_provider_available`, no quota spent |
+| Client disconnects | Upstream call cancelled, status `client_cancelled`. The reservation is kept once a provider had the request, refunded if none did |
+| Redis refuses connections | Local buckets: requests capped at `FALLBACK_RPM`, the key's tpm, no budget check. Redis is skipped for `REDIS_RETRY_S` |
+| Redis times out | 503 `limiter_unavailable` with `Retry-After`, Redis skipped for `REDIS_RETRY_S` |
+| Postgres down | Auth uses cached keys while they last, else 503 `auth_unavailable`. Usage rows wait in the queue. Queue full gives 503 `usage_backlog_full` |
+| Gateway stops | Open streams are cancelled after 10 s, their rows written, usage queue and refusal counters flushed. A crash loses what is still in memory |
+
+Requests refused at admission (rate limit, user limit, budget, limiter unavailable, usage queue full) are counted per minute, key and reason in `refused_requests`. They write no usage row.
+
+## Low level
+
+### Module layout
+
+```
+app/
+  config.py, main.py, errors.py, logging.py
+  middleware.py      request id, body size cap, JSON 500, per-request cleanup
+  api/               chat.py (chat, models, disconnect watcher), admin.py, system.py, deps.py
+  services/          auth, limiter (+ admit.lua, settle.lua), chat (Call, handle), proxy,
+                     router, status (ProviderStatus), health, breaker, usage, refusals,
+                     metrics, sse, tokens
+  clients/           provider (httpx), redis, db
+  repositories/      asyncpg queries: keys, usage, refusals, provider_events
+  schemas/           pydantic models at the edges (chat, admin)
+  db/migrate.py      applies numbered .sql files from db/migrations/
+mock_provider/  admin-ui/  scripts/seed_key.py  loadtest/
+```
+
+Routes parse the request, call a service and shape the response. Services hold the logic. Clients and repositories do the I/O. The chat route is not that thin: it also runs the disconnect watcher, because Starlette does not cancel a handler when the client leaves. It runs the work and a watcher as two tasks, cancels the work if the client goes, and returns 499.
+
+### Tables
+
+- `api_keys`: id, name, key_hash (unique), key_prefix, rpm_limit, tpm_limit, daily_tokens, user_rpm_limit (nullable), active, created_at.
+- `usage_records`: id, request_id (unique, made by the gateway), client_request_id, key_id, alias, provider, model, prompt_tokens, completion_tokens, tokens_estimated, status, failovers, ttft_ms, total_ms, gateway_ms, created_at. Indexes on (key_id, created_at), client_request_id and created_at.
+- `refused_requests`: minute, key_id, status, count. Primary key (minute, key_id, status). Why counters and not rows: a key holder could otherwise write one row per refusal as fast as they can send requests. Counters cost at most one row per key, reason and minute.
+- `provider_events`: id, provider, event, detail, created_at.
+- `schema_migrations`: names of applied migrations.
+
+Counters are held in process and written with one upsert every `REFUSALS_FLUSH_S` (5 s). If the write fails they stay in memory and are retried. They are flushed on shutdown and lost on a crash.
+
+### Redis keys
+
+| Key | Value |
+|---|---|
+| `key:{hmac}` | JSON of the key record, TTL `KEY_CACHE_TTL_S`; or `revoked`, a tombstone written when a key is turned off |
+| `rl:req:{key_id}` | request bucket |
+| `rl:tok:{key_id}` | token bucket |
+| `rl:user:{key_id}:{h}` | per-user request bucket |
+| `budget:{key_id}:{yyyymmdd}` | tokens used today, expires after 48 hours |
+
+The `key:` name is HMAC-SHA256 of the sha256 of the key, with the secret `KEY_CACHE_SECRET` (random per process when empty, so set it when several processes share Redis). Someone who writes a record into Redis cannot place it under a token they choose. Limit: with Redis write access they can still overwrite entries or delete budgets, so Redis is published on 127.0.0.1 only. Breaker and health state are not in Redis.
+
+### Keys
+
+A key is `gw_` plus a random string. Only its sha256 is stored, plus a 10 character prefix for display. The full key is shown once. PATCH removes the cached record, or writes a `revoked` tombstone when the key is now inactive, so changes apply at once. Lookups fill the cache with `SET NX`, so they never overwrite a tombstone.
+
+### Admission and settle
+
+The admit script checks requests, tokens, the daily budget and the user bucket together.
+
+- User bucket: only if the request has a `user` and the key has `user_rpm_limit`. Capacity user_rpm_limit, refill user_rpm_limit/60 per second, costs 1 per request (not tokens).
+- Request bucket: capacity rpm, refill rpm/60 per second, costs 1.
+- Token bucket: capacity tpm, refill tpm/60 per second, costs the estimate.
+- Budget: a counter, passes if used + estimate is at most the daily limit. The budget day (in the key name) comes from the app clock in UTC; the buckets use Redis `TIME`, so several copies agree on refill.
+- If all pass, it deducts all. If any fails, it deducts nothing and says which one and the retry-after. If the budget key does not exist it returns "seed needed", and the service sets it with `SET NX EX 172800` from today's sum in Postgres, then calls again.
+
+The estimate is the characters of the whole body divided by 4, plus the completion cap times `n`. The cap is `max_tokens` (or `max_completion_tokens`), else `DEFAULT_MAX_TOKENS`, which is also sent upstream when the client sent none. An estimate bigger than the key's tpm or daily budget gets a 400.
+
+Settle runs once per call, from `Call.finish` (awaited for a non-streaming answer so its header shows the settled value, otherwise from `Call.close`): `diff = actual - estimate`; the token bucket moves by -diff and the budget counter by +diff, never below 0. If no provider was reached, `settle.lua` gives back the tokens and also the request and per-user allowance. Not refunded: requests admitted by the in-process fallback while Redis was down, and a `limiter_unavailable` (the gateway cannot know whether Redis charged it).
+
+### Router, health, breaker
+
+`targets_for(config, alias, status, used)` takes the alias entries in order, drops providers whose `supports` list lacks a capability the request uses, then keeps the usable ones (enabled, not down, breaker allows). A request uses `tools` when `tools` or `functions` is non-empty, and `response_format` when it is anything but `{"type": "text"}`. If no provider in the alias supports it: 400 `invalid_request`. If none is usable: 503.
+
+Health and breaker state live in one `ProviderStatus` per process. A request checks it again before each attempt, so a skipped provider does not use up a try.
+
+Health: a background task pings each health URL every `HEALTH_INTERVAL_S`. Two failures in a row mark it down. One success marks it up. No health URL counts as up. A provider marked down for credentials ignores pings until enabled again. State changes write a `provider_events` row.
+
+Breaker, per provider:
+
+```mermaid
+stateDiagram-v2
+    [*] --> CLOSED
+    CLOSED --> OPEN: BREAKER_FAILURES failures within BREAKER_WINDOW_S
+    OPEN --> HALF_OPEN: BREAKER_COOLDOWN_S passed, one trial allowed
+    HALF_OPEN --> CLOSED: trial succeeds
+    HALF_OPEN --> OPEN: trial fails
+```
+
+Each attempt gets a generation number. When the breaker changes state the generation moves on and an outcome with an old generation is ignored, so a slow request cannot close a breaker that opened after it started. The breaker takes a clock function so tests do not sleep.
+
+### Failover and relay
+
+`kind_of(status)` names each provider failure once: busy (429), credentials (401, 402, 403), not_found (404), rejected (other 4xx), fault (5xx, transport errors, timeouts, broken answers). `BREAKER_ACTION` and `failure_error` both read from it. Only faults count against the breaker. A 200 whose body or first event carries an `error` is classed by its type: provider-side is a fault, request-side is rejected.
+
+Failover is allowed only before the first chunk goes to the client. For a stream the proxy pulls the first chunk before it starts the response, so the headers name the provider that really answered. `first_token_timeout_s` covers connect, headers and the first event; `timeout_s` is the read timeout for a non-streaming call and the idle time between chunks.
+
+The relay forwards upstream SSE lines as they arrive without re-serialising them; it parses a copy to read usage. It reads upstream only after the client took the previous chunk, so nothing is buffered without bound. The gateway sets `stream_options.include_usage`; without provider usage, tokens are estimated and `tokens_estimated` is true. `ok` is set only after `[DONE]`; an unexpected end is `stream_error`. `STREAM_MAX_SECONDS` is a hard limit. `ttft_ms` is the time to the first chunk with content, tool calls or reasoning, not the role chunk.
+
+### Who ends a call
+
+`Call.close` is the only place a call is finished or released. The chat route builds the `Call` and registers `call.close` with the middleware, which runs all registered callbacks when the request is over, however it ended. `close` closes the relay and upstream response, waits for a running admit, then either releases the usage slot (never admitted) or queues the row and settles limits (once, with `client_cancelled` if nothing else set a status).
+
+### Usage queue
+
+Before admit, a request reserves a slot (`UsageWriter.reserve`). If unwritten rows plus held slots are already `USAGE_BUFFER_MAX`, it gets 503 `usage_backlog_full`. This is back-pressure: with Postgres down, new requests are refused rather than run unrecorded. It also caps in-flight requests per process. The writer inserts batches with `ON CONFLICT (request_id) DO NOTHING` and retries with backoff. `/metrics` shows `gateway_usage_slots_held` (0 when idle) and `gateway_usage_rows_unwritten`.
+
+### Observability
+
+One JSON log line per output line, with the request id. One access line per chat request. No prompt or answer text, and only the key prefix, is logged. Metrics have no key or user labels. `/metrics` needs `METRICS_TOKEN` as a bearer when set. The public `/v1/status` shows only name, health and last seen. The client's `X-Request-Id` (checked against `^[A-Za-z0-9._:-]{1,64}$`, else replaced) goes to the provider and onto every log line.
