@@ -1,6 +1,6 @@
 # Load and failure tests
 
-Every number here is in a result file under `loadtest/results/`, named next to it. There are two sets of runs. The newest is from the morning of 2026-12-15, on the current code (`20261215-054923.jsonl`, `failure-20261215-055137.jsonl`, `shutdown-20261215-055528.txt`). The older ones are from 2026-12-14, before the response cache was removed and the refusal counters and default `max_tokens` were added. I have not re-run the older steps (400 and 500 requests per second, the comparison with the old build) on the current code, so those rows describe the code of that day.
+Every number here is in a result file under `loadtest/results/`, named next to it. There are two sets of runs. The newest is from the morning of 2026-12-15, on the current code (`20261215-054923.jsonl`, `20261215-083308.jsonl`, `failure-20261215-055137.jsonl`, `shutdown-20261215-055528.txt`). The older ones are from 2026-12-14, before the response cache was removed and the refusal counters and default `max_tokens` were added. I have not re-run the comparison with the old build on the current code. The 2026-12-14 rows describe the code of that day, and I keep them separate from the 2026-12-15 runs.
 
 ## Setup
 
@@ -9,7 +9,7 @@ Every number here is in a result file under `loadtest/results/`, named next to i
 - Request: non-streaming, alias `mock`, a short prompt, `max_tokens` 16. The mock answers after a fixed 20 ms (`MOCK_LATENCY_MS=20`, the script's default).
 - Each step is 30 seconds at a constant arrival rate. Every rate is run twice: straight at the mock, then through the gateway. The difference is what the gateway adds.
 - The gateway also writes `gateway_ms` on every usage row: the time spent inside the gateway, not waiting on the provider. It is stored in whole milliseconds, so 0 means under 1 ms.
-- Commands: `loadtest/run.sh` (the default rates 50, 100, 200, 400) and `loadtest/run.sh "300 400 500" 30s` on 2026-12-14; `loadtest/run.sh "200 300" 30s` on 2026-12-15.
+- Commands: `loadtest/run.sh` (the default rates 50, 100, 200, 400) and `loadtest/run.sh "300 400 500" 30s` on 2026-12-14; `loadtest/run.sh "200 300" 30s` and `loadtest/run.sh "400 500" 30s` on 2026-12-15.
 
 ## Results
 
@@ -22,7 +22,20 @@ Every number here is in a result file under `loadtest/results/`, named next to i
 | 200 | 21.6 / 82.2 | 23.1 / 527.9 | 0 / 29 | 6,000 of 6,000 | 0 |
 | 300 | 21.6 / 22.5 | 22.9 / 25.2 | 0 / 1 | 9,001 of 9,001 | 0 |
 
-No request failed in either step. The 300 step looks like the 2026-12-14 ones. The 200 step has a tail I cannot explain: p99 528 ms and slowest 1,235 ms through the gateway, and `gateway_ms` p99 of 29 ms, against at most 1 ms in every other step in these files at 300 or below. The direct run just before it also had a tail (p99 82 ms, slowest 361 ms), so some of it came from the machine. It was the first step after the run started and I did not repeat it. I did not run 400 or 500 on 2026-12-15.
+No request failed in either step. The 300 step looks like the 2026-12-14 ones. The 200 step has a tail I cannot explain: p99 528 ms and slowest 1,235 ms through the gateway, and `gateway_ms` p99 of 29 ms, against at most 1 ms in every other step in these files at 300 or below. The direct run just before it also had a tail (p99 82 ms, slowest 361 ms), so some of it came from the machine. It was the first step after the run started and I did not repeat it. I ran 400 and 500 afterwards, below.
+
+I ran 400 and 500 later that morning with `loadtest/run.sh "400 500" 30s`, file `20261215-083308.jsonl` (AC power, nothing else running, current code):
+
+| Requests/s | Requests through gateway | 200 / 429 / 503 | Not started by k6 | Direct p50 / p99 (ms) | Through gateway p50 / p99 (ms) | gateway_ms p50 / p99 | Usage rows / 200s |
+|---|---|---|---|---|---|---|---|
+| 400 | 12,001 | 12,001 / 0 / 0 | 0 | 21.5 / 22.5 | 23.5 / 43.2 | 0 / 3 | 12,001 / 12,001 |
+| 500 | 14,421 | 8,292 / 0 / 6,129 | 580 | 21.7 / 22.4 | 322.5 / 13,850 | 42 / 88 | 8,292 / 8,292 |
+
+Direct to the mock both steps were clean: 12,001 and 15,000 requests, all 200, nothing dropped (same file). Through the gateway, 400 requests per second was clean: every request got 200, nothing was dropped, p50 was 2.0 ms above the direct p50, and `gateway_ms` was 0 ms at p50 and 3 ms at p99. The p99 of 43.2 ms is about 21 ms above the direct p99 and the slowest request took 139.8 ms. 500 requests per second broke: 6,129 of 14,421 requests got 503 (42.5%), 580 more were not started by k6, p50 was 322 ms, p90 5,954 ms, p99 13,850 ms and the slowest 29,730 ms. The gateway's own time rose to 42 ms at p50 and 88 ms at p99, and the 8,292 usage rows match the 8,292 answers with 200, so no rows were lost. The mock hit directly at 500 stayed at p99 22.4 ms, so the slowdown is in the gateway or what it depends on, not the mock.
+
+`20261215-083308.jsonl` does not say which 503 it was. k6 only counts status codes, and I did not read the gateway logs or `/admin/refusals` after the run. Reading the code, the 503s a request can get are `usage_backlog_full` (`app/services/usage.py`), `limiter_unavailable` and `budget_unavailable` (`app/services/limiter.py`), `auth_unavailable` (`app/services/auth.py`) and `no_provider_available` (`app/services/router.py`, for example if failures opened a breaker). A wait for a free connection to the provider (5 s pool wait in `app/clients/provider.py`) is a timeout towards the provider, which I expect to be a failover or a 504 rather than a 503, but I have not checked that. I have not shown which of these happened, so I give no cause.
+
+Compared with 2026-12-14, not merged: at 400 the 2026-12-15 run was clean (`20261215-083308.jsonl`), as `20261214-144436.jsonl` had been, while `20261214-205505.jsonl` and `20261214-210028.jsonl` had p99 near 7 s and 730 to 837 requests not started. One clean run on the current code against two bad ones on the older code does not show 400 is stable, so I still read it as the edge. At 500 the gateway was overloaded on both days: `20261214-210028.jsonl` had 706 503s and p99 13,333 ms, the rerun after the usage slot change (`20261214-213905.jsonl`) had 7,096 503s, and `20261215-083308.jsonl` had 6,129 503s and p99 13,850 ms. The code differs between those runs, so I do not rank them.
 
 ### 2026-12-14
 
@@ -42,7 +55,7 @@ What the table shows:
 
 - Up to 300 requests per second every request succeeded in every 2026-12-14 run, `gateway_ms` was at most 1 ms at p99, and the p50 through the gateway was 1.2 to 2.2 ms above the direct p50. That meets the latency and throughput targets in REQUIREMENTS.md for those runs.
 - The p99 through the gateway at 50 and 100 requests per second (38.0 and 41.4 ms) is 9 and 17 ms above the direct p99, while `gateway_ms` stayed at 1 ms. So the extra time is outside the part the gateway times itself (uvicorn, sending the response, the hop to the mock inside Docker, or the laptop). I have not found which. It is unexplained.
-- At 400 requests per second the single process falls behind in both runs: p50 is still normal but p99 is about 7 seconds and k6 could not start 730 to 837 requests. The gateway container's CPU, sampled with `docker stats` every few seconds during the second run (`docker-stats-20261214-210028.txt`), was between 45% and 50% of one core during the 300 step and climbed from 61% to 100% during the 400 step. It kept up once at 400 in the side-by-side check below, so one process tops out around 400 on this laptop. The first run of that day, on the earlier build, had 400 clean (`20261214-144436.jsonl`), so the 400 result is not stable.
+- At 400 requests per second the single process fell behind in both 2026-12-14 evening runs: p50 is still normal but p99 is about 7 seconds and k6 could not start 730 to 837 requests. The gateway container's CPU, sampled with `docker stats` every few seconds during the second run (`docker-stats-20261214-210028.txt`), was between 45% and 50% of one core during the 300 step and climbed from 61% to 100% during the 400 step. It kept up once at 400 in the side-by-side check below, so one process tops out around 400 on this laptop. The first run of that day, on the earlier build, had 400 clean (`20261214-144436.jsonl`), so the 400 result is not stable.
 - At 500 it is overloaded. 706 requests got 503 and 688 usage rows were lost; both are explained under "What overload looked like" below.
 - More throughput would need more uvicorn workers or more gateway containers. Limits and usage already live in Redis and Postgres, so copies share them; health and breaker state would not be shared.
 

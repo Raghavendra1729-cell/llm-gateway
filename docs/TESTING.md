@@ -68,7 +68,7 @@ Checked by hand on 2026-12-15: a request with `response_format` to `small` skips
 
 ## Not measured
 
-- Load numbers on the current code above 300 requests per second. The 400 and 500 runs are from 2026-12-14 (`load-test.md`).
+- Why the gateway returned 503 at 500 requests per second. The current-code run is `loadtest/results/20261215-083308.jsonl` (`load-test.md`); it does not record the 503 code, and I ran each rate once.
 - Anything on a server. All runs are on one laptop with the load generator on it.
 
 ## Not tested
