@@ -1,0 +1,124 @@
+# API
+
+Base URL locally: `http://localhost:8100`. Every error uses the OpenAI error shape:
+
+    {"error": {"message": "request rate limit reached for this key", "type": "rate_limit", "code": "rate_limit_exceeded"}}
+
+Every response carries `X-Request-Id`. If the client sent one (letters, digits and `._:-`, at most 64 characters) it is echoed and forwarded to the provider; otherwise the gateway makes one.
+
+## Chat (needs a gateway key)
+
+### POST /v1/chat/completions
+
+Headers:
+
+    Authorization: Bearer gw_...
+    X-Request-Id: req_7f3a            optional
+
+Body: the OpenAI chat completions format. `model` is an alias (`small`, `main`, `mock`). Unknown fields go to the provider untouched. The gateway checks these itself:
+
+| Field | Rule |
+|---|---|
+| `max_tokens`, `max_completion_tokens` | 1 to `MAX_TOKENS_CAP` (8192). The larger one is reserved. When both are missing the gateway reserves `DEFAULT_MAX_TOKENS` (512) and also sends it upstream as `max_tokens` |
+| `n` | 1 to 8; multiplies the reservation |
+| `user` | optional; turns on the per-user limit when the key has one. Diablo sends a hashed visitor id |
+| `stream_options` | object; the gateway adds `include_usage: true` for streams |
+| `tools`, `functions`, `response_format` | passed on, but only to providers that support them. If no provider in the alias does, 400 `invalid_request` names the missing capability. `response_format` counts as used unless it is `{"type": "text"}` |
+
+Non-streaming response: the provider's JSON as it came (`model` shows the real model), plus headers:
+
+| Header | Meaning |
+|---|---|
+| `X-Gateway-Provider` | which provider answered |
+| `X-Gateway-Failovers` | how many providers failed before that one |
+| `X-Gateway-Request-Id` | the gateway's own id, the key of the usage row |
+| `X-RateLimit-Remaining-Requests` | requests left in this key's bucket |
+| `X-RateLimit-Remaining-Tokens` | tokens left in the per-minute bucket: after settling for non-streaming, right after the estimate for streams. Left out while Redis is down |
+
+With `"stream": true` the response is `text/event-stream`, relayed chunk by chunk and ending with `data: [DONE]`. The last chunk before `[DONE]` carries `usage`. If the provider fails after the first chunk, the stream ends with
+
+    data: {"error": {"message": "the provider stream failed", "type": "upstream_error", "code": "upstream_error"}}
+    data: [DONE]
+
+and is not retried.
+
+When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 200 whose `error` the request caused), the gateway tries the next provider first. Only if nothing else answers does the caller get an error, and it is the error of the last failure: a 400 then a 5xx gives 502. If the last failure was the 4xx, the caller gets `upstream_rejected` with the provider's status.
+
+`GET /v1/models` lists the aliases in the OpenAI list shape.
+
+## Errors
+
+| Status | `error.code` | When |
+|---|---|---|
+| 400 | `invalid_request` | bad body, unknown alias, cost fields out of range, request bigger than the key's tpm or budget, or no provider in the alias supports a capability the request uses |
+| provider's 4xx | `upstream_rejected` | see above |
+| 401 | `invalid_api_key` | missing, unknown or revoked key |
+| 404 / 405 | `not_found` / `method_not_allowed` | unknown path / wrong method |
+| 413 | `request_too_large` | body over `MAX_BODY_BYTES` |
+| 429 | `rate_limit_exceeded` | key requests or tokens per minute, or the provider is rate limiting; has `Retry-After` |
+| 429 | `user_rate_limit_exceeded` | this `user`'s requests per minute inside the key; `Retry-After` |
+| 429 | `budget_exceeded` | the key's daily budget; `Retry-After` is seconds to UTC midnight |
+| 500 / 502 | `internal_error` / `upstream_error` | a bug / every provider tried failed |
+| 503 | `no_provider_available` | none usable for the alias (down, disabled, breaker open, unconfigured); `Retry-After`; costs no quota |
+| 503 | `usage_backlog_full` | unwritten usage rows plus requests in flight reached `USAGE_BUFFER_MAX` |
+| 503 | `budget_unavailable`, `limiter_unavailable` | Redis lost the budget and Postgres cannot rebuild it / Redis did not answer in time (`Retry-After`) |
+| 503 | `cache_unavailable` | turning a key off: saved in Postgres, but the revoked marker could not be written to Redis; retry |
+| 503 | `auth_unavailable` | key not cached and Postgres cannot be read; `Retry-After` |
+| 504 | `upstream_timeout` | no answer in time and nothing left to try |
+
+## System (no key)
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/health` | the process is alive |
+| GET | `/ready` | 200 when Redis and Postgres answer, else 503 with `failed` |
+| GET | `/v1/status` | public provider list for Diablo's status page |
+| GET | `/metrics` | Prometheus text; needs `Authorization: Bearer <METRICS_TOKEN>` when that is set |
+
+`/v1/status` returns `{"providers": [{"name": "mock", "healthy": true, "last_seen": "2026-12-14T08:49:10Z"}]}`. `last_seen` is the last successful check or request, `null` if never.
+
+`/metrics` series (no key or user labels):
+
+| Name | Type | What |
+|---|---|---|
+| `gateway_requests_total{alias,provider,status}` | counter | every finished chat request, by how it ended |
+| `gateway_added_latency_seconds` | histogram | time the gateway added (`gateway_ms`) |
+| `gateway_ttft_seconds{provider}` | histogram | time to the first chunk with output (content, tool calls or reasoning); for non-streaming, until the whole answer arrived |
+| `gateway_tokens_total{direction}` | counter | prompt and completion tokens |
+| `gateway_rate_limited_total{kind}` | counter | 429s by `error.code` |
+| `gateway_failovers_total{from_provider,to_provider}` | counter | moves to the next provider |
+| `gateway_provider_up{provider}` | gauge | 1 when the provider can take traffic |
+| `gateway_breaker_open{provider}` | gauge | 1 when its breaker is open |
+| `gateway_usage_slots_held` | gauge | requests in flight holding a usage slot; 0 when idle |
+| `gateway_usage_rows_unwritten` | gauge | usage rows queued or being written |
+| `gateway_redis_errors_total` | counter | failed Redis calls |
+
+## Admin (header `X-Admin-Key`)
+
+If `ADMIN_KEY` is empty every admin request is refused.
+
+| Method | Path | What |
+|---|---|---|
+| POST | `/admin/keys` | create a key; the full key is in the response once |
+| GET | `/admin/keys` | list keys with limits and `tokens_used_today` (the Redis counter, or today's Postgres total when Redis has none). |
+| PATCH | `/admin/keys/{id}` | change limits (`rpm_limit`, `tpm_limit`, `daily_tokens`, `user_rpm_limit`) or `active`; `active: false` revokes at once |
+| GET | `/admin/usage/summary?day=YYYY-MM-DD` | totals for a UTC day (default today), `per_minute` by provider for the last 60 minutes, `refused` (counts of all five reasons for the day) and `refused_per_minute` (`[{minute, status, count}]`, last 60 minutes) |
+| GET | `/admin/refusals?key_id=&status=&limit=` | refused-request counters, newest first |
+| GET | `/admin/requests` | usage rows newest first. Filters: `key_id`, `provider`, `status`, `failovers_gt0`, `client_request_id`. Paging: `limit` (1 to 200), `cursor` (`next_cursor` of the last page) |
+| GET | `/admin/requests/{gateway_request_id}` | one row |
+| GET | `/admin/providers` | state, breaker, failures in a row, since, last latency, last seen, enabled, last 20 events |
+| POST | `/admin/providers/{name}/disable` | take a provider out by hand |
+| POST | `/admin/providers/{name}/enable` | put it back and reset its health to unknown, so a provider marked down after a 401 is tried again |
+
+Create a key: `POST /admin/keys` with `{"name": "diablo-local", "rpm_limit": 60, "tpm_limit": 20000, "daily_tokens": 300000, "user_rpm_limit": 10}` returns 201 with the record and `"key": "gw_…"`, shown once.
+
+Refused requests:
+
+    GET /admin/refusals?status=rate_limited&limit=2
+
+    {"data": [{"minute": "2026-12-15T09:41:00Z", "key_id": "…", "status": "rate_limited", "count": 14},
+              {"minute": "2026-12-15T09:40:00Z", "key_id": "…", "status": "rate_limited", "count": 3}]}
+
+`status` is one of `rate_limited`, `user_rate_limited`, `budget_exceeded`, `limiter_unavailable`, `usage_backlog_full`. These are counters per minute, key and reason, not rows (why: see DESIGN.md, Tables).
+
+Usage row `status` values: `ok`, `upstream_error`, `upstream_timeout`, `upstream_rejected`, `no_provider_available` (after admission, every target was skipped), `stream_error`, `client_cancelled`. Requests refused at admission (401, 400, 429, the 503s above) write no usage row; the five refusal reasons are counted instead.
