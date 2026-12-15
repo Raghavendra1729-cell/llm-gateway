@@ -152,7 +152,6 @@ async def first_working[T](
             raise
         finally:
             result.upstream_s += time.monotonic() - began
-        status.succeeded(target.provider, generation)
         return value
     if last is None:
         raise no_provider_available()
@@ -227,6 +226,7 @@ async def complete(
         return payload
 
     payload = await first_working(targets, attempt, result, max_tries, status)
+    status.succeeded(result.provider, result.generation)
     result.ttft_ms = result.elapsed_ms()
     numbers = tokens.usage_numbers(payload.get("usage"))
     if numbers:
@@ -273,7 +273,11 @@ async def open_stream(
                 raise
             raise mapped from exc
 
-    return await first_working(targets, attempt, result, max_tries, status)
+    opened = await first_working(targets, attempt, result, max_tries, status)
+    # A first chunk proves nothing yet: relay_stream reports the outcome when the stream ends.
+    # Until then the half-open trial stays taken, and closing the stack gives it back.
+    opened.stack.callback(status.release, result.provider, result.generation)
+    return opened
 
 
 class StreamEnded(Exception):
@@ -307,6 +311,7 @@ async def relay_stream(
                 yield sse.event_bytes(data)
                 if data == "[DONE]":
                     status = "ok"
+                    providers.succeeded(result.provider, result.generation)
                     break
                 began = time.monotonic()
                 try:

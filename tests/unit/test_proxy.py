@@ -7,7 +7,13 @@ from app.config import AliasTarget, ProviderConfig, ProvidersConfig, Target
 from app.errors import GatewayError
 from app.services.chat import failure_status
 from app.services.metrics import Metrics
-from app.services.proxy import TargetFailed, check_status, first_working
+from app.services.proxy import (
+    TargetFailed,
+    check_status,
+    first_working,
+    open_stream,
+    relay_stream,
+)
 from app.services.router import no_provider_available
 from app.services.status import ProviderStatus
 from app.services.usage import CallRecord
@@ -116,3 +122,55 @@ async def run_failing(status, targets, code) -> str:
 )
 def test_row_status_is_our_own_error_code_or_upstream_error(error, expected):
     assert failure_status(error) == expected
+
+
+class DiesAfterRoleChunk(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
+        raise httpx.ReadError("connection lost")
+
+
+class Completes(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n'
+
+
+async def trial_stream(body: httpx.AsyncByteStream) -> tuple[ProviderStatus, str]:
+    """Runs one streaming request as the half-open trial of provider a."""
+    status, targets, now = setup()
+    status.failed("a", status.breakers["a"].generation)
+    now[0] = 5
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=body))
+    result = CallRecord()
+    async with httpx.AsyncClient(transport=transport) as client:
+        opened = await open_stream(client, targets[:1], {}, "r", result, 1, status)
+        assert status.breakers["a"].state == "half_open"
+        assert status.begin("a") is None  # the trial is still running
+        sent = [chunk async for chunk in relay_stream(opened, result, 5, status)]
+    assert sent[-1] == b"data: [DONE]\n\n"
+    return status, result.status
+
+
+async def test_half_open_trial_that_dies_mid_stream_opens_the_breaker_again():
+    status, row_status = await trial_stream(DiesAfterRoleChunk())
+    assert row_status == "stream_error"
+    assert status.breakers["a"].state == "open"
+    assert status.begin("a") is None
+
+
+async def test_half_open_trial_closes_the_breaker_only_when_the_stream_completes():
+    status, row_status = await trial_stream(Completes())
+    assert row_status == "ok"
+    assert status.breakers["a"].state == "closed"
+
+
+async def test_half_open_trial_abandoned_before_it_is_read_gives_the_trial_back():
+    status, targets, now = setup()
+    status.failed("a", status.breakers["a"].generation)
+    now[0] = 5
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=Completes()))
+    async with httpx.AsyncClient(transport=transport) as client:
+        opened = await open_stream(client, targets[:1], {}, "r", CallRecord(), 1, status)
+        await opened.stack.aclose()
+    assert status.breakers["a"].state == "half_open"
+    assert status.begin("a") is not None

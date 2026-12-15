@@ -142,7 +142,7 @@ stateDiagram-v2
     [*] --> CLOSED
     CLOSED --> OPEN: BREAKER_FAILURES failures within BREAKER_WINDOW_S
     OPEN --> HALF_OPEN: BREAKER_COOLDOWN_S passed, one trial allowed
-    HALF_OPEN --> CLOSED: trial succeeds
+    HALF_OPEN --> CLOSED: trial succeeds (a stream only when it reaches DONE)
     HALF_OPEN --> OPEN: trial fails
 ```
 

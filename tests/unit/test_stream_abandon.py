@@ -268,7 +268,7 @@ async def test_finished_stream_is_recorded_as_ok():
         yield "[DONE]"
 
     opened = OpenStream(AsyncExitStack(), events(), json.dumps({"choices": []}))
-    stream = proxy.relay_stream(opened, call.result, 30, None)
+    stream = proxy.relay_stream(opened, call.result, 30, SimpleNamespace(succeeded=lambda *_: None))
     async for _ in stream:
         pass
     assert call.result.status == "ok"
