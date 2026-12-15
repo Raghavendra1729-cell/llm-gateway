@@ -104,15 +104,15 @@ Nothing is deployed. What exists and has been run locally: the Dockerfile and th
 For a real host I would use one small VM running this same Compose file plus Caddy in front for HTTPS:
 
 1. Create the VM (I want to do this with Terraform; not written yet). Open ports 80 and 443, and 22 from my IP only. Postgres and Redis stay on the Compose network and are not published to the host.
-2. Copy `docker-compose.yml`, `docker-compose.prod.yml` and a `.env` (mode 600) with `ADMIN_KEY`, `METRICS_TOKEN`, `HF_TOKEN`, `POSTGRES_PASSWORD` and `REDIS_PASSWORD`. Set `KEY_CACHE_SECRET` if more than one gateway process will run.
-3. Put Caddy in front. It gets a certificate on its own, and this Caddyfile keeps `/metrics` off the internet while passing `/v1`, `/admin` and `/dashboard` (the dashboard is meant to be reached from anywhere; see "Deploying with the dashboard"):
+2. Clone the repo on the VM. The Compose file builds the images from the source (`gateway-local`, `gateway-mock`) and nothing is pushed to a registry, so the two Compose files alone are not enough. Add a `.env` (mode 600) with `ADMIN_KEY`, `METRICS_TOKEN`, `HF_TOKEN`, `POSTGRES_PASSWORD` and `REDIS_PASSWORD`. Set `KEY_CACHE_SECRET` if more than one gateway process will run.
+3. Put Caddy in front. The Compose files have no Caddy service yet. `docker-compose.prod.yml` publishes no port, so Caddy has to run as a container on the same Compose network, where the name `gateway` resolves. It gets a certificate on its own, and this Caddyfile keeps `/metrics` off the internet while passing `/v1`, `/admin` and `/dashboard` (the dashboard is meant to be reached from anywhere; see "Deploying with the dashboard"):
 
        gateway.example.com {
            respond /metrics 404
            reverse_proxy gateway:8100
        }
-4. `docker compose -f docker-compose.yml -f docker-compose.prod.yml pull`, then the same with `up -d`, then the smoke test: `curl https://<host>/ready` and one request on the `mock` alias (the mocks only start with `--profile mocks`).
-5. Roll back by setting the previous image tag and running the same `up -d` again.
+4. `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`, then the smoke test: `curl https://<host>/ready` and one request on the `mock` alias (the mocks only start with `--profile mocks`).
+5. Roll back by checking out the previous commit and running the same command again. The images have no version tags.
 
 `docker-compose.prod.yml` goes on top of the local file. It refuses to start until `.env` has `POSTGRES_PASSWORD` and `REDIS_PASSWORD` (letters and digits only, they are put into the connection URLs), publishes no port on the host, so no `ports:` line has to be removed by hand, drops the `host.docker.internal` entry, and leaves the mocks out. Postgres only reads its password when the data volume is first created, so set it before the first start. Checked with `docker compose config` only, not on a host.
 
@@ -127,7 +127,7 @@ The dashboard has one login: the `ADMIN_KEY`. To put it on a public host:
    Anything shorter than 32 characters turns the admin API off.
 2. Serve it over HTTPS only. The key travels in a header on every admin call, so plain HTTP would show it to anyone on the path. Caddy (above) gets a certificate on its own; do not publish port 8100 to the internet, only Caddy's 443.
 3. Set `TRUST_X_FORWARDED_FOR=true`, because failed logins are limited per client address and behind Caddy every request comes from Caddy's address: with it off, all visitors share one bucket and anyone can lock the dashboard. Leave it `false` when nothing sits in front: then the header is ignored, otherwise any caller could send a new address with every guess. Caddy replaces the header with the address it saw, and the gateway reads only the last entry.
-4. After `docker compose up -d`, check `docker compose logs gateway | grep "admin API"` says `admin API on` with `trust_x_forwarded_for` as expected.
+4. After the `up -d` above, check `docker compose logs gateway | grep "admin API"` says `admin API on` with `trust_x_forwarded_for` as expected.
 
 After 10 wrong keys from one address, every admin call from it gets 429, even with the right key, until attempts refill (one per minute, so at most 10 minutes after the wrong keys stop). The dashboard shows how long to wait. This is a trade-off I accept: someone on the same network as me can lock me out for that long. The long random key is what really protects the dashboard; the limit is a second layer. If I am locked out and cannot wait: `docker compose exec redis redis-cli del rl:admin:<my address>`. When `REDIS_PASSWORD` is set, Redis refuses that without the password: `docker compose exec redis redis-cli -a <password> del rl:admin:<my address>`. To keep the dashboard off the internet entirely, add `@admin path /admin* /dashboard*` and `respond @admin 404` for every address except mine (`not remote_ip <my ip>`) to the Caddyfile; I do not, because I log in from different networks.
 
