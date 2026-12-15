@@ -140,7 +140,7 @@ The integration tests start the gateway and mock providers inside the test proce
 
 The path is Diablo -> gateway -> Sasta Ollama. Diablo calls the gateway at `http://localhost:8100/v1` with a `gw_` key (its `GATEWAY_URL` and `GATEWAY_KEY`). The gateway has Sasta Ollama, a local MLX server on port 8000, as the provider `sasta`. From inside Compose it reaches it at `host.docker.internal:8000`; `SASTA_URL` and `SASTA_SHARED_SECRET` in `.env` change that.
 
-Which alias Diablo sends: I read `~/Desktop/diablo/backend`. Its chat turns (`src/services/chat_service.py`) use `main`. `small` is used for one short email-cleanup call (`src/utils/email_normalizer.py`) and by its eval script. So the README's old line "Diablo uses `small`" was wrong; chat is `main`.
+Diablo sends the alias `main` for its chat turns and `small` for one short email-cleanup call.
 
 Hugging Face is set up as the provider `hf` but is switched off while `HF_TOKEN` is empty. `main` is hf first, then sasta; `small` is sasta first, then hf. Without a token both reach `sasta`. A request with `response_format` to `small` skips `sasta` because it is flagged as not supporting it, and gets 503 `no_provider_available` when no other provider can serve it. `docs/RUNBOOK.md` has the connect steps.
 
