@@ -134,6 +134,7 @@ async def first_working[T](
         attempts += 1
         if previous:
             status.failover(previous, target.provider)
+            result.failovers += 1
         result.provider, result.model = target.provider, target.model
         result.generation = generation
         began = time.monotonic()
@@ -142,7 +143,6 @@ async def first_working[T](
         except TargetFailed as exc:
             report_failure(status, target.provider, generation, exc)
             last, previous = exc, target.provider
-            result.failovers += 1
             log.warning(
                 "upstream attempt failed", extra={"provider": target.provider, "reason": str(exc)}
             )

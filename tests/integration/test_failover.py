@@ -58,6 +58,7 @@ async def test_all_providers_failing_gives_502_and_refunds(start_mocks, make_gat
     assert int(ok.headers["x-ratelimit-remaining-tokens"]) > 990 - 5
     rows = await usage_rows(2)
     assert rows[0]["status"] == "upstream_error"
+    assert rows[0]["failovers"] == 0  # nothing to move to, as the failover metric counts it
     assert rows[0]["completion_tokens"] == 0
     assert rows[0]["provider"] == "mock" and rows[0]["model"] == "mock-1"
 
