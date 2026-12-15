@@ -2,20 +2,61 @@
 
 Every model call in my projects goes through this one service. It takes OpenAI-style chat completion requests with a gateway key, checks the key, applies rate limits and a daily token budget, picks a provider for the model name, streams the answer back, and records the token usage of each request in Postgres.
 
-I built it because my other two projects both call a model: Diablo (a chat agent over my GitHub repos) and Sasta Ollama (my own small model server). I wanted provider keys, rate limits, budgets and failover in one place instead of in each app. `docs/DECISIONS.md` says why the limits are here and not in the callers.
+![Dashboard overview: today's totals, one lane per provider with its last hour of traffic, and the latest requests](docs/images/overview.png)
 
-## What it does
+The screenshots in this README are from the running dashboard on my laptop on 2026-12-15. There is no automated browser test.
 
-- **Keys.** Each app gets a `gw_...` key. Only its sha256 is stored. A key has requests per minute, tokens per minute, a daily token budget and an optional per-user limit (the OpenAI `user` field).
-- **Limits.** One Lua script in Redis checks all the buckets together and takes from all of them or none, so 200 requests at once against a limit of 20 let 20 through (plus one more for every 3 seconds the burst takes, which is what a token bucket refills). If Redis is stopped, each key gets a small in-memory limit (10 requests per minute by default); if Redis is slow, the gateway answers 503 rather than guess. A 429 says which limit was hit and has a `Retry-After`.
-- **Routing.** A model alias (`main`, `small`) maps to an ordered list of providers in `providers.yaml`. Providers that are down, disabled, not configured or behind an open circuit breaker are skipped.
-- **Failover.** If a provider fails before the first byte of the answer reaches the client, the next one is tried. After that the stream is passed through as it arrives, and a failure ends it with an error event.
-- **Usage.** One row per request in Postgres: tokens, provider, status, timings. The rows go through a bounded queue so a slow database does not slow down answers.
-- **Mock provider.** A fake OpenAI-compatible server that can add latency, stream, return errors, hang or go down on command. The tests, the load test and the failure runs all use it, so nothing here calls a paid model.
-- **Dashboard.** A small React + TypeScript admin page. The overview has today's numbers and one lane per provider with its state and the last hour of its traffic, so a failover shows as bars moving from one lane to the next. There are also pages for keys and their daily budget, the request log (each request has its own link, `/dashboard/requests/<id>`), and provider events.
-- **Refused requests.** Every 429 and 503 from the limits is counted per key, reason and minute, and shown on the dashboard.
+## Run it
 
-## Flow
+    cp .env.example .env      # then put a random string of 32+ characters after ADMIN_KEY=
+    docker compose up -d --build
+    docker compose ps --format '{{.Name}} {{.Status}}'
+
+All five containers (gateway, postgres, redis, mock, mock-b) should say `healthy` after about 40 seconds. The dashboard is at http://localhost:8100/dashboard and asks for the `ADMIN_KEY`.
+
+It needs Docker with Compose and nothing else. The tests need Python 3.13 and Node 20 or newer, the load tests need k6, and `main` and `small` only give real answers when Sasta Ollama runs on port 8000 (its own repo) or `HF_TOKEN` is set.
+
+Ports: gateway 8100, Postgres 5433, Redis 6380, mocks 9100 and 9101. If one is taken, `GATEWAY_PORT`, `POSTGRES_PORT`, `REDIS_PORT`, `MOCK_PORT` and `MOCK_B_PORT` change the host ports. All of them listen on 127.0.0.1 only; `GATEWAY_BIND=0.0.0.0` in `.env` opens the gateway port to other machines. `POSTGRES_PASSWORD` and `REDIS_PASSWORD` can stay empty on a laptop: Postgres then uses the password `gateway` and Redis has none. For a public host there is `docker-compose.prod.yml`, which refuses to start without both passwords and publishes no port; [`docs/RUNBOOK.md`](docs/RUNBOOK.md) has the steps.
+
+## Measured results
+
+On my laptop (Apple M2, k6 and the whole Compose stack on the same machine, one gateway process, a mock provider that answers in 20 ms). Each number is in the file named next to it; [`docs/load-test.md`](docs/load-test.md) has the tables and what each result means.
+
+- 2026-12-15, current code, `loadtest/results/20261215-054923.jsonl`: at 200 and at 300 requests per second every request got 200 (6,000 of 6,000 and 9,001 of 9,001). At 300 the gateway's own time was at most 1 ms at p99. At 200 the p99 through the gateway was 528 ms and its own time 29 ms at p99, which I cannot explain.
+- 2026-12-15, current code, `loadtest/results/20261215-083308.jsonl` (`loadtest/run.sh "400 500" 30s`): at 400 requests per second all 12,001 requests got 200, none dropped, p50 / p99 23.5 / 43.2 ms through the gateway against 21.5 / 22.5 ms direct, `gateway_ms` p50 / p99 0 / 3 ms, 12,001 usage rows. At 500 the gateway fell behind: of 14,421 requests, 8,292 got 200, 0 got 429 and 6,129 got 503; 580 were not started; p50 / p99 322 / 13,850 ms against 21.7 / 22.4 ms direct; `gateway_ms` p50 / p99 42 / 88 ms; 8,292 usage rows for 8,292 answers. The file does not record which 503 code it was, so I give no cause.
+- 2026-12-14, older code: 400 requests per second was clean in one run (`loadtest/results/20261214-144436.jsonl`) and fell behind in two (`20261214-205505.jsonl`, `20261214-210028.jsonl`, p99 about 7 s). 500 was overloaded (`20261214-210028.jsonl`).
+- Failure runs, 50 requests per second for 30 s, current code, `loadtest/results/failure-20261215-055137.jsonl`:
+  - provider killed: 1,501 of 1,501 answered 200.
+  - provider hung: 1,274 answered 200 and none failed, but 226 requests were never sent by k6 while the others waited 10 s for the hung provider.
+  - Redis stopped: 521 answered 200, 724 got 429 and 256 got 503. The 503s are the gateway refusing while it is unsure whether Redis is down; the 429s are the in-memory fallback limit of 10 requests a minute.
+  - Postgres stopped: 1,500 of 1,500 answered 200 because the key was still cached; an earlier run, `failure-20261214-210757.jsonl`, had 750 of 1,500 get 503 once the cached key ran out.
+- Shutdown (`loadtest/results/shutdown-20261215-055528.txt`): `docker compose stop` with a stream open. The stream finished with `[DONE]` and its usage row was kept.
+
+These are laptop numbers, not server numbers.
+
+## How it connects to Diablo and Sasta Ollama
+
+My other two projects both call a model: Diablo (a chat agent over my GitHub repos) and Sasta Ollama (my own small model server). Diablo calls the gateway, and the gateway calls Sasta Ollama or Hugging Face. Diablo calls the gateway at `http://localhost:8100/v1` with a `gw_` key (its `GATEWAY_URL` and `GATEWAY_KEY`). The gateway has Sasta Ollama, a local MLX server on port 8000, as the provider `sasta`. From inside Compose it reaches it at `host.docker.internal:8000`; `SASTA_URL` and `SASTA_SHARED_SECRET` in `.env` change that.
+
+Diablo sends the alias `main` for its chat turns and `small` for one short email-cleanup call.
+
+Hugging Face is set up as the provider `hf` but is switched off while `HF_TOKEN` is empty. `main` is hf first, then sasta; `small` is sasta first, then hf. Without a token both reach `sasta`. A request with `response_format` to `small` skips `sasta` because it is flagged as not supporting it, and gets 503 `no_provider_available` when no other provider can serve it. [`docs/RUNBOOK.md`](docs/RUNBOOK.md) has the connect steps.
+
+### Switching on Hugging Face
+
+The `hf` provider talks to the Hugging Face router (`https://router.huggingface.co/v1`, OpenAI format). It is skipped while `HF_TOKEN` is empty. With a token in my `.env`, the request log of 2026-12-15 has Diablo's `main` requests answered by `hf` with status `ok` (the requests screenshot below shows them). The automated tests never call the real service; they test the whole path against a local stand-in (`tests/integration/test_hf_path.py`): the bearer token, the model ids, streaming with usage in the last chunk, `response_format`, and the error codes.
+
+1. Make a fine-grained token on huggingface.co with the "Make calls to Inference Providers" permission.
+2. Put it in `.env`: `HF_TOKEN=hf_...`. Leave `HF_URL` empty (it is only for tests or a dedicated endpoint).
+3. Restart the gateway so it reads the new env: `docker compose up -d gateway`.
+4. `curl -s localhost:8100/v1/status` should now show `hf` as healthy (before, it was "unconfigured").
+5. Send one request with `"model": "main"`. If `x-gateway-provider: hf` comes back, it answered. `main` is `MiniMaxAI/MiniMax-M3` and `small` falls back to `Qwen/Qwen3-Next-80B-A3B-Instruct` when Sasta is down. Both ids were on the router's public model list on 2026-12-14.
+
+If the token is wrong (401 or 403) or the account is out of credit (402), the request still succeeds from the next provider with `x-gateway-failovers: 1`, `hf` is marked down, and `docker compose logs gateway` shows "provider rejected our credentials". Fix the token and run step 3 again. A 404 fails over and logs "provider does not know our model or url". I have not seen what the router sends for a model it does not serve; if that is a 400, it goes back to the caller as `upstream_rejected`, so check the ids against the router's model list first. A 429 fails over without counting against the breaker, and 5xx errors open the breaker after `BREAKER_FAILURES` of them.
+
+Every `main` request goes to Hugging Face first, so it spends credit. Diablo calls `main`, so once `HF_TOKEN` is set every Diablo turn tries Hugging Face first.
+
+## How it works
 
 ```mermaid
 flowchart LR
@@ -29,29 +70,47 @@ flowchart LR
 
 In the code a request goes route (`app/api/chat.py`) to service (`app/services/chat.py`: limits, router, proxy, usage) to client (`app/clients/provider.py`) or repository (`app/repositories/`).
 
-## What you need installed
+- **Keys.** Each app gets a `gw_...` key. Only its sha256 is stored. A key has requests per minute, tokens per minute, a daily token budget and an optional per-user limit (the OpenAI `user` field).
+- **Limits in the gateway.** I put the limits here and not in Diablo and Sasta Ollama because the provider's cost and capacity are shared: a limit inside each app cannot see what the other spent and cannot stop a leaked key, and I would need the same code twice.
+- **One script for all limits.** I used token buckets checked by one Lua script in Redis because the script takes from all the buckets or none. I did not use three separate checks because a request that fails the third is already charged for the first two. So 200 requests at once against a limit of 20 let 20 through (plus one more for every 3 seconds the burst takes, which is what a token bucket refills). A 429 says which limit was hit and has a `Retry-After`.
+- **Redis down or slow.** If Redis is stopped, each key gets a small in-memory limit (10 requests per minute by default), because a refused connection means nothing happened. If Redis is slow, the gateway answers 503 rather than guess, because Redis may still run my script after the timeout.
+- **Routing.** Callers ask for an alias (`main`, `small`) and `providers.yaml` maps it to an ordered list of providers, so I can change providers without touching Diablo. Providers that are down, disabled, not configured or behind an open circuit breaker are skipped.
+- **Failover.** If a provider fails before the first byte of the answer reaches the client, the next one is tried. After that the stream is passed through as it arrives, and a failure ends it with an error event. I did not continue on another provider at that point because the client would get mixed text from a different model.
+- **Usage.** One row per request in Postgres: tokens, provider, status, timings. The rows go through a bounded queue so a slow database does not slow down answers. When the queue is full new requests get 503; I chose accounting over availability there.
+- **Mock provider.** A fake OpenAI-compatible server that can add latency, stream, return errors, hang or go down on command. The tests, the load test and the failure runs all use it, so none of them calls a paid model. It has its own alias `mock`; I kept it out of `main` and `small` because a demo could look real.
+- **Refused requests.** Every 429 and 503 from the limits is counted per key, reason and minute, and shown on the dashboard. I used counters and not one row per refusal because a key holder could otherwise write rows as fast as they send requests.
+- **Dashboard.** A small React + TypeScript admin page with an overview, keys and their daily budget, the request log (each request has its own link, `/dashboard/requests/<id>`) and provider events. The overview has one lane per provider, so a failover shows as bars moving from one lane to the next. I did not use a Recharts stacked area chart for it because it was the biggest dependency and had the default look.
 
-- Docker with Compose. That is enough to run the gateway, the mock providers and the dashboard.
-- To run the tests: Python 3.13, and Node 20 or newer for the dashboard tests.
-- To repeat the load tests: k6.
-- Optional: Sasta Ollama running on port 8000 (its own repo), so `main` and `small` give real answers.
+The docs:
 
-## Start it
+- [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md): what it must do and the targets
+- [`docs/DESIGN.md`](docs/DESIGN.md): how it works
+- [`docs/DECISIONS.md`](docs/DECISIONS.md): the choices I made and what I gave up
+- [`docs/API.md`](docs/API.md): endpoints and error codes
+- [`docs/RUNBOOK.md`](docs/RUNBOOK.md): running, connecting, deploying, fixing
+- [`docs/TESTING.md`](docs/TESTING.md) and [`docs/load-test.md`](docs/load-test.md): how I checked it
+- [`docs/incidents.md`](docs/incidents.md): bugs I found and how I fixed them
 
-    cp .env.example .env      # then put a random string of 32+ characters after ADMIN_KEY=
-    docker compose up -d --build
-    docker compose ps --format '{{.Name}} {{.Status}}'
+## The dashboard
 
-All five containers (gateway, postgres, redis, mock, mock-b) should say `healthy` after about 40 seconds. Then:
+![Request log](docs/images/requests.png)
+Request log filtered to provider `hf` and status ok, with the detail panel open on one request.
 
-    curl localhost:8100/health
-    curl localhost:8100/v1/status
+![Keys](docs/images/keys.png)
+Keys, newest first, with their limits and today's tokens against the daily budget. I hid the key prefixes for this picture.
 
-Ports: gateway 8100, Postgres 5433, Redis 6380, mocks 9100 and 9101. If one is taken, `GATEWAY_PORT`, `POSTGRES_PORT`, `REDIS_PORT`, `MOCK_PORT` and `MOCK_B_PORT` change the host ports. All of them listen on 127.0.0.1 only; `GATEWAY_BIND=0.0.0.0` in `.env` opens the gateway port to other machines. The dashboard is at http://localhost:8100/dashboard and asks for the `ADMIN_KEY`.
+![Providers](docs/images/providers.png)
+Providers: state, breaker, health check and recent events. `hf` has no health check, so its state comes from traffic.
+
+![Refused requests](docs/images/refusals.png)
+Refused requests per minute, key and reason, at the bottom of the requests page.
+
+![Overview at phone width](docs/images/phone.png)
+The overview at 390 pixels wide.
 
 ## Use it
 
-Make a key (`-T` keeps a terminal from adding a carriage return to the key) and send one request. This went to Sasta Ollama through the alias `main`, because `hf` has no token:
+Make a key (`-T` keeps a terminal from adding a carriage return to the key) and send one request. This went to Sasta Ollama through the alias `main`, because `hf` had no token at the time:
 
     $ KEY=$(docker compose exec -T gateway python -m scripts.seed_key --name demo --rpm 60 --tpm 20000 --daily 300000 --user-rpm 3)
     $ curl -s -i localhost:8100/v1/chat/completions -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
@@ -123,7 +182,7 @@ Stop the first provider. The next request fails over to `mock-b` before any byte
     x-gateway-failovers: 0
     $ docker compose start mock                 # healthy again on the next check
 
-The status is only as fresh as the health check: with the default 5 s interval a dead provider can still show `healthy: true` for about 10 s (up to about 14 s if it hangs rather than refuses). See `docs/API.md`.
+The status is only as fresh as the health check: with the default 5 s interval a dead provider can still show `healthy: true` for about 10 s (up to about 14 s if it hangs rather than refuses). See [`docs/API.md`](docs/API.md).
 
 Then open http://localhost:8100/dashboard, log in with `ADMIN_KEY`, and the requests above are on the overview, the keys page and the request log, the two refusals are in the Refused figure and the refused requests table, and `mock` is back to up on the providers page.
 
@@ -134,62 +193,14 @@ Then open http://localhost:8100/dashboard, log in with `ADMIN_KEY`, and the requ
     pytest -q
     cd admin-ui && npm ci && npm run lint && npm run typecheck && npx vitest run && npm run build
 
-The integration tests start the gateway and mock providers inside the test process and use their own database, so run one pytest session at a time. Both suites passed on 2026-12-15. `docs/TESTING.md` lists what each kind of test proves and how to run the slow ones.
-
-## How it connects to Diablo and Sasta Ollama
-
-The path is Diablo -> gateway -> Sasta Ollama. Diablo calls the gateway at `http://localhost:8100/v1` with a `gw_` key (its `GATEWAY_URL` and `GATEWAY_KEY`). The gateway has Sasta Ollama, a local MLX server on port 8000, as the provider `sasta`. From inside Compose it reaches it at `host.docker.internal:8000`; `SASTA_URL` and `SASTA_SHARED_SECRET` in `.env` change that.
-
-Diablo sends the alias `main` for its chat turns and `small` for one short email-cleanup call.
-
-Hugging Face is set up as the provider `hf` but is switched off while `HF_TOKEN` is empty. `main` is hf first, then sasta; `small` is sasta first, then hf. Without a token both reach `sasta`. A request with `response_format` to `small` skips `sasta` because it is flagged as not supporting it, and gets 503 `no_provider_available` when no other provider can serve it. `docs/RUNBOOK.md` has the connect steps.
-
-## Switching on Hugging Face
-
-The `hf` provider talks to the Hugging Face router (`https://router.huggingface.co/v1`, OpenAI format). It is skipped while `HF_TOKEN` is empty, so I have not had a real answer from it yet. I tested the whole path against a local stand-in (`tests/integration/test_hf_path.py`): the bearer token, the model ids, streaming with usage in the last chunk, `response_format`, and the error codes.
-
-1. Make a fine-grained token on huggingface.co with the "Make calls to Inference Providers" permission.
-2. Put it in `.env`: `HF_TOKEN=hf_...`. Leave `HF_URL` empty (it is only for tests or a dedicated endpoint).
-3. Restart the gateway so it reads the new env: `docker compose up -d gateway`.
-4. `curl -s localhost:8100/v1/status` should now show `hf` as healthy (before, it was "unconfigured").
-5. Send one request with `"model": "main"`. If `x-gateway-provider: hf` comes back, it answered. `main` is `MiniMaxAI/MiniMax-M3` and `small` falls back to `Qwen/Qwen3-Next-80B-A3B-Instruct` when Sasta is down. Both ids were on the router's public model list on 2026-12-14.
-
-If the token is wrong (401 or 403) or the account is out of credit (402), the request still succeeds from the next provider with `x-gateway-failovers: 1`, `hf` is marked down, and `docker compose logs gateway` shows "provider rejected our credentials". Fix the token and run step 3 again. A 404 fails over and logs "provider does not know our model or url". I have not seen what the router sends for a model it does not serve; if that is a 400, it goes back to the caller as `upstream_rejected`, so check the ids against the router's model list first. A 429 fails over without counting against the breaker, and 5xx errors open the breaker after `BREAKER_FAILURES` of them.
-
-Every `main` request goes to Hugging Face first, so it spends credit. Diablo calls `main`, so once `HF_TOKEN` is set every Diablo turn tries Hugging Face first.
-
-## Measured results
-
-On my laptop (Apple M2, k6 and the whole Compose stack on the same machine, one gateway process, a mock provider that answers in 20 ms). Each number is in the file named next to it; `docs/load-test.md` has the tables and what each result means.
-
-- 2026-12-15, current code, `loadtest/results/20261215-054923.jsonl`: at 200 and at 300 requests per second every request got 200 (6,000 of 6,000 and 9,001 of 9,001). At 300 the gateway's own time was at most 1 ms at p99. At 200 the p99 through the gateway was 528 ms and its own time 29 ms at p99, which I cannot explain.
-- 2026-12-15, current code, `loadtest/results/20261215-083308.jsonl` (`loadtest/run.sh "400 500" 30s`): at 400 requests per second all 12,001 requests got 200, none dropped, p50 / p99 23.5 / 43.2 ms through the gateway against 21.5 / 22.5 ms direct, `gateway_ms` p50 / p99 0 / 3 ms, 12,001 usage rows. At 500 the gateway fell behind: of 14,421 requests, 8,292 got 200, 0 got 429 and 6,129 got 503; 580 were not started; p50 / p99 322 / 13,850 ms against 21.7 / 22.4 ms direct; `gateway_ms` p50 / p99 42 / 88 ms; 8,292 usage rows for 8,292 answers. The file does not record which 503 code it was, so I give no cause.
-- 2026-12-14, older code: 400 requests per second was clean in one run (`loadtest/results/20261214-144436.jsonl`) and fell behind in two (`20261214-205505.jsonl`, `20261214-210028.jsonl`, p99 about 7 s). 500 was overloaded (`20261214-210028.jsonl`).
-- Failure runs, 50 requests per second for 30 s, current code, `loadtest/results/failure-20261215-055137.jsonl`:
-  - provider killed: 1,501 of 1,501 answered 200.
-  - provider hung: 1,274 answered 200 and none failed, but 226 requests were never sent by k6 while the others waited 10 s for the hung provider.
-  - Redis stopped: 521 answered 200, 724 got 429 and 256 got 503. The 503s are the gateway refusing while it is unsure whether Redis is down; the 429s are the in-memory fallback limit of 10 requests a minute.
-  - Postgres stopped: 1,500 of 1,500 answered 200 because the key was still cached; an earlier run, `failure-20261214-210757.jsonl`, had 750 of 1,500 get 503 once the cached key ran out.
-- Shutdown (`loadtest/results/shutdown-20261215-055528.txt`): `docker compose stop` with a stream open. The stream finished with `[DONE]` and its usage row was kept.
-
-These are laptop numbers, not server numbers.
-
-## Docs
-
-- `docs/REQUIREMENTS.md`: what it must do and the targets
-- `docs/DESIGN.md`: how it works
-- `docs/DECISIONS.md`: the choices I made and what I gave up
-- `docs/API.md`: endpoints and error codes
-- `docs/RUNBOOK.md`: running, connecting, deploying, fixing
-- `docs/TESTING.md` and `docs/load-test.md`: how I checked it
-- `docs/incidents.md`: bugs I found and how I fixed them
+The integration tests start the gateway and mock providers inside the test process and use their own database, so run one pytest session at a time. Both suites passed on 2026-12-15. [`docs/TESTING.md`](docs/TESTING.md) lists what each kind of test proves and how to run the slow ones.
 
 ## Not done yet
 
 - It has never been deployed. The Dockerfile, Compose file and CI workflow are written, but the CI workflow has never run, and there is no server or HTTPS proxy.
-- Hugging Face has never returned a real answer, because I have no token. It is tested against a local stand-in.
+- No automated test calls the real Hugging Face router. The tests use a local stand-in; the real answers I have are the ones in the request log.
 - Health and breaker state live in each gateway process, so several copies would each keep their own.
 - No limit on how many streams one key can keep open at once.
 - Token counts are estimated from characters when a provider does not report usage.
 - Usage rows still in memory are lost if the process is killed.
-- I have not clicked through the dashboard in a browser; it is checked by its tests and build.
+- There is no automated browser test of the dashboard. It has unit tests and a build check only.
