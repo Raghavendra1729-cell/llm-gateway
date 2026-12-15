@@ -16,7 +16,7 @@ from app.config import Settings
 from app.main import create_app
 from mock_provider.app import create_mock_app
 
-ADMIN_KEY = "test-admin-key"
+ADMIN_KEY = "test-admin-key-long-enough-for-the-minimum"
 PG_SERVER = os.environ.get("TEST_PG_SERVER", "gateway:gateway@localhost:5433")
 PG_ADMIN_URL = f"postgresql://{PG_SERVER}/postgres"
 TEST_DB = os.environ.get("TEST_DB", "gateway_test")
@@ -177,7 +177,7 @@ def make_gateway(infra, clean_stores, tmp_path):
             "log_level": "WARNING",
         } | overrides
         settings = Settings(_env_file=None, **values)
-        server = LiveServer(create_app(settings))
+        server = LiveServer(create_app(settings), proxy_headers=False)
         servers.append(server)
         server.start()
         return GatewayHandle(url=server.url, settings=settings)

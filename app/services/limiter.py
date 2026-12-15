@@ -19,8 +19,11 @@ from app.repositories.keys import ApiKey
 
 log = logging.getLogger(__name__)
 
-ADMIT_LUA = (Path(__file__).parent / "admit.lua").read_text()
-SETTLE_LUA = (Path(__file__).parent / "settle.lua").read_text()
+HERE = Path(__file__).parent
+BUCKET_LUA = (HERE / "bucket.lua").read_text()
+ADMIT_LUA = BUCKET_LUA + (HERE / "admit.lua").read_text()
+ATTEMPTS_LUA = BUCKET_LUA + (HERE / "attempts.lua").read_text()
+SETTLE_LUA = (HERE / "settle.lua").read_text()
 
 ALLOWED, SEED_NEEDED, REQUESTS, TOKENS, USER, BUDGET = range(6)
 MESSAGES = {
@@ -42,15 +45,19 @@ class TokenBucket:
         self.tokens = capacity
         self.updated = clock()
 
-    def take(self, amount: float = 1) -> float:
-        """0 when `amount` was taken, else the seconds to wait."""
+    def wait(self, amount: float = 1) -> float:
+        """0 when `amount` is there, else the seconds until it is. Takes nothing."""
         now = self.clock()
         self.tokens = min(self.capacity, self.tokens + (now - self.updated) * self.per_second)
         self.updated = now
-        if self.tokens >= amount:
+        return 0.0 if self.tokens >= amount else (amount - self.tokens) / self.per_second
+
+    def take(self, amount: float = 1) -> float:
+        """0 when `amount` was taken, else the seconds to wait."""
+        missing = self.wait(amount)
+        if not missing:
             self.tokens -= amount
-            return 0.0
-        return (amount - self.tokens) / self.per_second
+        return missing
 
 
 def retry_after(seconds: float) -> str:
@@ -130,7 +137,9 @@ class Limiter:
         self.key_buckets = BucketMap()
         self.user_buckets = BucketMap()
         self.token_buckets = BucketMap()
+        self.attempt_buckets = BucketMap(idle_s=3600)
         self.admit_script = redis.register_script(ADMIT_LUA)
+        self.attempts_script = redis.register_script(ATTEMPTS_LUA)
         self.settle_script = redis.register_script(SETTLE_LUA)
 
     async def admit(self, key: ApiKey, user: str | None, estimate: int) -> Admission:
@@ -223,6 +232,24 @@ class Limiter:
         return Admission(
             estimate, key, remaining_requests=int(requests.tokens), settle_in_redis=False
         )
+
+    async def attempt(self, name: str, capacity: int, per_minute: float, cost: int) -> int:
+        """Seconds until `name` may try again, 0 when it may; an allowed attempt is charged `cost`.
+
+        Without Redis this uses an in-process bucket whatever the failure was: a few extra
+        attempts are harmless here, while refusing every attempt would lock the admin out.
+        """
+        if not self.guard.skip():
+            try:
+                left = await self.attempts_script(keys=[name], args=[capacity, per_minute, cost])
+            except RedisError as exc:
+                self.guard.failure(exc)
+            else:
+                self.guard.success()
+                return int(left)
+        bucket = self.attempt_buckets.get(name, capacity, per_minute / 60)
+        missing = bucket.take(cost) if cost else bucket.wait(1)
+        return math.ceil(missing)
 
     async def settle(
         self, admission: Admission, actual: int, refund_requests: bool = False

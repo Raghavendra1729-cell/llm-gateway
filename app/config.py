@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://gateway:gateway@localhost:5433/gateway"
     redis_url: str = "redis://127.0.0.1:6380/0"
     admin_key: str = ""
+    trust_x_forwarded_for: bool = False
     providers_file: str = "providers.yaml"
     max_body_bytes: int = 1_000_000
     default_max_tokens: int = 512

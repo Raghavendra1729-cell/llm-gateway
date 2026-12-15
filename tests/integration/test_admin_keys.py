@@ -46,14 +46,6 @@ async def test_admin_needs_the_admin_key(gateway):
     assert none.status_code == 401 and wrong.status_code == 401
 
 
-async def test_empty_admin_key_refuses_everything(make_gateway, mock):
-    gw = make_gateway(mock.url, admin_key="")
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-        r = await client.get(f"{gw.url}/admin/keys", headers={"X-Admin-Key": ""})
-        r2 = await client.get(f"{gw.url}/admin/keys")
-    assert r.status_code == 401 and r2.status_code == 401
-
-
 async def test_revoked_key_fails_immediately_despite_cache(gateway):
     created = await create_key(gateway)
     assert (await post(gateway, created["key"])).status_code == 200

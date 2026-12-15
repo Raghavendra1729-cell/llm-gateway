@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import secrets
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
@@ -9,6 +10,7 @@ from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
 
 from app.api import admin, chat, system
+from app.api.deps import MIN_ADMIN_KEY_LENGTH, admin_enabled
 from app.clients.db import close_pool, create_pool
 from app.clients.provider import create_http_client
 from app.clients.redis import RedisGuard, create_redis
@@ -16,7 +18,7 @@ from app.config import Settings, load_providers
 from app.db.migrate import run_migrations
 from app.errors import install_error_handlers
 from app.logging import setup_logging
-from app.middleware import RequestContextMiddleware
+from app.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
 from app.repositories import provider_events
 from app.services.health import run_checks
 from app.services.limiter import Limiter
@@ -24,6 +26,8 @@ from app.services.metrics import Metrics
 from app.services.refusals import Refusals
 from app.services.status import ProviderStatus
 from app.services.usage import UsageWriter
+
+log = logging.getLogger(__name__)
 
 
 async def settle_background(tasks: set[asyncio.Task]) -> None:
@@ -56,6 +60,19 @@ def mount_dashboard(app: FastAPI, directory: Path) -> None:
         app.mount("/dashboard", SinglePageFiles(directory=directory, html=True), name="dashboard")
 
 
+def log_admin_mode(settings: Settings) -> None:
+    if admin_enabled(settings):
+        log.info(
+            "admin API on, failed logins limited per client address",
+            extra={"trust_x_forwarded_for": settings.trust_x_forwarded_for},
+        )
+    else:
+        log.warning(
+            f"admin API off: ADMIN_KEY is empty or shorter than {MIN_ADMIN_KEY_LENGTH} characters,"
+            " every /admin request gets 503"
+        )
+
+
 def write_event(app: FastAPI, provider: str, event: str) -> None:
     task = asyncio.create_task(provider_events.record(app.state.db, provider, event))
     app.state.background.add(task)
@@ -70,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         setup_logging(settings.log_level)
+        log_admin_mode(settings)
         app.state.settings = settings
         # Random per process when unset; set KEY_CACHE_SECRET to share cache across processes.
         app.state.key_cache_secret = settings.key_cache_secret.encode() or secrets.token_bytes(32)
@@ -118,6 +136,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="LLM gateway", lifespan=lifespan)
     app.add_middleware(RequestContextMiddleware, max_body_bytes=settings.max_body_bytes)
+    app.add_middleware(SecurityHeadersMiddleware)
     install_error_handlers(app)
     app.include_router(system.router)
     app.include_router(chat.router)

@@ -103,3 +103,40 @@ class RequestContextMiddleware:
                         log.error("request cleanup failed", exc_info=True)
             finally:
                 request_id_var.reset(token)
+
+
+DASHBOARD_POLICY = (
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    "font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
+def security_headers(path: str) -> list[tuple[bytes, bytes]]:
+    headers = [(b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"no-referrer")]
+    if path == "/admin" or path.startswith("/admin/"):
+        headers.append((b"cache-control", b"no-store"))
+    if path == "/dashboard" or path.startswith("/dashboard/"):
+        headers.append((b"x-frame-options", b"DENY"))
+        headers.append((b"content-security-policy", DASHBOARD_POLICY.encode()))
+    return headers
+
+
+class SecurityHeadersMiddleware:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        extra = security_headers(scope["path"])
+        names = {name for name, _ in extra}
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                kept = [(k, v) for k, v in message.get("headers", []) if k.lower() not in names]
+                message["headers"] = kept + extra
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)

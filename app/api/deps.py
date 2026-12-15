@@ -1,22 +1,62 @@
 import hmac
+from hashlib import sha256
 from typing import Annotated
 
 from fastapi import Depends, Header, Request
 
+from app.config import Settings
 from app.errors import GatewayError
 from app.repositories.keys import ApiKey
 from app.services import auth
+
+MIN_ADMIN_KEY_LENGTH = 32
+FAILED_ADMIN_LOGINS = 10
+FAILED_ADMIN_LOGINS_PER_MINUTE = 1
 
 
 async def require_key(request: Request, authorization: str | None = Header(None)) -> ApiKey:
     return await auth.authenticate(request.app.state, authorization)
 
 
+def admin_enabled(settings: Settings) -> bool:
+    return len(settings.admin_key) >= MIN_ADMIN_KEY_LENGTH
+
+
+def client_address(request: Request) -> str:
+    if request.app.state.settings.trust_x_forwarded_for:
+        # The proxy in front appends the address it saw, so only the last entry is trusted.
+        last = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+        if last:
+            return last
+    return request.client.host if request.client else "unknown"
+
+
+def same_secret(sent: str, expected: str) -> bool:
+    return hmac.compare_digest(sha256(sent.encode()).digest(), sha256(expected.encode()).digest())
+
+
 async def require_admin(request: Request, x_admin_key: str | None = Header(None)) -> None:
-    expected = request.app.state.settings.admin_key
-    if not expected or not x_admin_key:
-        raise GatewayError(401, "invalid_api_key", "admin key required")
-    if not hmac.compare_digest(x_admin_key.encode(), expected.encode()):
+    settings = request.app.state.settings
+    if not admin_enabled(settings):
+        raise GatewayError(
+            503,
+            "admin_disabled",
+            f"the admin API is off: ADMIN_KEY is empty or shorter than {MIN_ADMIN_KEY_LENGTH}"
+            " characters",
+        )
+    limiter = request.app.state.limiter
+    bucket = f"rl:admin:{client_address(request)}"
+    limit = (bucket, FAILED_ADMIN_LOGINS, FAILED_ADMIN_LOGINS_PER_MINUTE)
+    wait = await limiter.attempt(*limit, cost=0)
+    if wait:
+        raise GatewayError(
+            429,
+            "admin_login_limited",
+            f"too many failed admin logins from this address, try again in {wait} s",
+            {"Retry-After": str(wait)},
+        )
+    if not x_admin_key or not same_secret(x_admin_key, settings.admin_key):
+        await limiter.attempt(*limit, cost=1)
         raise GatewayError(401, "invalid_api_key", "invalid admin key")
 
 

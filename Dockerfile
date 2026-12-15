@@ -28,4 +28,4 @@ USER app
 EXPOSE 8100
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
   CMD ["python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8100/health', timeout=2)"]
-CMD ["uvicorn", "app.main:create_app", "--factory", "--no-access-log", "--host", "0.0.0.0", "--port", "8100", "--timeout-graceful-shutdown", "10"]
+CMD ["uvicorn", "app.main:create_app", "--factory", "--no-access-log", "--no-proxy-headers", "--host", "0.0.0.0", "--port", "8100", "--timeout-graceful-shutdown", "10"]
