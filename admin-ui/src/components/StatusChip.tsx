@@ -30,7 +30,7 @@ export function StatusDot({ dot, tone }: { dot: Dot; tone: Tone }) {
 export function Chip({ tone, dot, label }: { tone: Tone; dot: Dot; label: string }) {
   const c = toneClasses[tone];
   return (
-    <span className={`inline-flex h-[22px] whitespace-nowrap items-center gap-1.5 rounded-[4px] px-2 text-xs font-medium transition-colors duration-300 motion-reduce:transition-none ${c.soft} ${c.text}`}>
+    <span className={`inline-flex h-[22px] whitespace-nowrap items-center gap-1.5 rounded-sm px-2 text-xs font-medium ${c.soft} ${c.text}`}>
       <StatusDot dot={dot} tone={tone} />
       {label}
     </span>
