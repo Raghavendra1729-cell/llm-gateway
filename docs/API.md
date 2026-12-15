@@ -77,6 +77,8 @@ When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 20
 
 `/v1/status` returns `{"providers": [{"name": "mock", "healthy": true, "last_seen": "2026-12-14T08:49:10Z"}]}`. `last_seen` is the last successful check or request, `null` if never.
 
+`healthy` is not live. A provider is marked down after two failed pings in a row, one every `HEALTH_INTERVAL_S` (5 s by default, `.env.example`) with a 2 s ping timeout. After a provider dies it can still show `healthy: true` for about 10 s when connections are refused, and up to about 14 s when it hangs instead. A failed chat request does not change `healthy` by itself; it only counts toward the breaker, which makes `healthy` false after 5 failures in 30 s. Compare `last_seen` with the current time to see how old the last good sign is.
+
 `/metrics` series (no key or user labels):
 
 | Name | Type | What |

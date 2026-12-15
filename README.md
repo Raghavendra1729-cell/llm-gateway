@@ -123,6 +123,8 @@ Stop the first provider. The next request fails over to `mock-b` before any byte
     x-gateway-failovers: 0
     $ docker compose start mock                 # healthy again on the next check
 
+The status is only as fresh as the health check: with the default 5 s interval a dead provider can still show `healthy: true` for about 10 s (up to about 14 s if it hangs rather than refuses). See `docs/API.md`.
+
 Then open http://localhost:8100/dashboard, log in with `ADMIN_KEY`, and the requests above are on the overview, the keys page and the request log, the two refusals are in the Refused figure and the refused requests table, and `mock` is back to up on the providers page.
 
 ## Tests
