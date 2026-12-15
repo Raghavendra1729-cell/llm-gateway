@@ -1,0 +1,31 @@
+providers:
+  sasta:
+    base_url: "${SASTA_URL:-http://host.docker.internal:8000}/v1"
+    health_url: "${SASTA_URL:-http://host.docker.internal:8000}/health"
+    headers: {X-Shared-Secret: "${SASTA_SHARED_SECRET:-}"}
+    first_token_timeout_s: 8
+    supports: []
+  hf:
+    base_url: "${HF_URL:-https://router.huggingface.co}/v1"
+    api_key_env: HF_TOKEN
+    first_token_timeout_s: 20
+  mock:
+    base_url: "${MOCK_URL:-http://localhost:9100}/v1"
+    health_url: "${MOCK_URL:-http://localhost:9100}/health"
+    first_token_timeout_s: 5
+    timeout_s: 10
+  mock-b:
+    base_url: "${MOCK_B_URL:-http://localhost:9101}/v1"
+    health_url: "${MOCK_B_URL:-http://localhost:9101}/health"
+    first_token_timeout_s: 5
+    timeout_s: 10
+aliases:
+  small:
+    - {provider: sasta, model: mlx-community/Qwen2.5-3B-Instruct-4bit}
+    - {provider: hf, model: Qwen/Qwen3-Next-80B-A3B-Instruct}
+  main:
+    - {provider: hf, model: MiniMaxAI/MiniMax-M3}
+    - {provider: sasta, model: mlx-community/Qwen2.5-3B-Instruct-4bit}
+  mock:
+    - {provider: mock, model: mock-1}
+    - {provider: mock-b, model: mock-1}
