@@ -12,7 +12,12 @@ The screenshots in this README are from the running dashboard on my laptop on 20
     docker compose up -d --build
     docker compose ps --format '{{.Name}} {{.Status}}'
 
-All five containers (gateway, postgres, redis, mock, mock-b) should say `healthy` after about 40 seconds. The dashboard is at http://localhost:8100/dashboard and asks for the `ADMIN_KEY`.
+All five containers (gateway, postgres, redis, mock, mock-b) should say `healthy` after about 40 seconds. Then:
+
+    curl localhost:8100/health
+    curl localhost:8100/v1/status
+
+The dashboard is at http://localhost:8100/dashboard and asks for the `ADMIN_KEY`. Without a `.env`, or with `ADMIN_KEY` left empty, the stack still starts but every `/admin` call gets 503 `admin_disabled`, so the dashboard cannot log in.
 
 It needs Docker with Compose and nothing else. The tests need Python 3.13 and Node 20 or newer, the load tests need k6, and `main` and `small` only give real answers when Sasta Ollama runs on port 8000 (its own repo) or `HF_TOKEN` is set.
 
@@ -79,7 +84,7 @@ In the code a request goes route (`app/api/chat.py`) to service (`app/services/c
 - **Usage.** One row per request in Postgres: tokens, provider, status, timings. The rows go through a bounded queue so a slow database does not slow down answers. When the queue is full new requests get 503; I chose accounting over availability there.
 - **Mock provider.** A fake OpenAI-compatible server that can add latency, stream, return errors, hang or go down on command. The tests, the load test and the failure runs all use it, so none of them calls a paid model. It has its own alias `mock`; I kept it out of `main` and `small` because a demo could look real.
 - **Refused requests.** Every 429 and 503 from the limits is counted per key, reason and minute, and shown on the dashboard. I used counters and not one row per refusal because a key holder could otherwise write rows as fast as they send requests.
-- **Dashboard.** A small React + TypeScript admin page with an overview, keys and their daily budget, the request log (each request has its own link, `/dashboard/requests/<id>`) and provider events. The overview has one lane per provider, so a failover shows as bars moving from one lane to the next. I did not use a Recharts stacked area chart for it because it was the biggest dependency and had the default look.
+- **Dashboard.** A small React + TypeScript admin page with an overview, keys and their daily budget, the request log (each request has its own link, `/dashboard/requests/<id>`) and provider events. The overview has one lane per provider, so a failover shows as bars moving from one lane to the next. I did not use a Recharts stacked area chart for it: it has the default look and would have been the biggest dependency.
 
 The docs:
 
