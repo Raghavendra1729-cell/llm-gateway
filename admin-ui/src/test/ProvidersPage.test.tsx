@@ -9,7 +9,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 const base: Provider = {
   name: "mock", state: "up", breaker: "closed", consecutive_failures: 0, since: null,
-  last_latency_ms: 120, last_seen: new Date().toISOString(), enabled: true, events: [],
+  last_latency_ms: 120, last_seen: new Date().toISOString(), enabled: true, health_check: true, events: [],
 };
 
 function serve(providers: Provider[]) {
@@ -53,14 +53,17 @@ it("lists events newest first with times and dates for older days", async () => 
     expect.stringContaining("Marked down"),
   ]);
   expect(texts[0]).toMatch(/\d{2}:\d{2}:\d{2}/);
-  expect(texts[2]).toContain(earlier.toLocaleDateString("en-GB"));
-  expect(texts[0]).not.toContain(today.toLocaleDateString("en-GB"));
+  const day = (date: Date) => date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  expect(texts[2]).toContain(day(earlier));
+  expect(texts[0]).not.toContain(day(today));
 });
 
 it("disables a provider through the admin api", async () => {
   const fetchMock = serve([base]);
   renderPage(<ProvidersPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Disable" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Disable mock" }));
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  await userEvent.click(screen.getByRole("button", { name: "Disable provider" }));
   await waitFor(() =>
     expect(fetchMock).toHaveBeenCalledWith("/admin/providers/mock/disable", expect.objectContaining({ method: "POST" })),
   );
@@ -69,5 +72,20 @@ it("disables a provider through the admin api", async () => {
 it("does not let an unconfigured provider be toggled", async () => {
   serve([{ ...base, state: "unconfigured" }]);
   renderPage(<ProvidersPage />);
-  expect(await screen.findByRole("button", { name: "Disable" })).toBeDisabled();
+  expect(await screen.findByRole("button", { name: "Disable mock" })).toBeDisabled();
+});
+
+it("shows a provider with no health check as up from its traffic", async () => {
+  serve([{ ...base, name: "hf", state: "up", health_check: false, last_latency_ms: null }]);
+  renderPage(<ProvidersPage />);
+  expect(await screen.findByText("Up")).toBeInTheDocument();
+  expect(screen.getByText(/no health check, last answer \d+s ago/)).toBeInTheDocument();
+  expect(screen.getByText("None, judged from traffic")).toBeInTheDocument();
+  expect(screen.queryByText("Waiting for first check")).not.toBeInTheDocument();
+});
+
+it("says when events could not be read", async () => {
+  serve([{ ...base, events_unavailable: true }]);
+  renderPage(<ProvidersPage />);
+  expect(await screen.findByText("Events could not be read from the database.")).toBeInTheDocument();
 });

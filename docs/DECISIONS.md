@@ -148,6 +148,12 @@ Each entry: what I chose, the main alternative I rejected, and why. Limits I acc
 - **Why:** The real protection is the key: 32 random characters from `secrets.token_urlsafe` is about 190 bits, which no number of HTTP requests gets through. The limit is a second layer for a weaker key and turns floods of guesses into cheap 429s. When Redis is down or slow I fall back to the in-process bucket for every kind of failure, unlike D3: a few extra attempts during a Redis problem cost nothing, while refusing everyone would lock me out when I need the dashboard most.
 - **Limit:** Someone sharing my address (same Wi-Fi or NAT) can lock me out of the dashboard by sending wrong keys: up to 10 minutes after they stop, since the bucket refills one attempt a minute. Behind a proxy with `TRUST_X_FORWARDED_FOR` off, every visitor shares the proxy's bucket, so anyone on the internet can do that. If it is on while the gateway port is also reachable directly, a caller can pick a new address for every guess. A Redis timeout on a script that did run charges that attempt twice. Only the length of the key is checked, not how random it is. The fallback bucket is per process. A reload logs me out.
 
+## D27. Dashboard: confirm what stops traffic, keep filters in the URL
+- **Choice:** Disabling a key or a provider asks once, inline, and says what will happen; enabling does not ask. Request filters, the refusal reason and the key search live in the query string, so a reload or a shared link keeps them; the admin key never goes there. Every time on the page uses one format: the time alone for today, with the day otherwise, local time, and the full date with the time zone on hover. Keys are listed newest first, so a new key lands at the top and is marked.
+- **Rejected:** `window.confirm` (cannot be styled or tested, and it blocks the page). A separate page for a new key.
+- **Why:** A mis-click on a production key stops a caller at once. Filters lost on reload were the most common annoyance in the browser test.
+- **Limit:** The key search runs in the browser over the whole list, which is fine for tens of keys.
+
 ## Limits I accept
 - Up to 2x the limit in the first minute (D1).
 - Mostly fail-closed on Redis trouble; pool timeout can give 5 s of 503 (D3).

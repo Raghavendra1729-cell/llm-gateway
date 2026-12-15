@@ -1,5 +1,6 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { POLL_MS } from "../api/queryClient";
 import { KeysPage } from "../pages/KeysPage";
@@ -9,6 +10,11 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+function Location() {
+  const location = useLocation();
+  return <p data-testid="location">{location.pathname + location.search}</p>;
+}
 
 const created = {
   id: "k1", name: "diablo", key_prefix: "gw_abcd", rpm_limit: 60, tpm_limit: 20000,
@@ -25,7 +31,7 @@ it("shows the new key once with a warning and removes it on dismiss", async () =
   await userEvent.click(screen.getByRole("button", { name: "New key" }));
 
   expect(await screen.findByText("gw_abcd_FULLSECRETVALUE")).toBeInTheDocument();
-  expect(screen.getByText(/will not be shown again/)).toBeInTheDocument();
+  expect(screen.getByText(/You will not see this key again/)).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   expect(screen.queryByText("gw_abcd_FULLSECRETVALUE")).not.toBeInTheDocument();
@@ -57,7 +63,8 @@ function stubKeys(onPatch: () => Promise<Response>) {
 it("shows the error when a key update fails", async () => {
   stubKeys(async () => json({ error: { message: "key is locked", type: "x", code: "locked" } }, 409));
   renderPage(<KeysPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Disable" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Disable diablo" }));
+  await userEvent.click(screen.getByRole("button", { name: "Disable key" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("key is locked");
 });
 
@@ -65,10 +72,11 @@ it("disables the row buttons while an update is pending", async () => {
   let finish: (response: Response) => void = () => {};
   const fetchMock = stubKeys(() => new Promise((resolve) => (finish = resolve)));
   renderPage(<KeysPage />);
-  const disable = await screen.findByRole("button", { name: "Disable" });
-  await userEvent.click(disable);
+  await userEvent.click(await screen.findByRole("button", { name: "Disable diablo" }));
+  await userEvent.click(screen.getByRole("button", { name: "Disable key" }));
+  const disable = screen.getByRole("button", { name: "Disable diablo" });
   await waitFor(() => expect(disable).toBeDisabled());
-  expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Edit diablo" })).toBeDisabled();
   await userEvent.click(disable);
   expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(1);
   finish(json(existing));
@@ -77,7 +85,7 @@ it("disables the row buttons while an update is pending", async () => {
 it("shows the limit hint on the edit row and keeps Save disabled", async () => {
   stubKeys(async () => json(existing));
   renderPage(<KeysPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Edit diablo" }));
   const rpm = screen.getAllByLabelText("Requests per minute").at(-1)!;
   await userEvent.clear(rpm);
   await userEvent.type(rpm, "0");
@@ -164,7 +172,7 @@ it("shows a dash, not 0, when the limiter could not read today's usage", async (
 it("edits a key through a labelled form and saves on Enter", async () => {
   const fetchMock = stubKeys(async () => json(existing));
   renderPage(<KeysPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Edit diablo" }));
   const rpm = screen.getAllByLabelText("Requests per minute").at(-1)!;
   expect(rpm).toHaveFocus();
   expect(screen.getAllByLabelText("Tokens per minute")).toHaveLength(2);
@@ -175,23 +183,23 @@ it("edits a key through a labelled form and saves on Enter", async () => {
   await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument());
   const patch = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH")!;
   expect(JSON.parse(patch[1].body)).toMatchObject({ rpm_limit: 90, tpm_limit: 20000, daily_tokens: 200000, user_rpm_limit: null });
-  expect(screen.getByRole("button", { name: "Edit" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Edit diablo" })).toHaveFocus();
 });
 
 it("cancels editing with Escape and returns focus to Edit", async () => {
   const fetchMock = stubKeys(async () => json(existing));
   renderPage(<KeysPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Edit diablo" }));
   await userEvent.keyboard("{Escape}");
   expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Edit" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Edit diablo" })).toHaveFocus();
   expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
 });
 
 it("marks an invalid edit field and ties it to the hint", async () => {
   stubKeys(async () => json(existing));
   renderPage(<KeysPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Edit diablo" }));
   const daily = screen.getAllByLabelText("Tokens per day").at(-1)!;
   await userEvent.clear(daily);
   expect(daily).toHaveAttribute("aria-invalid", "true");
@@ -235,4 +243,67 @@ it("reserves the table height with a skeleton while loading", async () => {
   finish(json([existing]));
   expect(await screen.findByRole("table")).toBeInTheDocument();
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("asks before disabling a key and does nothing on cancel", async () => {
+  const fetchMock = stubKeys(async () => json({ ...existing, active: false }));
+  renderPage(<KeysPage />);
+  await userEvent.click(await screen.findByRole("button", { name: "Disable diablo" }));
+  expect(screen.getByText(/Its requests get 401 at once/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Disable key" })).toHaveFocus();
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "Disable diablo" })).toHaveFocus();
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
+
+  await userEvent.click(screen.getByRole("button", { name: "Disable diablo" }));
+  await userEvent.click(screen.getByRole("button", { name: "Disable key" }));
+  const patch = await waitFor(() => fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH")!);
+  expect(JSON.parse(patch[1].body)).toEqual({ active: false });
+});
+
+const many = [
+  { ...existing, id: "a", name: "loadtest-1", key_prefix: "gw_aaaa", created_at: "2026-12-10T10:00:00Z" },
+  { ...existing, id: "b", name: "diablo-local", key_prefix: "gw_bbbb", created_at: "2026-12-14T10:00:00Z" },
+  { ...existing, id: "c", name: "loadtest-2", key_prefix: "gw_cccc", created_at: "2026-12-12T10:00:00Z" },
+];
+
+const names = () => screen.getAllByRole("row").slice(1).map((row) => row.querySelector("td")?.textContent ?? "");
+
+it("lists keys newest first and filters them by name or prefix in the URL", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(many)));
+  renderPage(
+    <Routes>
+      <Route path="/keys" element={<><KeysPage /><Location /></>} />
+    </Routes>,
+    "/keys?q=load",
+  );
+  await screen.findByRole("table");
+  expect(names()).toEqual(["loadtest-2gw_cccc", "loadtest-1gw_aaaa"]);
+  expect(screen.getByText("2 of 3 keys")).toBeInTheDocument();
+  const search = screen.getByLabelText("Search keys");
+  await userEvent.clear(search);
+  await userEvent.type(search, "gw_bb");
+  expect(names()).toEqual(["diablo-localgw_bbbb"]);
+  expect(screen.getByTestId("location")).toHaveTextContent("/keys?q=gw_bb");
+  await userEvent.clear(search);
+  expect(names()).toEqual(["diablo-localgw_bbbb", "loadtest-2gw_cccc", "loadtest-1gw_aaaa"]);
+  expect(screen.getByText("3 keys, newest first")).toBeInTheDocument();
+});
+
+it("clears the search and marks the new key's row", async () => {
+  const fresh = { ...created, id: "n", name: "fresh", key_prefix: "gw_nnnn", created_at: "2026-12-15T10:00:00Z" };
+  let list = many;
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      list = [...many, { ...fresh, key: undefined }];
+      return json(fresh, 201);
+    }
+    return json(list);
+  }));
+  renderPage(<KeysPage />, "/?q=load");
+  await screen.findByRole("table");
+  await createKey("fresh");
+  await screen.findByText("gw_abcd_FULLSECRETVALUE");
+  await waitFor(() => expect(names()[0]).toBe("freshgw_nnnn"));
+  expect(screen.getAllByRole("row")[1]).toHaveAttribute("data-new");
 });

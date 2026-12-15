@@ -52,7 +52,7 @@ The image holds a built copy of the dashboard, so after changing `admin-ui/` the
 What to look at when something seems wrong:
 
 - The dot in the top bar. "Reconnecting" means the dashboard cannot reach `/admin`; the numbers on screen are from the time it shows, and they dim after 15 seconds.
-- The provider lanes on the overview. A provider shows "Down" when its health check fails, "Breaker open" after repeated errors, and "Probing" while the breaker lets a test request through. The providers page has the same state with a list of events and their times.
+- The provider lanes on the overview. A provider shows "Down" when its health check fails, "Breaker open" after repeated errors, and "Probing" while the breaker lets a test request through. Hugging Face has no health URL, so its state comes from traffic: "No traffic yet" before its first answer, "Up" while it answered in the last 10 minutes, "No recent traffic" after that. The providers page has the same state with a list of events and their times.
 - A request id from a client's `X-Request-Id` can be pasted into the filter on the requests page. Each request also has its own link, `/dashboard/requests/<gateway request id>`.
 
 ## Run outside Docker

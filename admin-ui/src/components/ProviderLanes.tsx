@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import type { Provider, Summary } from "../api/types";
 import { useNow } from "../hooks/useNow";
-import { clock, formatMs, formatNumber, hourMinute, relativeTime } from "../lib/format";
+import { formatMs, formatNumber, formatTime, relativeTime } from "../lib/format";
 import { SLOTS, buildLanes, type Lane } from "../lib/lanes";
 import { providerStatus, type Tone } from "../lib/providerStatus";
 import { Chip } from "./StatusChip";
@@ -30,7 +30,7 @@ function Strip({ lane, max, loaded, failed }: { lane: Lane; max: number; loaded:
       : "Loading requests"
     : lane.total === 0 || lane.lastAt === null
       ? "No requests in the last 60 minutes"
-      : `${formatNumber(lane.total)} requests in the last 60 minutes, last at ${hourMinute(lane.lastAt)}`;
+      : `${formatNumber(lane.total)} requests in the last 60 minutes, last at ${formatTime(lane.lastAt)}`;
   return (
     <svg
       role="img"
@@ -61,23 +61,25 @@ type RowProps = { lane: Lane; provider?: Provider; max: number; loaded: boolean;
 
 function LaneRow({ lane, provider, max, loaded, failed, now }: RowProps) {
   const status = provider
-    ? providerStatus(provider)
+    ? providerStatus(provider, now)
     : lane.kind === "refused"
       ? { label: "Refused", tone: "warn" as const, dot: "filled" as const, detail: "Turned away by the gateway's limits" }
       : { label: "Unserved", tone: "off" as const, dot: "ring" as const, detail: "Requests no provider could serve" };
   const detail = provider
-    ? [
-        status.detail,
-        provider.last_latency_ms === null ? "" : formatMs(provider.last_latency_ms),
-        provider.last_seen ? `seen ${relativeTime(provider.last_seen, now)}` : "",
-      ].filter(Boolean).join(", ")
+    ? provider.health_check
+      ? [
+          status.detail,
+          provider.last_latency_ms === null ? "" : `ping ${formatMs(provider.last_latency_ms)}`,
+          provider.last_seen ? `last success ${relativeTime(provider.last_seen, now)}` : "",
+        ].filter(Boolean).join(", ")
+      : status.detail
     : status.detail;
-  const since = provider?.since ? `In this state since ${clock(provider.since)}` : undefined;
+  const since = provider?.since ? `In this state since ${formatTime(provider.since, now)}` : undefined;
   const content = (
     <>
       <span
         aria-hidden
-        className={`row-span-2 h-full self-stretch transition-colors duration-300 motion-reduce:transition-none md:row-span-1 ${barTone[status.tone]}`}
+        className={`row-span-2 h-full self-stretch md:row-span-1 ${barTone[status.tone]}`}
       />
       <span className="min-w-0 truncate font-semibold" title={lane.name}>{lane.name}</span>
       <span className="md:col-start-3"><Chip tone={status.tone} dot={status.dot} label={status.label} /></span>
@@ -100,6 +102,18 @@ function LaneRow({ lane, provider, max, loaded, failed, now }: RowProps) {
     </Link>
   ) : (
     <div className={rowGrid}>{content}</div>
+  );
+}
+
+function TimeAxis() {
+  return (
+    <div aria-hidden className="grid grid-cols-[4px_1fr] gap-x-3 py-1 pr-3 text-xs text-ink-3 md:grid-cols-[4px_10ch_16ch_1fr_240px_6ch] md:gap-x-4">
+      <span className="col-span-full flex justify-between md:col-span-1 md:col-start-5 md:w-[240px]">
+        <span>60 min ago</span>
+        <span>30</span>
+        <span>now</span>
+      </span>
+    </div>
   );
 }
 
@@ -128,17 +142,24 @@ export function ProviderLanes({ providers, summary, providersFailed = false, sum
     <section>
       <div className="mb-2 flex items-baseline justify-between gap-4">
         <h2 className="text-md font-semibold">Providers</h2>
-        <p className="text-xs text-ink-3">Last 60 minutes, requests per minute</p>
+        <p className="text-xs text-ink-3">Requests per minute, last 60 minutes{max > 0 ? `, tallest bar ${formatNumber(max)}` : ""}</p>
       </div>
       <div className="divide-y divide-rule overflow-hidden rounded-md border border-rule bg-panel">
         {providers === undefined ? (
-          providersFailed ? <p className="px-3 py-4 text-ink-3">–</p> : [0, 1, 2, 3].map((row) => <LoadingRow key={row} />)
+          providersFailed ? (
+            <p className="px-3 py-4 text-ink-2">Provider state could not be loaded.</p>
+          ) : (
+            [0, 1, 2, 3].map((row) => <LoadingRow key={row} />)
+          )
         ) : lanes.length === 0 ? (
           <p className="px-3 py-4 text-ink-2">No providers configured.</p>
         ) : (
-          lanes.map((lane) => (
-            <LaneRow key={lane.name} lane={lane} provider={byName.get(lane.name)} max={max} loaded={summary !== undefined} failed={summaryFailed} now={now} />
-          ))
+          <>
+            {lanes.map((lane) => (
+              <LaneRow key={lane.name} lane={lane} provider={byName.get(lane.name)} max={max} loaded={summary !== undefined} failed={summaryFailed} now={now} />
+            ))}
+            <TimeAxis />
+          </>
         )}
       </div>
     </section>

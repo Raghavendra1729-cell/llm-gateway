@@ -1,19 +1,31 @@
-import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import type { Refusal } from "../api/types";
 import { useRefusals } from "../hooks/useRefusals";
-import { dateTime, formatNumber } from "../lib/format";
+import { formatNumber } from "../lib/format";
 import { REFUSAL_REASONS, refusalReason } from "../lib/refusals";
 import { DataTable, type Column } from "./DataTable";
 import { EmptyState } from "./EmptyState";
 import { QueryView } from "./QueryView";
 import { Chip } from "./StatusChip";
+import { Time } from "./Time";
 
 export function RefusalsSection({ keyName }: { keyName: (id: string) => string }) {
-  const [status, setStatus] = useState("");
+  const [params, setParams] = useSearchParams();
+  const status = params.get("reason") ?? "";
+  const setStatus = (value: string) =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (value) next.set("reason", value);
+        else next.delete("reason");
+        return next;
+      },
+      { replace: true },
+    );
   const refusals = useRefusals(status || undefined);
 
   const columns: Column<Refusal>[] = [
-    { header: "Minute", cell: (row) => dateTime(row.minute) },
+    { header: "Minute", cell: (row) => <Time value={row.minute} /> },
     { header: "Key", cell: (row) => keyName(row.key_id) },
     { header: "Reason", cell: (row) => <Chip tone="warn" dot="filled" label={refusalReason(row.status).label} /> },
     { header: "Count", cell: (row) => formatNumber(row.count), align: "right" },

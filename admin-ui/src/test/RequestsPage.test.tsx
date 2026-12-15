@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import type { UsageRecord } from "../api/types";
 import { RequestsPage } from "../pages/RequestsPage";
@@ -8,11 +8,16 @@ import { json, renderPage } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
 
+function Location() {
+  const location = useLocation();
+  return <p data-testid="location">{location.pathname + location.search}</p>;
+}
+
 const renderRequests = (path = "/requests") =>
   renderPage(
     <Routes>
-      <Route path="/requests" element={<RequestsPage />} />
-      <Route path="/requests/:requestId" element={<RequestsPage />} />
+      <Route path="/requests" element={<><RequestsPage /><Location /></>} />
+      <Route path="/requests/:requestId" element={<><RequestsPage /><Location /></>} />
     </Routes>,
     path,
   );
@@ -207,4 +212,31 @@ it("shows a not found message for an unknown request", async () => {
   const panel = await screen.findByRole("dialog", { name: "Request" });
   expect(await within(panel).findByText(/No request with id nope\./)).toBeInTheDocument();
   expect(within(panel).getByRole("link", { name: "Back to requests" })).toHaveAttribute("href", "/requests");
+});
+
+it("reads its filters from the URL and writes changes back, keeping them across the panel", async () => {
+  const urls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => {
+    urls.push(url);
+    if (url.startsWith("/admin/requests")) return json({ data: [row(1)], next_cursor: null });
+    if (url.startsWith("/admin/refusals")) return json({ data: [] });
+    if (url.startsWith("/admin/keys")) return json([{ id: "k1", name: "diablo" }]);
+    return json([]);
+  }));
+  renderRequests("/requests?status=upstream_error&reason=rate_limited");
+  await screen.findByRole("button", { name: /open request req-1/ });
+  expect(screen.getByLabelText("Status")).toHaveValue("upstream_error");
+  expect(screen.getByLabelText("Reason")).toHaveValue("rate_limited");
+  expect(urls.some((u) => u.startsWith("/admin/requests?status=upstream_error"))).toBe(true);
+  expect(urls.some((u) => u.includes("/admin/refusals?status=rate_limited"))).toBe(true);
+
+  await userEvent.click(screen.getByLabelText("Only failovers"));
+  await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("failovers_gt0=true"));
+  expect(screen.getByTestId("location")).toHaveTextContent("status=upstream_error");
+
+  await userEvent.click(screen.getByRole("button", { name: /open request req-1/ }));
+  expect(screen.getByTestId("location").textContent).toMatch(/^\/requests\/req-1-a+\?.*status=upstream_error/);
+  await userEvent.keyboard("{Escape}");
+  expect(screen.getByTestId("location").textContent).toMatch(/^\/requests\?.*failovers_gt0=true/);
+  expect(screen.getByTestId("location").textContent).not.toMatch(/key/i);
 });

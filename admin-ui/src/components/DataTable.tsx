@@ -22,7 +22,7 @@ const rowBorder = "border-b border-rule last:border-0";
 
 export function DataTable<T>({ columns, rows, rowKey, onRowClick, rowLabel, selectedKey, expandedRow, newKeys }: Props<T>) {
   return (
-    <div className="overflow-x-auto rounded-md border border-rule bg-panel">
+    <div className="relative overflow-x-auto rounded-md border border-rule bg-panel">
       <table className="w-full border-collapse text-left">
         <thead>
           <tr className="border-b border-rule">
@@ -30,7 +30,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, rowLabel, sele
               <th
                 key={index}
                 scope="col"
-                className={`h-8 bg-bg px-3 text-xs font-medium text-ink-2 ${column.align === "right" ? "text-right" : ""}`}
+                className={`h-8 whitespace-nowrap bg-bg px-3 text-xs font-medium text-ink-2 ${column.align === "right" ? "text-right" : ""}`}
               >
                 {column.hideHeader ? <span className="sr-only">{column.header}</span> : column.header}
               </th>
@@ -56,7 +56,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, rowLabel, sele
                   onClick={onRowClick && (() => onRowClick(row))}
                 >
                   {columns.map((column, index) => (
-                    <td key={index} className={`px-3 py-2 text-sm ${column.align === "right" ? "text-right" : ""}`}>
+                    <td key={index} className={`px-3 py-2 text-sm ${column.align === "right" ? "whitespace-nowrap text-right" : ""}`}>
                       {index === 0 && onRowClick ? (
                         <button
                           type="button"

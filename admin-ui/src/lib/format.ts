@@ -13,15 +13,17 @@ export function formatMs(value: number | null): string {
   return `${(value / 1000).toLocaleString(LOCALE, { maximumFractionDigits: 2 })} s`;
 }
 
-export const clock = (iso: string) => new Date(iso).toLocaleTimeString(LOCALE);
-
-export const hourMinute = (at: number) =>
-  new Date(at).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
-
-export function dateTime(iso: string): string {
-  const date = new Date(iso);
-  return `${date.toLocaleDateString(LOCALE)} ${date.toLocaleTimeString(LOCALE)}`;
+export function formatTime(at: string | number, now: number = Date.now()): string {
+  const date = new Date(at);
+  const today = new Date(now);
+  const time = date.toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  if (date.toDateString() === today.toDateString()) return time;
+  const year = date.getFullYear() === today.getFullYear() ? undefined : "numeric";
+  return `${date.toLocaleDateString(LOCALE, { day: "numeric", month: "short", year })} ${time}`;
 }
+
+export const fullTime = (at: string | number) =>
+  new Date(at).toLocaleString(LOCALE, { dateStyle: "medium", timeStyle: "long" });
 
 export function relativeTime(iso: string | null, now: number): string {
   if (!iso) return "–";

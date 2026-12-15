@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Provider } from "../api/types";
-import { CURL_EXAMPLE } from "../lib/curlExample";
+import { curlExample } from "../lib/curlExample";
 import { OverviewPage } from "../pages/OverviewPage";
 import { json, renderPage } from "./helpers";
 
@@ -11,7 +11,7 @@ const empty = { day: "2026-12-14", requests: 0, prompt_tokens: 0, completion_tok
 
 const provider: Provider = {
   name: "sasta", state: "up", breaker: "closed", consecutive_failures: 0, since: null,
-  last_latency_ms: 2500, last_seen: new Date().toISOString(), enabled: true, events: [],
+  last_latency_ms: 2500, last_seen: new Date().toISOString(), enabled: true, health_check: true, events: [],
 };
 
 const record = {
@@ -36,7 +36,8 @@ it("says plainly that there is no traffic yet", async () => {
   serve(empty, [provider]);
   renderPage(<OverviewPage />);
   expect(await screen.findByText("No requests yet. Send one:")).toBeInTheDocument();
-  expect(screen.getByText(CURL_EXAMPLE)).toBeInTheDocument();
+  expect(screen.getByText(curlExample())).toBeInTheDocument();
+  expect(curlExample()).toContain(`${window.location.origin}/v1/chat/completions`);
   expect(screen.getByText("sasta")).toBeInTheDocument();
   expect(screen.getByRole("img", { name: "No requests in the last 60 minutes" })).toBeInTheDocument();
   expect(screen.getAllByText("0").length).toBeGreaterThanOrEqual(3);
@@ -64,12 +65,13 @@ it("shows refusals in words when present", async () => {
   renderPage(<OverviewPage />);
   expect(await screen.findByText("refused")).toBeInTheDocument();
   expect(screen.getByText("5")).toBeInTheDocument();
-  expect(screen.getByText("Rate limited 4, Over daily budget 1")).toBeInTheDocument();
+  expect(screen.getByText("Rate limited: 4")).toBeInTheDocument();
+  expect(screen.getByText("Over daily budget: 1")).toBeInTheDocument();
 });
 
 it("shows one alert when the API cannot be reached", async () => {
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("failed to fetch")));
   renderPage(<OverviewPage />);
   expect(await screen.findAllByRole("alert")).toHaveLength(1);
-  expect(screen.getByRole("alert")).toHaveTextContent("Can't reach the gateway at /admin. Check it's running on port 8100.");
+  expect(screen.getByRole("alert")).toHaveTextContent("Can't reach the gateway. Check that it is running.");
 });

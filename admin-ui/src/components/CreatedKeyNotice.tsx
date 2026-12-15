@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CreatedKey } from "../api/types";
 import { Button } from "./Button";
 
@@ -6,6 +6,9 @@ type CopyState = "idle" | "copied" | "failed";
 
 export function CreatedKeyNotice({ created, onDismiss }: { created: CreatedKey; onDismiss: () => void }) {
   const [copyState, setCopyState] = useState<CopyState>("idle");
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => box.current?.scrollIntoView?.({ block: "nearest" }), []);
 
   async function copy() {
     try {
@@ -17,10 +20,10 @@ export function CreatedKeyNotice({ created, onDismiss }: { created: CreatedKey; 
   }
 
   return (
-    <div role="alert" className="mb-6 border-l-4 border-accent bg-accent-soft p-4">
+    <div ref={box} role="alert" className="mb-6 rounded-md border border-accent bg-accent-soft p-4">
       <p className="font-semibold">Key created for {created.name}</p>
-      <p className="mb-2 text-ink-2">This key will not be shown again. Copy it now.</p>
-      <code className="mb-3 block break-all rounded-[4px] bg-panel px-2 py-1.5 font-mono">{created.key}</code>
+      <p className="mb-3 text-ink-2">Copy it now. You will not see this key again; if it is lost, disable it and create a new one.</p>
+      <code className="mb-3 block break-all rounded-sm bg-panel px-2 py-1.5 font-mono">{created.key}</code>
       <div className="flex items-center gap-3">
         <Button onClick={copy}>{copyState === "copied" ? "Copied" : "Copy key"}</Button>
         <Button variant="quiet" onClick={onDismiss}>Dismiss</Button>

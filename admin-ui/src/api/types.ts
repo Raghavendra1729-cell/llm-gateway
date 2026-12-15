@@ -88,5 +88,7 @@ export type Provider = {
   last_latency_ms: number | null;
   last_seen: string | null;
   enabled: boolean;
+  health_check: boolean;
   events: ProviderEvent[];
+  events_unavailable?: boolean;
 };

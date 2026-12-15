@@ -7,7 +7,9 @@ import { BudgetBar } from "./BudgetBar";
 import { Button } from "./Button";
 import type { Column } from "./DataTable";
 import { NumberField } from "./NumberField";
+import { ConfirmAction } from "./ConfirmAction";
 import { Chip } from "./StatusChip";
+import { Time } from "./Time";
 
 const UNKNOWN_USAGE_TITLE = "Unknown, the limiter could not read usage";
 
@@ -15,45 +17,61 @@ function KeyStatus({ active }: { active: boolean }) {
   return active ? <Chip tone="ok" dot="filled" label="Active" /> : <Chip tone="off" dot="ring" label="Disabled" />;
 }
 
-function Limits({ apiKey }: { apiKey: ApiKey }) {
-  return (
-    <>
-      {formatNumber(apiKey.rpm_limit)} req/min, {formatNumber(apiKey.tpm_limit)} tok/min
-      {apiKey.user_rpm_limit !== null && (
-        <span className="block text-xs text-ink-3">{formatNumber(apiKey.user_rpm_limit)} req/min per user</span>
-      )}
-    </>
-  );
-}
-
 export const editButtonId = (id: string) => `edit-key-${id}`;
 
 function KeyActions({ apiKey, onEdit }: { apiKey: ApiKey; onEdit: () => void }) {
   const patch = usePatchKey();
+  const setActive = (active: boolean) => patch.mutate({ id: apiKey.id, body: { active } });
   return (
     <>
-      <div className="flex justify-end gap-1">
-        <Button id={editButtonId(apiKey.id)} variant="quiet" disabled={patch.isPending} onClick={onEdit}>Edit</Button>
-        <Button variant="quiet" disabled={patch.isPending} onClick={() => patch.mutate({ id: apiKey.id, body: { active: !apiKey.active } })}>
-          {apiKey.active ? "Disable" : "Enable"}
+      <div className="flex min-w-36 flex-wrap justify-end gap-1">
+        <Button id={editButtonId(apiKey.id)} variant="quiet" disabled={patch.isPending} aria-label={`Edit ${apiKey.name}`} onClick={onEdit}>
+          Edit
         </Button>
+        {apiKey.active ? (
+          <ConfirmAction
+            label="Disable"
+            accessibleLabel={`Disable ${apiKey.name}`}
+            question={`Disable ${apiKey.name}? Its requests get 401 at once.`}
+            confirmLabel="Disable key"
+            disabled={patch.isPending}
+            onConfirm={() => setActive(false)}
+          />
+        ) : (
+          <Button variant="quiet" disabled={patch.isPending} aria-label={`Enable ${apiKey.name}`} onClick={() => setActive(true)}>
+            Enable
+          </Button>
+        )}
       </div>
       {patch.error && <p role="alert" className="ml-auto mt-1 max-w-52 text-bad">{patch.error.message}</p>}
     </>
   );
 }
 
+const perMinute = (value: number | null) => (value === null ? "–" : formatNumber(value));
+
 export const keyColumns = (onEdit: (apiKey: ApiKey) => void): Column<ApiKey>[] => [
-  { header: "Name", cell: (apiKey) => apiKey.name },
-  { header: "Prefix", cell: (apiKey) => <span className="font-mono">{apiKey.key_prefix}</span> },
-  { header: "Limits", cell: (apiKey) => <Limits apiKey={apiKey} /> },
   {
-    header: "Daily budget",
+    header: "Name",
+    cell: (apiKey) => (
+      <>
+        <span className="block font-medium">{apiKey.name}</span>
+        <span className="block font-mono text-xs text-ink-3">{apiKey.key_prefix}</span>
+      </>
+    ),
+  },
+  { header: "Created", cell: (apiKey) => <Time value={apiKey.created_at} /> },
+  { header: "Requests/min", align: "right", cell: (apiKey) => formatNumber(apiKey.rpm_limit) },
+  { header: "Tokens/min", align: "right", cell: (apiKey) => formatNumber(apiKey.tpm_limit) },
+  { header: "Per user/min", align: "right", cell: (apiKey) => perMinute(apiKey.user_rpm_limit) },
+  {
+    header: "Tokens today",
+    align: "right",
     cell: (apiKey) => {
       const { tokens_used_today: used, daily_tokens: budget } = apiKey;
       const over = used !== null && used >= budget;
       return (
-        <div title={used === null ? UNKNOWN_USAGE_TITLE : undefined}>
+        <div title={used === null ? UNKNOWN_USAGE_TITLE : undefined} className="inline-block text-right">
           <span className={over ? "text-bad" : ""}>
             {used === null ? "–" : formatNumber(used)} of {formatNumber(budget)}
           </span>

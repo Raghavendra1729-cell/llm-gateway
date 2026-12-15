@@ -30,3 +30,11 @@ it("does not flash when the list is replaced by a different one", () => {
   rerender(<Harness ids={["x", "y", "z"]} />);
   expect(flashed()).toEqual([]);
 });
+
+it("keeps a wide table and its screen-reader-only header inside its own scroll box", () => {
+  const wide = [...columns, { header: "Actions", hideHeader: true, cell: () => "x" }];
+  render(<DataTable columns={wide} rows={[{ id: "a" }]} rowKey={(row) => row.id} />);
+  const box = screen.getByRole("table").parentElement!;
+  expect(box).toHaveClass("overflow-x-auto", "relative");
+  expect(box.querySelector(".sr-only")).toHaveTextContent("Actions");
+});

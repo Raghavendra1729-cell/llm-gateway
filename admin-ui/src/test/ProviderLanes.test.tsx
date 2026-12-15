@@ -10,7 +10,7 @@ afterAll(() => vi.useRealTimers());
 
 const base: Provider = {
   name: "p", state: "up", breaker: "closed", consecutive_failures: 0, since: null,
-  last_latency_ms: 420, last_seen: new Date().toISOString(), enabled: true, events: [],
+  last_latency_ms: 420, last_seen: new Date().toISOString(), enabled: true, health_check: true, events: [],
 };
 const minuteAgo = (n: number) => new Date(Math.floor(Date.now() / 60_000) * 60_000 - n * 60_000).toISOString();
 
@@ -50,7 +50,7 @@ it("shows a lane for each provider in its own state", () => {
 
 it("describes the strip and shows the hour count", () => {
   renderLanes();
-  expect(screen.getByRole("img", { name: /^212 requests in the last 60 minutes, last at \d\d:\d\d$/ })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: /^212 requests in the last 60 minutes, last at \d\d:\d\d:\d\d$/ })).toBeInTheDocument();
   expect(screen.getByText("212")).toBeInTheDocument();
   expect(screen.getAllByRole("img", { name: "No requests in the last 60 minutes" })).toHaveLength(3);
 });

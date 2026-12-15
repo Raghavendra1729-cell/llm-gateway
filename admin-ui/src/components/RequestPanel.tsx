@@ -3,10 +3,11 @@ import { Link } from "react-router-dom";
 import type { UsageRecord } from "../api/types";
 import { ApiError } from "../api/client";
 import { useRequest } from "../hooks/useRequest";
-import { dateTime, formatMs, formatNumber } from "../lib/format";
+import { formatMs, formatNumber } from "../lib/format";
 import { Button } from "./Button";
 import { RequestStatusChip } from "./RequestStatusChip";
 import { SidePanel } from "./SidePanel";
+import { Time } from "./Time";
 
 type Props = {
   requestId: string;
@@ -47,7 +48,7 @@ function Details({ row, keyName }: { row: UsageRecord; keyName: string }) {
     <>
       <RequestStatusChip status={row.status} />
       <Group title="Request">
-        <Field name="Time"><time dateTime={row.created_at}>{dateTime(row.created_at)}</time></Field>
+        <Field name="Time"><Time value={row.created_at} /></Field>
         <Field name="Request id"><span className="font-mono">{row.request_id}</span></Field>
         <Field name="X-Request-Id">{row.client_request_id ? <CopyId value={row.client_request_id} /> : "–"}</Field>
       </Group>

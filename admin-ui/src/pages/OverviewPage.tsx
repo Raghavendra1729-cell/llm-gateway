@@ -14,19 +14,28 @@ import { useProviders } from "../hooks/useProviders";
 import { LATEST, useLatestRequests } from "../hooks/useLatestRequests";
 import { useNewIds } from "../hooks/useNewIds";
 import { useSummary } from "../hooks/useSummary";
-import { CURL_EXAMPLE } from "../lib/curlExample";
-import { clock, formatMs, formatNumber, openRequestLabel, shortId } from "../lib/format";
+import { Time } from "../components/Time";
+import { curlExample } from "../lib/curlExample";
+import { formatMs, formatNumber, openRequestLabel, shortId } from "../lib/format";
 import { refusalReason, totalRefused } from "../lib/refusals";
 
 const DASH = "–";
 
-const topReasons = (refused: Partial<Record<string, number>>) =>
-  Object.entries(refused)
+function TopReasons({ refused }: { refused: Partial<Record<string, number>> }) {
+  const top = Object.entries(refused)
     .filter(([, count]) => (count ?? 0) > 0)
     .sort(([, a], [, b]) => (b ?? 0) - (a ?? 0))
-    .slice(0, 3)
-    .map(([reason, count]) => `${refusalReason(reason).label} ${formatNumber(count ?? 0)}`)
-    .join(", ");
+    .slice(0, 3);
+  return (
+    <ul>
+      {top.map(([reason, count]) => (
+        <li key={reason}>
+          {refusalReason(reason).label}: {formatNumber(count ?? 0)}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function OverviewPage() {
   const summary = useSummary();
@@ -44,12 +53,12 @@ export function OverviewPage() {
   const refusedTotal = totalRefused(refused);
 
   const columns: Column<UsageRecord>[] = [
-    { header: "Time", cell: (r) => clock(r.created_at) },
+    { header: "Time", cell: (r) => <Time value={r.created_at} /> },
     { header: "Key", cell: (r) => keyNames.get(r.key_id) ?? shortId(r.key_id) },
     { header: "Alias", cell: (r) => r.alias },
     { header: "Provider", cell: (r) => r.provider ?? DASH },
     { header: "Status", cell: (r) => <RequestStatusChip status={r.status} /> },
-    { header: "Tokens", align: "right", cell: (r) => `${formatNumber(r.prompt_tokens)} → ${formatNumber(r.completion_tokens)}` },
+    { header: "Tokens in → out", align: "right", cell: (r) => `${formatNumber(r.prompt_tokens)} → ${formatNumber(r.completion_tokens)}` },
     { header: "Total", align: "right", cell: (r) => formatMs(r.total_ms) },
   ];
 
@@ -77,7 +86,7 @@ export function OverviewPage() {
               value={formatNumber(refusedTotal)}
               label="refused"
               tone={refusedTotal > 0 ? "warn" : undefined}
-              note={refusedTotal > 0 ? topReasons(refused) : undefined}
+              note={refusedTotal > 0 ? <TopReasons refused={refused} /> : undefined}
             />
           )}
         </div>
@@ -93,7 +102,7 @@ export function OverviewPage() {
         {latest === undefined ? (
           requests.isError ? null : <TableSkeleton rows={LATEST} />
         ) : latest.length === 0 ? (
-          <EmptyState code={CURL_EXAMPLE}>No requests yet. Send one:</EmptyState>
+          <EmptyState code={curlExample()}>No requests yet. Send one:</EmptyState>
         ) : (
           <DataTable
             columns={columns}

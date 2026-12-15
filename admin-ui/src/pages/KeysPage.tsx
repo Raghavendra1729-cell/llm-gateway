@@ -1,5 +1,6 @@
-import { useState } from "react";
-import type { CreatedKey } from "../api/types";
+import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import type { ApiKey, CreatedKey } from "../api/types";
 import { CreatedKeyNotice } from "../components/CreatedKeyNotice";
 import { DataTable } from "../components/DataTable";
 import { EmptyState } from "../components/EmptyState";
@@ -9,36 +10,79 @@ import { NewKeyForm } from "../components/NewKeyForm";
 import { PageTitle } from "../components/PageTitle";
 import { QueryView } from "../components/QueryView";
 import { useKeys } from "../hooks/useKeys";
+import { formatNumber } from "../lib/format";
+
+const newestFirst = (a: ApiKey, b: ApiKey) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id);
+
+function matches(apiKey: ApiKey, search: string) {
+  const needle = search.trim().toLowerCase();
+  return !needle || apiKey.name.toLowerCase().includes(needle) || apiKey.key_prefix.toLowerCase().includes(needle);
+}
 
 export function KeysPage() {
   const keys = useKeys();
+  const [params, setParams] = useSearchParams();
+  const search = params.get("q") ?? "";
   const [created, setCreated] = useState<CreatedKey | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const sorted = useMemo(() => [...(keys.data ?? [])].sort(newestFirst), [keys.data]);
+  const highlighted = useMemo(() => new Set<string | number>(created ? [created.id] : []), [created]);
+
+  const setSearch = (value: string) => setParams(value ? { q: value } : {}, { replace: true });
   const closeEditor = (id: string) => {
     setEditingId(null);
     document.getElementById(editButtonId(id))?.focus();
   };
+  const onCreated = (key: CreatedKey) => {
+    setCreated(key);
+    if (search) setSearch("");
+  };
   const columns = keyColumns((apiKey) => setEditingId(apiKey.id));
+
   return (
     <>
       <PageTitle>Keys</PageTitle>
       {created && <CreatedKeyNotice key={created.id} created={created} onDismiss={() => setCreated(null)} />}
-      <NewKeyForm onCreated={setCreated} />
+      <NewKeyForm onCreated={onCreated} />
       <QueryView query={keys} loading={<TableSkeleton />}>
-        {(list) =>
-          list.length === 0 ? (
-            <EmptyState>No keys yet. Create one above.</EmptyState>
-          ) : (
-            <DataTable
-              columns={columns}
-              rows={list}
-              rowKey={(apiKey) => apiKey.id}
-              expandedRow={(apiKey) =>
-                apiKey.id === editingId ? <EditKeyForm apiKey={apiKey} onDone={() => closeEditor(apiKey.id)} /> : null
-              }
-            />
-          )
-        }
+        {() => {
+          if (sorted.length === 0) return <EmptyState>No keys yet. Create one above.</EmptyState>;
+          const shown = sorted.filter((apiKey) => matches(apiKey, search));
+          return (
+            <>
+              <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+                <label className="block w-full sm:w-72">
+                  <span className="mb-1 block text-ink-2">Search keys</span>
+                  <input
+                    type="search"
+                    value={search}
+                    placeholder="Name or prefix"
+                    onChange={(e) => setSearch(e.target.value)}
+                    className="input w-full"
+                  />
+                </label>
+                <p className="text-sm text-ink-2" aria-live="polite">
+                  {shown.length === sorted.length
+                    ? `${formatNumber(sorted.length)} keys, newest first`
+                    : `${formatNumber(shown.length)} of ${formatNumber(sorted.length)} keys`}
+                </p>
+              </div>
+              {shown.length === 0 ? (
+                <EmptyState>No key matches “{search.trim()}”.</EmptyState>
+              ) : (
+                <DataTable
+                  columns={columns}
+                  rows={shown}
+                  rowKey={(apiKey) => apiKey.id}
+                  newKeys={highlighted}
+                  expandedRow={(apiKey) =>
+                    apiKey.id === editingId ? <EditKeyForm apiKey={apiKey} onDone={() => closeEditor(apiKey.id)} /> : null
+                  }
+                />
+              )}
+            </>
+          );
+        }}
       </QueryView>
     </>
   );
