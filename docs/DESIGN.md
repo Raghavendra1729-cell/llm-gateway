@@ -19,13 +19,14 @@
 flowchart TD
     C[Client] --> A[Auth: key lookup]
     A -->|bad key| E1[401]
-    A --> Q[Reserve a usage slot]
+    A --> R[Router: targets with the needed capabilities, usable ones in order]
+    R -->|unknown model, or none usable| E4[400 or 503, no slot and no quota used]
+    R --> Q[Reserve a usage slot]
     Q -->|queue full| E3[503]
     Q --> L[Admit script: limits and budget]
     L -->|over limit| E2[429 or 503, counted as refused]
-    L --> R[Router: targets with the needed capabilities, usable ones in order]
-    R --> P[Provider attempt]
-    P -->|fails before first chunk| R
+    L --> P[Provider attempt]
+    P -->|fails before first chunk: next target| P
     P --> S[Relay to client]
     S --> CL[Call.close: row queued, limits settled]
     CL --> U[Usage queue]
@@ -33,7 +34,7 @@ flowchart TD
     W --> PG[(Postgres)]
 ```
 
-Failures before the first chunk go back to the router for the next target, at most `MAX_TRIES` in all.
+The router runs before the slot and the limits, so a request for an unknown model or with no usable provider takes no slot, uses no quota and is not counted as refused. A failure before the first chunk moves on to the next target the router picked, at most `MAX_TRIES` in all; a target that stopped being usable in the meantime is skipped.
 
 ### Stores
 

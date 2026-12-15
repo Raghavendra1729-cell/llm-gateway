@@ -80,7 +80,7 @@ Steps:
 
 1. Start Sasta Ollama on the Mac (its own repo). Its health URL is `http://localhost:8000/health`.
 2. In the gateway's `.env`, leave `SASTA_URL` empty when the gateway runs in Compose (the default is `host.docker.internal:8000`). If Sasta checks a shared secret, put the same value in `SASTA_SHARED_SECRET`; the gateway sends it as `X-Shared-Secret` on requests and health checks.
-3. `docker compose up -d`. Within a few seconds `curl localhost:8100/v1/status` shows `sasta` as `up`.
+3. `docker compose up -d`. Within a few seconds `curl localhost:8100/v1/status` shows `sasta` with `"healthy": true`.
 4. Create Diablo's key, with a per-visitor limit:
 
        docker compose exec gateway python -m scripts.seed_key --name diablo-local --rpm 60 --tpm 20000 --daily 300000 --user-rpm 10
