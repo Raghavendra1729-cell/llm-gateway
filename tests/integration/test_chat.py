@@ -76,7 +76,7 @@ async def test_unknown_alias_is_400(gateway):
 async def test_missing_and_bad_key_are_401(gateway):
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
         none = await client.post(f"{gateway.url}/v1/chat/completions", json=chat_body())
-    bad = await post(gateway, "gw_notarealkey")
+    bad = await post(gateway, "gw_" + "x" * 32)
     assert none.status_code == 401
     assert bad.status_code == 401
     assert bad.json()["error"]["code"] == "invalid_api_key"

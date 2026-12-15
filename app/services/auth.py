@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import secrets
 from dataclasses import asdict
 
@@ -17,6 +18,9 @@ from app.repositories.keys import ApiKey
 log = logging.getLogger(__name__)
 
 REVOKED = "revoked"
+UNKNOWN = "unknown"
+UNKNOWN_TTL_S = 10
+ISSUED_SHAPE = re.compile(r"gw_[A-Za-z0-9_-]{32}")
 
 
 def hash_key(key: str) -> str:
@@ -41,11 +45,15 @@ async def authenticate(state, authorization: str | None) -> ApiKey:
     token = bearer_token(authorization)
     if token is None:
         raise GatewayError(401, "invalid_api_key", "missing or malformed Authorization header")
+    if not ISSUED_SHAPE.fullmatch(token):
+        raise GatewayError(401, "invalid_api_key", "invalid API key")
     key_hash = hash_key(token)
     cached = await _cached(state.redis, state.guard, key_hash, state.key_cache_secret)
-    if cached == REVOKED:
+    if isinstance(cached, str):
         raise GatewayError(401, "invalid_api_key", "invalid API key")
     record = cached or await _from_postgres(state.db, key_hash)
+    if record is None:
+        await _remember_unknown(state.redis, state.guard, key_hash, state.key_cache_secret)
     if record is None or not record.active:
         raise GatewayError(401, "invalid_api_key", "invalid API key")
     if cached is None:
@@ -81,9 +89,22 @@ async def _cached(
         guard.failure(exc)
         return None
     guard.success()
-    if raw is None or raw == REVOKED:
+    if raw is None or raw in (REVOKED, UNKNOWN):
         return raw
     return ApiKey(**json.loads(raw))
+
+
+async def _remember_unknown(redis: Redis, guard: RedisGuard, key_hash: str, secret: bytes) -> None:
+    """A repeated wrong key is answered from Redis for a few seconds instead of from Postgres.
+    It cannot hide a new key: nobody can send a key before it has been created."""
+    if guard.skip():
+        return
+    try:
+        await redis.set(cache_name(secret, key_hash), UNKNOWN, ex=UNKNOWN_TTL_S, nx=True)
+    except (RedisError, OSError) as exc:
+        guard.failure(exc)
+    else:
+        guard.success()
 
 
 async def remember(

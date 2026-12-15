@@ -192,7 +192,7 @@ async def test_limits_above_the_int4_column_are_400_not_500(gateway):
 
 async def test_record_planted_in_redis_for_a_token_never_issued_is_401(gateway):
     created = await create_key(gateway)
-    forged = "gw_forged_token_never_issued"
+    forged = "gw_" + "f" * 32
     forged_hash = auth.hash_key(forged)
     pool = await asyncpg.connect(TEST_DB_URL)
     redis = Redis.from_url(TEST_REDIS_URL, decode_responses=True)
