@@ -38,7 +38,7 @@ In the code a request goes route (`app/api/chat.py`) to service (`app/services/c
 
 ## Start it
 
-    cp .env.example .env      # then put any long random string after ADMIN_KEY=
+    cp .env.example .env      # then put a random string of 32+ characters after ADMIN_KEY=
     docker compose up -d --build
     docker compose ps --format '{{.Name}} {{.Status}}'
 

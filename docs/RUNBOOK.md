@@ -4,7 +4,7 @@ How to run the gateway, connect it to the other two projects, deploy it, and wha
 
 ## Run it locally
 
-    cp .env.example .env          # set ADMIN_KEY to any long random string
+    cp .env.example .env          # set ADMIN_KEY to a random string of 32+ characters
     docker compose up -d --build
 
 This starts Postgres (host port 5433), Redis (6380), two mock providers (9100 and 9101) and the gateway (8100). Postgres, Redis and the mocks are published on 127.0.0.1 only, so other machines cannot reach them. The gateway port is open to the network. Nothing needs a hosted key. With `HF_TOKEN` empty the Hugging Face provider is "unconfigured" and skipped, so `main` and `small` go to Sasta Ollama when it is up and otherwise get 503 `no_provider_available`. The `mock` alias (mock, then mock-b) is for tests and demos. The README has the steps to switch Hugging Face on. `docker compose ps` shows the gateway as healthy once its `/health` check passes. Host ports can be changed with `GATEWAY_PORT`, `POSTGRES_PORT`, `REDIS_PORT`, `MOCK_PORT` and `MOCK_B_PORT`.
@@ -37,7 +37,7 @@ Stop with `docker compose stop` or `down`. Compose waits up to 30 s for the gate
 
 ## Admin dashboard
 
-The dashboard is a React app in `admin-ui/`. It asks for the `ADMIN_KEY` on the login screen and keeps it in memory only, so a reload logs you out.
+The dashboard is a React app in `admin-ui/`. It asks for the `ADMIN_KEY` on the login screen and keeps it in memory only, so a reload logs you out. The key has to be at least 32 characters, or the admin API stays off (503 `admin_disabled`) and the gateway logs `admin API off` at startup.
 
 For development, with the gateway running on 8100:
 
@@ -109,6 +109,21 @@ For a real host I would use one small VM running this same Compose file plus Cad
 4. `docker compose pull && docker compose up -d`, then the smoke test: `curl https://<host>/ready` and one request on the `mock` alias.
 5. Roll back by setting the previous image tag and running `docker compose up -d` again.
 
+## Deploying with the dashboard
+
+The dashboard has one login: the `ADMIN_KEY`. To put it on a public host:
+
+1. Generate a long random key and put it in `.env` (mode 600):
+
+       python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+
+   Anything shorter than 32 characters turns the admin API off.
+2. Serve it over HTTPS only. The key travels in a header on every admin call, so plain HTTP would show it to anyone on the path. Caddy (above) gets a certificate on its own; do not publish port 8100 to the internet, only Caddy's 443.
+3. Set `TRUST_X_FORWARDED_FOR=true`, because failed logins are limited per client address and behind Caddy every request comes from Caddy's address. Leave it `false` when nothing sits in front: then the header is ignored, otherwise any caller could send a new address with every guess. Caddy replaces the header with the address it saw, and the gateway reads only the last entry.
+4. After `docker compose up -d`, check `docker compose logs gateway | grep "admin API"` says `admin API on` with `trust_x_forwarded_for` as expected.
+
+After 10 wrong keys from one address, admin calls from it get 429 for a while (one more try per minute). The dashboard shows how long to wait. If that locked me out: wait, or `docker compose exec redis redis-cli del rl:admin:<my address>`.
+
 ## When something breaks
 
 | Problem | What to do |
@@ -120,6 +135,7 @@ For a real host I would use one small VM running this same Compose file plus Cad
 | HF budget used up | Clients of that key get 429 `budget_exceeded` until UTC midnight. Raise the key's `daily_tokens` with `PATCH /admin/keys/<id>` only if the spend is expected. |
 | A gateway key leaked | `PATCH /admin/keys/<id>` with `{"active": false}`. It stops working at once (see the key revocation decision). |
 | Admin key leaked | Change `ADMIN_KEY` in `.env` and `docker compose up -d gateway`. The old one stops working on restart. |
+| Dashboard says too many attempts | 10 wrong admin keys came from this address. Wait the time it shows, or clear it with `redis-cli del rl:admin:<address>`. If it happens with no wrong keys typed, someone else at that address is guessing. |
 | HF answers 401, 402 or 403 | The token is wrong or the account is out of credit. Requests fail over to the next provider and `hf` stays down until I enable it again, because a good health ping does not bring it back. Fix the token or the credit, then `POST /admin/providers/hf/enable` (or restart the gateway after changing the token). |
 | 503 `usage_backlog_full` with Postgres up | The gateway is overloaded, or a slot leaked. `/metrics`: `gateway_usage_slots_held` should drop to 0 when no requests are running; if it stays above 0, restart the gateway and write down what happened. |
 | HF token leaked | Revoke it on Hugging Face, put the new one in `.env`, `docker compose up -d gateway`. |

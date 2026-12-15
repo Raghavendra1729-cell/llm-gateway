@@ -113,11 +113,11 @@ Each entry: what I chose, the main alternative I rejected, and why. Limits I acc
 - **Choice:** Sizes, ids, timings, status, key prefix. No prompt or answer text, ever.
 - **Why:** Diablo visitors type free text; I do not want it in a second system.
 
-## D21. Public endpoints and admin key
-- **Choice:** `/v1/status` is open and shows only provider name, usable and last seen. `/metrics` needs `METRICS_TOKEN` when set. The admin key is checked in constant time with no lockout.
-- **Rejected:** Full admin view on public status. Failed-attempt blocking (needs a real client IP from a proxy that does not exist).
-- **Why:** Public endpoints show nothing per key. The admin key is long and random.
-- **Limit:** If deployed, set `METRICS_TOKEN`, hide `/metrics` and admin paths at the proxy and rate-limit there.
+## D21. Public endpoints
+- **Choice:** `/v1/status` is open and shows only provider name, usable and last seen. `/metrics` needs `METRICS_TOKEN` when set.
+- **Rejected:** Full admin view on public status.
+- **Why:** Public endpoints show nothing per key.
+- **Limit:** If deployed, set `METRICS_TOKEN` and keep `/metrics` off the public proxy.
 
 ## D22. Stack
 - **Choice:** Python 3.13 and FastAPI, asyncpg with hand-written SQL and numbered migrations, one VM with Compose (nothing hosted yet), a real mock provider with runtime controls, k6 for load.
@@ -142,6 +142,12 @@ Each entry: what I chose, the main alternative I rejected, and why. Limits I acc
 - **Why:** Both projects call models, and the provider's cost and capacity are shared, so one budget per key has to be counted in one place. A limit inside each app cannot see what the other spent, cannot stop a leaked key (the gateway can revoke it at once), and would need the same code twice. A caller that is slow or buggy cannot skip a limit that it does not enforce itself.
 - **Limit:** Every call now depends on the gateway and on Redis for the check (D3 says what happens when Redis is down). The apps still need to handle a 429 and read `Retry-After`.
 
+## D26. One admin key, with failed logins limited per address
+- **Choice:** The dashboard and admin API use one `ADMIN_KEY` sent in the `X-Admin-Key` header, never in a URL. It is compared as sha256 digests with `hmac.compare_digest`, so neither the content nor the length leaks through timing. A key shorter than 32 characters (or none) turns the admin API off: every `/admin` call gets 503 `admin_disabled` and startup logs a warning. Failed attempts are counted per client address in a token bucket of 10 that refills one per minute; when it is empty every admin call from that address, even with the right key, gets 429 `admin_login_limited` with `Retry-After`. The bucket is the limiter's own code: the same Lua helpers as the key buckets (`bucket.lua`), the same Redis guard, and the same in-process `BucketMap` when Redis fails. The client address is the socket peer unless `TRUST_X_FORWARDED_FOR=true`; then it is the last entry of `X-Forwarded-For`, the one my proxy adds. uvicorn runs with `--no-proxy-headers` so this setting is the only place that decides. The dashboard keeps the key in React state only, drops it on logout and on any 401, and stops its polling when it does. Admin answers carry `Cache-Control: no-store`; the dashboard is sent with `X-Frame-Options: DENY` and a CSP with `frame-ancestors 'none'`; there is no CORS, so another site cannot call the admin API from a browser.
+- **Rejected:** User accounts, passwords, OAuth or a sessions table (one person uses this). A cookie session (adds CSRF to think about for no gain over a header). `localStorage` (any script on the origin can read it and it outlives the tab). Counting all attempts instead of failed ones (the dashboard polls every 5 s and would lock me out). Refusing all logins when Redis is down.
+- **Why:** With a 32-character random key guessing is hopeless anyway; the limit stops noise in the logs and a weak key from being found. When Redis is down or slow I fall back to the in-process bucket for every kind of failure, unlike D3: a few extra attempts during a Redis problem cost nothing, while failing closed would lock me out of the dashboard exactly when I need it to look at the problem.
+- **Limit:** Someone sending bad keys from my own address (or from behind the same NAT) locks me out too, for up to 10 minutes; a restart does not clear it because the bucket is in Redis (`redis-cli del rl:admin:<address>` does). If `TRUST_X_FORWARDED_FOR` is on while the gateway port is also reachable directly, a caller can pick any address and is not limited. The fallback bucket is per process. A reload logs me out.
+
 ## Limits I accept
 - Up to 2x the limit in the first minute (D1).
 - Mostly fail-closed on Redis trouble; pool timeout can give 5 s of 503 (D3).
@@ -153,3 +159,4 @@ Each entry: what I chose, the main alternative I rejected, and why. Limits I acc
 - Everything is per process (D22).
 - No cap on open streams per key.
 - HF path never tested against the real service (D18).
+- Failed admin logins from my own address can lock me out for a while (D26).

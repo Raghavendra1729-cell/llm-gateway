@@ -97,7 +97,7 @@ When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 20
 
 ## Admin (header `X-Admin-Key`)
 
-If `ADMIN_KEY` is empty every admin request is refused.
+If `ADMIN_KEY` is empty or shorter than 32 characters every admin request gets 503 `admin_disabled`. A missing or wrong key is 401 `invalid_api_key`. After 10 failed attempts from one client address (one more is allowed each minute) every admin request from it gets 429 `admin_login_limited` with `Retry-After`, even with the right key. The client address is the socket peer, or the last `X-Forwarded-For` entry when `TRUST_X_FORWARDED_FOR=true`. Admin answers carry `Cache-Control: no-store`; there are no CORS headers.
 
 | Method | Path | What |
 |---|---|---|
