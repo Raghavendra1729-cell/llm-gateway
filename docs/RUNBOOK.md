@@ -7,7 +7,7 @@ How to run the gateway, connect it to the other two projects, deploy it, and wha
     cp .env.example .env          # set ADMIN_KEY to a random string of 32+ characters
     docker compose up -d --build
 
-This starts Postgres (host port 5433), Redis (6380), two mock providers (9100 and 9101) and the gateway (8100). Postgres, Redis and the mocks are published on 127.0.0.1 only, so other machines cannot reach them. The gateway port is open to the network. Nothing needs a hosted key. With `HF_TOKEN` empty the Hugging Face provider is "unconfigured" and skipped, so `main` and `small` go to Sasta Ollama when it is up and otherwise get 503 `no_provider_available`. The `mock` alias (mock, then mock-b) is for tests and demos. The README has the steps to switch Hugging Face on. `docker compose ps` shows the gateway as healthy once its `/health` check passes. Host ports can be changed with `GATEWAY_PORT`, `POSTGRES_PORT`, `REDIS_PORT`, `MOCK_PORT` and `MOCK_B_PORT`.
+This starts Postgres (host port 5433), Redis (6380), two mock providers (9100 and 9101) and the gateway (8100). All of them are published on 127.0.0.1 only, so other machines cannot reach them; `GATEWAY_BIND=0.0.0.0` in `.env` opens the gateway port to the network. Nothing needs a hosted key. With `HF_TOKEN` empty the Hugging Face provider is "unconfigured" and skipped, so `main` and `small` go to Sasta Ollama when it is up and otherwise get 503 `no_provider_available`. The `mock` alias (mock, then mock-b) is for tests and demos. The README has the steps to switch Hugging Face on. `docker compose ps` shows the gateway as healthy once its `/health` check passes. Host ports can be changed with `GATEWAY_PORT`, `POSTGRES_PORT`, `REDIS_PORT`, `MOCK_PORT` and `MOCK_B_PORT`.
 
 `KEY_CACHE_SECRET` signs the names of cached key records in Redis. If it is empty, each process makes a random one, which is fine for one process. Set it when several gateway processes share one Redis, so they find each other's entries and revocation markers.
 
@@ -113,6 +113,8 @@ For a real host I would use one small VM running this same Compose file plus Cad
        }
 4. `docker compose pull && docker compose up -d`, then the smoke test: `curl https://<host>/ready` and one request on the `mock` alias.
 5. Roll back by setting the previous image tag and running `docker compose up -d` again.
+
+Steps 2 and 4 use `docker-compose.prod.yml` on top of the local file: `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`. It refuses to start until `.env` has `POSTGRES_PASSWORD` and `REDIS_PASSWORD` (letters and digits only, they are put into the connection URLs), publishes no port on the host, so no `ports:` line has to be removed by hand, drops the `host.docker.internal` entry, and leaves the mocks out; add `--profile mocks` for the smoke test on the `mock` alias. Postgres only reads its password when the data volume is first created, so set it before the first start. Checked with `docker compose config` only, not on a host.
 
 ## Deploying with the dashboard
 

@@ -47,7 +47,7 @@ All five containers (gateway, postgres, redis, mock, mock-b) should say `healthy
     curl localhost:8100/health
     curl localhost:8100/v1/status
 
-Ports: gateway 8100, Postgres 5433, Redis 6380, mocks 9100 and 9101. If one is taken, `GATEWAY_PORT`, `POSTGRES_PORT`, `REDIS_PORT`, `MOCK_PORT` and `MOCK_B_PORT` change the host ports. The dashboard is at http://localhost:8100/dashboard and asks for the `ADMIN_KEY`.
+Ports: gateway 8100, Postgres 5433, Redis 6380, mocks 9100 and 9101. If one is taken, `GATEWAY_PORT`, `POSTGRES_PORT`, `REDIS_PORT`, `MOCK_PORT` and `MOCK_B_PORT` change the host ports. All of them listen on 127.0.0.1 only; `GATEWAY_BIND=0.0.0.0` in `.env` opens the gateway port to other machines. The dashboard is at http://localhost:8100/dashboard and asks for the `ADMIN_KEY`.
 
 ## Use it
 

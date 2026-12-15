@@ -1,0 +1,29 @@
+# For a public host, on top of the local file:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# Both passwords must be in .env, nothing is published on the host (the HTTPS proxy joins the
+# Compose network), and the mocks only start with --profile mocks.
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports: !reset []
+
+  redis:
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    ports: !reset []
+
+  mock:
+    profiles: [mocks]
+    ports: !reset []
+
+  mock-b:
+    profiles: [mocks]
+    ports: !reset []
+
+  gateway:
+    ports: !reset []
+    extra_hosts: !reset []
+    depends_on: !override
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
