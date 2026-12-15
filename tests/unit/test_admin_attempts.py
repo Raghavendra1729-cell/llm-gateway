@@ -84,6 +84,12 @@ def test_dashboard_cannot_be_framed(tmp_path):
     assert headers["x-content-type-options"] == "nosniff"
 
 
+def test_dashboard_page_is_revalidated_but_its_hashed_assets_are_not(tmp_path):
+    assert headers_for(tmp_path, "/dashboard/keys")["cache-control"] == "no-cache"
+    assert headers_for(tmp_path, "/dashboard/")["cache-control"] == "no-cache"
+    assert "cache-control" not in headers_for(tmp_path, "/dashboard/assets/index-abc.js")
+
+
 def test_public_routes_get_only_the_plain_headers(tmp_path):
     headers = headers_for(tmp_path, "/v1/status")
     assert headers["x-content-type-options"] == "nosniff"

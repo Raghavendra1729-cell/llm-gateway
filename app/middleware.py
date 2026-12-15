@@ -119,6 +119,9 @@ def security_headers(path: str) -> list[tuple[bytes, bytes]]:
     if path == "/dashboard" or path.startswith("/dashboard/"):
         headers.append((b"x-frame-options", b"DENY"))
         headers.append((b"content-security-policy", DASHBOARD_POLICY.encode()))
+        if not path.startswith("/dashboard/assets/"):
+            # index.html names the hashed bundle, so the browser must ask again after a rebuild
+            headers.append((b"cache-control", b"no-cache"))
     return headers
 
 
