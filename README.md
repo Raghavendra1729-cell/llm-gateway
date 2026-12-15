@@ -44,12 +44,12 @@ Hugging Face is set up as the provider `hf` but is switched off while `HF_TOKEN`
 
 ### Switching on Hugging Face
 
-The `hf` provider talks to the Hugging Face router (`https://router.huggingface.co/v1`, OpenAI format). It is skipped while `HF_TOKEN` is empty. With a token in my `.env`, the request log of 2026-12-15 has Diablo's `main` requests answered by `hf` with status `ok` (the requests screenshot below shows them). The automated tests never call the real service; they test the whole path against a local stand-in (`tests/integration/test_hf_path.py`): the bearer token, the model ids, streaming with usage in the last chunk, `response_format`, and the error codes.
+The `hf` provider talks to the Hugging Face router (`https://router.huggingface.co/v1`, OpenAI format). It is skipped while `HF_TOKEN` is empty, and the repo has no token: `HF_TOKEN` is empty in `.env.example` and `.env` is not committed. The requests screenshot below (2026-12-15, with my own token in `.env`) shows `main` requests from Diablo's key answered by `hf` with status ok. That screenshot is the only record of real answers in the repo; no file in `loadtest/results/` covers Hugging Face, so I give no numbers for it. The automated tests never call the real service; they test the whole path against a local stand-in (`tests/integration/test_hf_path.py`): the bearer token, the model ids, streaming with usage in the last chunk, `response_format`, and the error codes.
 
 1. Make a fine-grained token on huggingface.co with the "Make calls to Inference Providers" permission.
 2. Put it in `.env`: `HF_TOKEN=hf_...`. Leave `HF_URL` empty (it is only for tests or a dedicated endpoint).
 3. Restart the gateway so it reads the new env: `docker compose up -d gateway`.
-4. `curl -s localhost:8100/v1/status` should now show `hf` as healthy (before, it was "unconfigured").
+4. `curl -s localhost:8100/v1/status` should now show `hf` with `"healthy": true` (before, it was `false` because the provider was unconfigured).
 5. Send one request with `"model": "main"`. If `x-gateway-provider: hf` comes back, it answered. `main` is `MiniMaxAI/MiniMax-M3` and `small` falls back to `Qwen/Qwen3-Next-80B-A3B-Instruct` when Sasta is down. Both ids were on the router's public model list on 2026-12-14.
 
 If the token is wrong (401 or 403) or the account is out of credit (402), the request still succeeds from the next provider with `x-gateway-failovers: 1`, `hf` is marked down, and `docker compose logs gateway` shows "provider rejected our credentials". Fix the token and run step 3 again. A 404 fails over and logs "provider does not know our model or url". I have not seen what the router sends for a model it does not serve; if that is a 400, it goes back to the caller as `upstream_rejected`, so check the ids against the router's model list first. A 429 fails over without counting against the breaker, and 5xx errors open the breaker after `BREAKER_FAILURES` of them.
@@ -198,7 +198,7 @@ The integration tests start the gateway and mock providers inside the test proce
 ## Not done yet
 
 - It has never been deployed. The Dockerfile, Compose file and CI workflow are written, but the CI workflow has never run, and there is no server or HTTPS proxy.
-- No automated test calls the real Hugging Face router. The tests use a local stand-in; the real answers I have are the ones in the request log.
+- No automated test calls the real Hugging Face router. The tests use a local stand-in; the only record of real answers is the requests screenshot above.
 - Health and breaker state live in each gateway process, so several copies would each keep their own.
 - No limit on how many streams one key can keep open at once.
 - Token counts are estimated from characters when a provider does not report usage.

@@ -102,7 +102,7 @@ Each entry: what I chose, the main alternative I rejected, and why. Limits I acc
 - **Choice:** Clients ask for an alias; `providers.yaml` maps it. `main` = hf then sasta, `small` = sasta then hf, `mock` = mock then mock-b (tests and demos). A provider with an empty `api_key_env` is skipped. With no usable real provider the caller gets 503 `no_provider_available`.
 - **Rejected:** The mock inside `main`/`small` (a demo could look real).
 - **Why:** I can change providers without touching Diablo.
-- **Limit:** Diablo sends `main` for its chat turns and `small` for one short email-cleanup call, so once `HF_TOKEN` is set every chat turn tries Hugging Face first and spends credit. The automated tests only reach a local stand-in for Hugging Face; the real answers so far are Diablo's `main` requests in the request log of 2026-12-15. Different providers give different models.
+- **Limit:** Diablo sends `main` for its chat turns and `small` for one short email-cleanup call, so once `HF_TOKEN` is set every chat turn tries Hugging Face first and spends credit. The automated tests only reach a local stand-in for Hugging Face; the only record of real answers in the repo is the requests screenshot in the README (2026-12-15, with my own token). Different providers give different models.
 
 ## D19. I removed the response cache
 - **Choice:** No cache (header, `CACHE_TTL_S`, metric, `cache_hit` column gone).
