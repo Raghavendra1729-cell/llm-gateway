@@ -92,6 +92,12 @@ if [ "$action" = deploy ]; then
   git fetch --quiet origin || refused "git fetch failed"
   git cat-file -e "$sha^{commit}" 2>/dev/null || refused "$sha is not a commit on origin"
   git merge-base --is-ancestor "$sha" origin/main || refused "$sha is not on origin/main"
+  here=$(git rev-parse HEAD)
+  if [ "$sha" != "$here" ] && git merge-base --is-ancestor "$sha" "$here"; then
+    # An older commit than the one on the host: do not check it out, its deploy.sh may be from before
+    # --image existed. The script on the host refuses it (exit 3) and leaves everything as it is.
+    exec scripts/deploy.sh "$sha" --image "$ref"
+  fi
   git checkout --quiet --detach "$sha"
   # The checkout above is the new commit, so this is the new deploy.sh.
   exec scripts/deploy.sh "$sha" --image "$ref"
@@ -105,12 +111,7 @@ read -r sha ref <<<"${previous#previous=}"
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || refused "previous sha in the state file is not a sha"
 [[ "$ref" =~ ^[A-Za-z0-9._/:@-]+$ ]] || refused "previous image in the state file is not a usable reference"
 
-here=$(git rev-parse HEAD)
 git cat-file -e "$sha^{commit}" 2>/dev/null || refused "previous commit $sha is not in this clone"
-git checkout --quiet --detach "$sha"
-if ! grep -q -- '--allow-older' scripts/deploy.sh; then
-  # That commit is from before deploy.sh took --image: use the script that is on the host now. It checks
-  # out the sha itself.
-  git checkout --quiet --detach "$here"
-fi
+# Run the deploy.sh that is on the host now, not the old commit's: that one may not know --image. It
+# checks out the sha itself.
 exec scripts/deploy.sh "$sha" --image "$ref" --allow-older
