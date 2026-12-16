@@ -24,7 +24,7 @@ Create a key and send a request:
       -H "Authorization: Bearer <key>" -H "Content-Type: application/json" \
       -d '{"model": "main", "messages": [{"role": "user", "content": "hi"}]}'
 
-`/metrics` is open when `METRICS_TOKEN` is empty, which is fine on a laptop (the gateway logs a warning at startup). When it is set, Prometheus must send it as a bearer token; the scrape job is in [`DEPLOY.md`](DEPLOY.md).
+`/metrics` is open when `METRICS_TOKEN` is empty, which is fine on a laptop (the gateway logs a warning at startup). When it is set, Prometheus must send it as a bearer token; the scrape job is `monitoring/prometheus.yml`. To start Prometheus (9090) and Grafana (3001), see sections 4 and 5 of [`DEPLOY.md`](DEPLOY.md).
 
 Metric labels carry alias, provider, status and limit kind only, never a key or a user id.
 

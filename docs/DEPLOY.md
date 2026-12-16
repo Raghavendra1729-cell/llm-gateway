@@ -61,6 +61,7 @@ What to do with a finding:
 | `gateway_ttft_seconds` | histogram | `provider` | time to the first chunk with output; for non-streaming, until the whole answer arrived |
 | `gateway_tokens_total` | counter | `direction` (`prompt`, `completion`) | tokens served |
 | `gateway_rate_limited_total` | counter | `kind` | 429s by `error.code`: `rate_limit_exceeded`, `user_rate_limit_exceeded`, `budget_exceeded`. It does not count the two 503 refusals |
+| `gateway_refused_total` | counter | `reason` | every refusal by `error.code`: the three above plus the 503s `limiter_unavailable` and `usage_backlog_full` |
 | `gateway_failovers_total` | counter | `from_provider`, `to_provider` | requests moved to the next provider |
 | `gateway_provider_up` | gauge | `provider` | 1 when the provider can take traffic |
 | `gateway_breaker_open` | gauge | `provider` | 1 when its breaker is open |
@@ -68,12 +69,12 @@ What to do with a finding:
 | `gateway_usage_rows_unwritten` | gauge | none | usage rows queued or being written, not yet in Postgres |
 | `gateway_redis_errors_total` | counter | none | Redis calls that failed |
 
-There is no total-latency histogram and no Postgres metric. `limiter_unavailable` and `usage_backlog_full` refusals are in the dashboard's refused page and `/admin/refusals`, not in `/metrics`.
+There is no total-latency histogram and no Postgres metric. `gateway_rate_limited_total` counts only 429s; the 503 refusals (`limiter_unavailable`, `usage_backlog_full`) are in `gateway_refused_total`, which I added later, so it has no history before that. They are also on the dashboard's refused page and `/admin/refusals`.
 
 Protection: when `METRICS_TOKEN` is set, the request needs `Authorization: Bearer <token>`; the check is a constant-time compare, and a missing or wrong token gets 401 `invalid_api_key`. When it is empty, `/metrics` answers anyone, and the gateway logs a warning at startup. Check it works:
 
     curl -s -o /dev/null -w '%{http_code}\n' http://gateway:8100/metrics                                 # 401 when the token is set
-    curl -s -H "Authorization: Bearer $(cat prometheus/metrics_token)" http://gateway:8100/metrics | head -3
+    curl -s -H "Authorization: Bearer $(cat monitoring/metrics_token)" http://gateway:8100/metrics | head -3
 
 (Run these from a container on the Compose network, since the prod file publishes no port; for example `docker compose exec gateway python -c ...` or from the Prometheus container.)
 
@@ -81,152 +82,51 @@ The proxy should not expose `/metrics`: it shows traffic volume, provider names 
 
 ## 4. Prometheus
 
-Not in the repo yet: there is no `prometheus.yml`, no Prometheus service and no alert rules. Everything below is to be added. I would keep them in a `monitoring/` folder next to the Compose files.
+It is in the repo: `monitoring/prometheus.yml`, `monitoring/alerts.yml` and the service in `docker-compose.monitoring.yml` (a Compose override, image `prom/prometheus:v2.55.1`, published on `127.0.0.1:9090` only; change the host port with `PROMETHEUS_PORT`).
 
-`monitoring/prometheus.yml`:
+The `gateway` job scrapes `gateway:8100/metrics` every 15 s and reads the bearer token from a file, so no secret is in the repo. Create the file from `.env` before the first start, without printing it (no trailing newline, mode 600). With `METRICS_TOKEN` empty, as locally, the file is empty and the gateway ignores the header:
 
-```yaml
-global:
-  scrape_interval: 15s
-  evaluation_interval: 15s
-
-rule_files:
-  - /etc/prometheus/alerts.yml
-
-scrape_configs:
-  - job_name: gateway
-    metrics_path: /metrics
-    scrape_interval: 15s
-    authorization:
-      type: Bearer
-      credentials_file: /etc/prometheus/metrics_token
-    static_configs:
-      - targets: ["gateway:8100"]
-```
-
-Create the token file from `.env` without printing it (no trailing newline, mode 600):
-
-    mkdir -p monitoring
     grep '^METRICS_TOKEN=' .env | cut -d= -f2- | tr -d '\n' > monitoring/metrics_token
     chmod 600 monitoring/metrics_token
+    touch monitoring/diablo_token
 
-Add `monitoring/metrics_token` to `.gitignore`. It is not there yet.
+`monitoring/metrics_token` and `monitoring/diablo_token` are in `.gitignore`. Compose needs both files to exist.
 
-`docker-compose.monitoring.yml`, a Compose override (not in the repo yet):
+Start it, locally:
 
-```yaml
-services:
-  prometheus:
-    image: prom/prometheus:v2.55.1
-    restart: unless-stopped
-    volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
-      - ./monitoring/metrics_token:/etc/prometheus/metrics_token:ro
-      - promdata:/prometheus
-    ports: ["127.0.0.1:9090:9090"]
-    depends_on: [gateway]
+    docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana
 
-volumes:
-  promdata:
-```
+In production, add the prod file (`-f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml`). Add `--no-deps` if the other services are already running and should not be touched. Open `http://localhost:9090/targets`; `gateway` should be UP.
 
-Start it with all three files:
+Two optional jobs scrape my other projects when they run on the same machine, through `host.docker.internal`: `sasta` (Sasta Ollama, port 8000) and `diablo` (port 8200). A job whose project is not running is just shown as DOWN; nothing else depends on it. Diablo's `/metrics` needs an admin key and answers 404 without one, so its job sends the contents of `monitoring/diablo_token` as a bearer token. That only works once Diablo accepts `Authorization: Bearer`; until a key is in the file it stays down. These two jobs make no sense on a public host: remove them there.
 
-    docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml up -d prometheus
+`monitoring/alerts.yml` has these rules. Every metric name exists in section 3. `alertmanager` is not set up, so the alerts only show on the Prometheus Alerts page until something sends them out. I checked the file with `promtool check rules` and `promtool check config` from the `prom/prometheus` image.
 
-The tag is the one I would start with; check that it still exists and bump it when Trivy says so. Prometheus is on 127.0.0.1:9090 only. I reach it from my laptop with `ssh -L 9090:127.0.0.1:9090 <host>`. Check Status, Targets: `gateway` should be UP.
-
-`monitoring/alerts.yml`. Every metric name below exists in section 3. `alertmanager` is not set up, so these only show on the Prometheus Alerts page until something sends them out:
-
-```yaml
-groups:
-  - name: gateway
-    rules:
-      - alert: GatewayDown
-        expr: up{job="gateway"} == 0
-        for: 1m
-        annotations:
-          summary: Prometheus cannot scrape the gateway (down, wrong token, or network).
-
-      - alert: ProviderDown
-        expr: gateway_provider_up == 0
-        for: 2m
-        annotations:
-          summary: "{{ $labels.provider }} is not taking traffic. Aliases that need it fail over or return 503."
-
-      - alert: BreakerOpen
-        expr: gateway_breaker_open == 1
-        for: 1m
-        annotations:
-          summary: "Breaker open for {{ $labels.provider }}: repeated errors, requests skip it."
-
-      - alert: ErrorRate
-        expr: |
-          sum(rate(gateway_requests_total{status!~"ok|client_cancelled"}[5m]))
-            / sum(rate(gateway_requests_total[5m])) > 0.05
-        for: 5m
-        annotations:
-          summary: More than 5% of finished requests ended in an error status.
-
-      - alert: RefusalRate
-        expr: sum(rate(gateway_rate_limited_total[5m])) > 1
-        for: 10m
-        annotations:
-          summary: Callers are being refused by limits or budget; a client may be misbehaving or a limit is too low.
-
-      - alert: RedisErrors
-        expr: rate(gateway_redis_errors_total[5m]) > 0
-        for: 2m
-        annotations:
-          summary: Redis calls are failing. Limits run in fallback mode or requests get 503 limiter_unavailable.
-
-      - alert: UsageBacklog
-        expr: gateway_usage_rows_unwritten > 0.8 * 1000
-        for: 2m
-        annotations:
-          summary: Usage rows are not reaching Postgres. Near USAGE_BUFFER_MAX (1000 by default) new requests get 503 usage_backlog_full. Change 1000 if USAGE_BUFFER_MAX changes.
-```
+| Alert | Fires when |
+|---|---|
+| `GatewayDown` | the scrape of the gateway fails for 1 minute |
+| `ProviderDown` | `gateway_provider_up` is 0 for 2 minutes |
+| `BreakerOpen` | `gateway_breaker_open` is 1 for 1 minute |
+| `ErrorRate` | more than 5% of finished requests end in an error status for 5 minutes |
+| `RefusalRate` | more than 1 refusal per second for 10 minutes (`gateway_refused_total`) |
+| `RedisErrors` | any Redis error rate for 2 minutes |
+| `UsageBacklog` | unwritten usage rows above 800 for 2 minutes (the default `USAGE_BUFFER_MAX` is 1000; change 800 if it changes) |
 
 There is no direct Postgres metric. A Postgres outage shows up as `UsageBacklog`; `GET /ready` names it too.
 
 ## 5. Grafana
 
-Not in the repo yet, and no dashboard JSON ships in the repo. I build the panels by hand and then export the dashboard JSON into `monitoring/` if I want to keep it.
+Also in the repo, in the same override: `grafana/grafana:11.3.1` on `127.0.0.1:3001` (`GRAFANA_PORT` changes it; 3000 is often taken). The data source and the dashboard are provisioned from `monitoring/grafana/` and mounted read-only, so there is nothing to click together. Data lives in the named volumes `promdata` and `grafanadata`. Anonymous access and sign-up are off.
 
-Add to `docker-compose.monitoring.yml`:
+Log in as `admin` with `GRAFANA_ADMIN_PASSWORD` from `.env`. If it is empty the password is `admin-local`; that default is acceptable only because the port is bound to 127.0.0.1. On a public host the variable must be set: the override cannot enforce it, because it also has to work locally, so I check it by hand. Grafana only reads the variable on its first start; later changes need `docker compose exec grafana grafana cli admin reset-admin-password ...`.
 
-```yaml
-  grafana:
-    image: grafana/grafana:11.3.1
-    restart: unless-stopped
-    environment:
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?set GRAFANA_PASSWORD in .env}
-      GF_USERS_ALLOW_SIGN_UP: "false"
-    volumes:
-      - grafanadata:/var/lib/grafana
-    ports: ["127.0.0.1:3000:3000"]
-    depends_on: [prometheus]
-```
+![The LLM gateway dashboard](images/grafana.png)
 
-and under `volumes:` add `grafanadata:`. Put `GRAFANA_PASSWORD` in `.env` (letters and digits). Reach it with `ssh -L 3000:127.0.0.1:3000 <host>` and open `http://localhost:3000`.
+The dashboard "LLM gateway" (`monitoring/grafana/dashboards/llm-gateway.json`, refresh 15 s) has: requests per second by status, gateway added latency p50 and p99, time to first token p50 and p99 by provider, tokens per second, refused per second (429 only, and all reasons), failovers, provider up, breaker open, usage slots held and unwritten rows, and Redis errors. A collapsed row at the bottom has the Sasta Ollama panels (requests, tokens, active and waiting, time to first token) and the Diablo ones (model calls by provider and outcome, fallbacks); they are empty when those targets are down. The metric names for those two come from reading their code (`sasta_*` is written by hand in Sasta's `services/prometheus.py`, `diablo_llm_calls_total` and `diablo_llm_fallback_total` from `prometheus_client`).
 
-Data source: Connections, Data sources, Add, Prometheus, URL `http://prometheus:9090`, Save and test.
+The dashboard file is read-only in Grafana. To change it, edit the JSON and restart Grafana, or edit in the UI and export it back.
 
-Grafana and Prometheus must not be published to the internet. Both are bound to 127.0.0.1 above. Prometheus has no login at all. If I ever want Grafana reachable from anywhere, it goes behind Caddy with its own login, never as a published port.
-
-Panels, with the PromQL for each:
-
-1. Requests per second by status: `sum by (status) (rate(gateway_requests_total[5m]))`
-2. Requests per second by provider: `sum by (provider) (rate(gateway_requests_total[5m]))`
-3. Time to first token, p50 and p99 by provider: `histogram_quantile(0.5, sum by (le, provider) (rate(gateway_ttft_seconds_bucket[5m])))` and the same with `0.99`. This is the only latency histogram that includes the provider; there is no total-latency histogram.
-4. Gateway overhead p50 and p99: `histogram_quantile(0.99, sum by (le) (rate(gateway_added_latency_seconds_bucket[5m])))` and `0.5`
-5. Failovers per minute: `sum by (from_provider, to_provider) (rate(gateway_failovers_total[5m])) * 60`
-6. Provider health (state timeline or stat): `gateway_provider_up` and `gateway_breaker_open`
-7. Refusals by reason: `sum by (kind) (rate(gateway_rate_limited_total[5m]))`
-8. Token usage per minute: `sum by (direction) (rate(gateway_tokens_total[5m])) * 60`
-
-Extra if there is room: `gateway_usage_rows_unwritten` and `gateway_usage_slots_held` on one panel, and `rate(gateway_redis_errors_total[5m])`.
+Prometheus and Grafana must not be published to the internet. Both are bound to 127.0.0.1. Prometheus has no login at all. On a server I reach them with `ssh -L 9090:127.0.0.1:9090 -L 3001:127.0.0.1:3001 <host>`. If I ever want Grafana reachable from anywhere, it goes behind Caddy with its own login, never as a published port.
 
 ## 6. Deploy steps
 
@@ -255,7 +155,7 @@ Extra if there is room: `gateway_usage_rows_unwritten` and `gateway_usage_slots_
 
        docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 
-   Add `-f docker-compose.monitoring.yml` (the override file with Prometheus, Grafana and Caddy) once it exists.
+   Add `-f docker-compose.monitoring.yml` for Prometheus and Grafana (sections 4 and 5), and set `GRAFANA_ADMIN_PASSWORD` in `.env` first.
 5. Smoke test, below.
 
 To check the Compose files without starting anything: `docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q` (it fails when a password is missing from `.env`).
@@ -330,7 +230,6 @@ Docker keeps these logs in its default driver without a size limit. Not in the r
 
 - The VM and its Terraform.
 - A Caddy service and Caddyfile in the repo.
-- `monitoring/` (Prometheus config, alert rules), the monitoring override, Grafana provisioning and any dashboard JSON.
 - Alertmanager, so nothing sends an alert out.
 - `.trivyignore`; a Trivy scan of the mock image, the files and the Compose file in CI.
 - Image tags and a registry, so rollback is a rebuild.

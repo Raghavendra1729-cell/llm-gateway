@@ -97,6 +97,12 @@ The docs:
 - [`docs/TESTING.md`](docs/TESTING.md) and [`docs/load-test.md`](docs/load-test.md): how I checked it
 - [`docs/incidents.md`](docs/incidents.md): bugs I found and how I fixed them
 
+## Monitoring
+
+Prometheus and Grafana are in `docker-compose.monitoring.yml` with a provisioned dashboard. After creating `monitoring/metrics_token` (see [`docs/DEPLOY.md`](docs/DEPLOY.md)), run `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana`. Prometheus is at http://localhost:9090 and Grafana at http://localhost:3001 (user `admin`, password from `GRAFANA_ADMIN_PASSWORD` in `.env`). Both are published on 127.0.0.1 only.
+
+![Grafana dashboard](docs/images/grafana.png)
+
 ## The dashboard
 
 ![Request log](docs/images/requests.png)
