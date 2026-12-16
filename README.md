@@ -10,9 +10,13 @@
 
 Every model call in my projects goes through this one service. It takes OpenAI-style chat completion requests with a gateway key, checks the key, applies rate limits and a daily token budget, picks a provider for the model name, streams the answer back, and records the token usage of each request in Postgres.
 
-![Dashboard overview: today's totals, one lane per provider with its last hour of traffic, and the latest requests](docs/images/overview.png)
+![The public dashboard on the live site, 12 seconds into an example run: 27 of 45 requests sent, with totals, tokens and latency filling in](docs/images/public-live.png)
 
-The screenshots in this README are from the running dashboard on my laptop on 2026-12-15. There is no automated browser test.
+The public page on the live site during an example run (2026-12-17). The numbers are example traffic from the simulated provider.
+
+![The first-visit tour on the public page](docs/images/public-tour.png)
+
+The tour a visitor sees on the first visit. The admin screenshots further down are from the dashboard on my laptop on 2026-12-15, with test data. There is no automated browser test.
 
 I wrote it because my other two projects both call a model, the credit I have is small and shared, and nothing else in front of them counted what each one spent.
 
@@ -141,8 +145,8 @@ Providers: state, breaker, health check and recent events. `hf` has no health ch
 ![Refused requests](docs/images/refusals.png)
 Refused requests per minute, key and reason, at the bottom of the requests page.
 
-![Overview at phone width](docs/images/phone.png)
-The overview at 390 pixels wide.
+![Public page at phone width](docs/images/phone.png)
+The public page at 390 pixels wide, on the live site.
 
 ## Public dashboard
 
