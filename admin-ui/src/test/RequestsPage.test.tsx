@@ -13,11 +13,11 @@ function Location() {
   return <p data-testid="location">{location.pathname + location.search}</p>;
 }
 
-const renderRequests = (path = "/requests") =>
+const renderRequests = (path = "/admin/requests") =>
   renderPage(
     <Routes>
-      <Route path="/requests" element={<><RequestsPage /><Location /></>} />
-      <Route path="/requests/:requestId" element={<><RequestsPage /><Location /></>} />
+      <Route path="/admin/requests" element={<><RequestsPage /><Location /></>} />
+      <Route path="/admin/requests/:requestId" element={<><RequestsPage /><Location /></>} />
     </Routes>,
     path,
   );
@@ -184,7 +184,7 @@ it("opens the panel from a pasted link and fetches the request", async () => {
     if (url.startsWith("/admin/requests")) return json({ data: [row(1)], next_cursor: null });
     return json([]);
   }));
-  renderRequests("/requests/gw_abc");
+  renderRequests("/admin/requests/gw_abc");
   const panel = await screen.findByRole("dialog", { name: "Request" });
   expect(await within(panel).findByText("client-xyz")).toBeInTheDocument();
   expect(urls).toContain("/admin/requests/gw_abc");
@@ -196,7 +196,7 @@ it("goes back to the list and closes the panel on Escape", async () => {
     if (url.startsWith("/admin/requests")) return json({ data: [row(1)], next_cursor: null });
     return json([]);
   }));
-  renderRequests("/requests/gw_abc");
+  renderRequests("/admin/requests/gw_abc");
   await screen.findByRole("dialog", { name: "Request" });
   await userEvent.keyboard("{Escape}");
   expect(screen.queryByRole("dialog", { name: "Request" })).not.toBeInTheDocument();
@@ -208,10 +208,10 @@ it("shows a not found message for an unknown request", async () => {
     if (url.startsWith("/admin/requests")) return json({ data: [row(1)], next_cursor: null });
     return json([]);
   }));
-  renderRequests("/requests/nope");
+  renderRequests("/admin/requests/nope");
   const panel = await screen.findByRole("dialog", { name: "Request" });
   expect(await within(panel).findByText(/No request with id nope\./)).toBeInTheDocument();
-  expect(within(panel).getByRole("link", { name: "Back to requests" })).toHaveAttribute("href", "/requests");
+  expect(within(panel).getByRole("link", { name: "Back to requests" })).toHaveAttribute("href", "/admin/requests");
 });
 
 it("reads its filters from the URL and writes changes back, keeping them across the panel", async () => {
@@ -223,7 +223,7 @@ it("reads its filters from the URL and writes changes back, keeping them across 
     if (url.startsWith("/admin/keys")) return json([{ id: "k1", name: "diablo" }]);
     return json([]);
   }));
-  renderRequests("/requests?status=upstream_error&reason=rate_limited");
+  renderRequests("/admin/requests?status=upstream_error&reason=rate_limited");
   await screen.findByRole("button", { name: /open request req-1/ });
   expect(screen.getByLabelText("Status")).toHaveValue("upstream_error");
   expect(screen.getByLabelText("Reason")).toHaveValue("rate_limited");
@@ -235,8 +235,8 @@ it("reads its filters from the URL and writes changes back, keeping them across 
   expect(screen.getByTestId("location")).toHaveTextContent("status=upstream_error");
 
   await userEvent.click(screen.getByRole("button", { name: /open request req-1/ }));
-  expect(screen.getByTestId("location").textContent).toMatch(/^\/requests\/req-1-a+\?.*status=upstream_error/);
+  expect(screen.getByTestId("location").textContent).toMatch(/^\/admin\/requests\/req-1-a+\?.*status=upstream_error/);
   await userEvent.keyboard("{Escape}");
-  expect(screen.getByTestId("location").textContent).toMatch(/^\/requests\?.*failovers_gt0=true/);
+  expect(screen.getByTestId("location").textContent).toMatch(/^\/admin\/requests\?.*failovers_gt0=true/);
   expect(screen.getByTestId("location").textContent).not.toMatch(/key/i);
 });

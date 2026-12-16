@@ -83,12 +83,12 @@ export function RequestsPage() {
   ];
 
   function changeFilters(next: RequestQuery) {
-    void navigate({ pathname: "/requests", search: searchFor(next, params) }, { replace: true });
+    void navigate({ pathname: "/admin/requests", search: searchFor(next, params) }, { replace: true });
   }
 
-  const closePanel = useCallback(() => void navigate({ pathname: "/requests", search }), [navigate, search]);
+  const closePanel = useCallback(() => void navigate({ pathname: "/admin/requests", search }), [navigate, search]);
   const openRow = (record: UsageRecord) =>
-    void navigate({ pathname: `/requests/${encodeURIComponent(record.request_id)}`, search });
+    void navigate({ pathname: `/admin/requests/${encodeURIComponent(record.request_id)}`, search });
 
   const rows = useMemo(() => requests.data?.pages.flatMap((page) => page.data) ?? [], [requests.data]);
   const newIds = useNewIds(useMemo(() => rows.map((record) => record.id), [rows]));

@@ -136,6 +136,24 @@ Refused requests per minute, key and reason, at the bottom of the requests page.
 ![Overview at phone width](docs/images/phone.png)
 The overview at 390 pixels wide.
 
+## Public dashboard
+
+Anyone can open the site's root (the bare domain redirects to `/dashboard/`) and look without logging in. It shows all-time and last-24-hour totals, success rate, latency percentiles (total, time to first token, time the gateway adds), traffic over the last 24 hours or 7 days, each provider with its state, breaker and recent events, failovers, refused requests by reason, and a list of recent requests. It can only read. Changing a key or switching a provider still needs the admin key.
+
+The page reads four open endpoints under `/public`, all GET and all read-only: `/public/summary`, `/public/timeseries?range=24h|7d`, `/public/providers` and `/public/requests?limit=&cursor=`. [`docs/API.md`](docs/API.md#public-no-auth) has the fields.
+
+Why it looks like this:
+
+- **Nothing sensitive is stored, so nothing can leak.** The gateway never saves prompts or answers, only counts and timings, so there is no text to hide in the first place.
+- **Keys show as a short hash.** A request row says `key-` plus 6 characters of a hash of the key id, which lets you see that two requests came from the same key without learning its name, id or prefix.
+- **No `detail` column.** Provider events show the event name and time only, because `detail` can hold the upstream's error text.
+- **No IP addresses and no request ids.** The client request id is chosen by the caller, so I leave it out too.
+- **Answers are cached in memory for 20 seconds (10 for the request list).** The VM has 2 CPUs and the page is open to everyone, so many visitors share one query per endpoint instead of each running their own.
+- **The request list goes back 500 rows and no further.** A reader cannot page through the whole table. The 7 day chart is the longest range.
+- **No new index.** I checked the queries with `EXPLAIN` on 300,000 generated rows in a scratch database. The last-24-hours and 7-day queries use the existing `usage_records_created` index (3 ms and 42 ms), and the paged list uses the primary key. The all-time count scans the table (about 20 ms at that size), which is fine once every 20 seconds.
+- **A demo button sends 10 real requests.** `POST /public/demo` sends 10 short chat requests through the normal path, 3 at a time, so a visitor can watch traffic appear. They spend real provider tokens, so they use their own gateway key (named `demo`, set as `DEMO_KEY`) with a small daily token budget. Each address gets one run a minute and the whole site 30 runs a day, counted in Redis, and the endpoint refuses to run when Redis cannot be read. Without `DEMO_KEY` it answers 503 `demo_disabled`. The request list shows these rows as `demo`.
+- **Postgres down gives a 503.** The public endpoints answer 503 `stats_unavailable` instead of showing old or made-up numbers.
+
 ## Use it
 
 Make a key (`-T` keeps a terminal from adding a carriage return to the key) and send one request. This went to Sasta Ollama through the alias `main`, because `hf` had no token at the time:

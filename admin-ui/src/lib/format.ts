@@ -7,6 +7,21 @@ export const readable = (value: string) => {
 
 export const formatNumber = (value: number) => value.toLocaleString(LOCALE);
 
+export function formatCompact(value: number): string {
+  const units: [number, string][] = [[1e9, "B"], [1e6, "M"], [1e3, "k"]];
+  for (const [size, suffix] of units) {
+    if (Math.abs(value) >= size) {
+      const scaled = value / size;
+      const text = scaled >= 100 ? Math.round(scaled).toString() : scaled.toFixed(1).replace(/\.0$/, "");
+      return `${text}${suffix}`;
+    }
+  }
+  return formatNumber(value);
+}
+
+export const formatPercent = (rate: number | null): string =>
+  rate === null ? "–" : `${(rate * 100).toLocaleString(LOCALE, { maximumFractionDigits: 1 })}%`;
+
 export function formatMs(value: number | null): string {
   if (value === null) return "–";
   if (value < 1000) return `${formatNumber(Math.round(value))} ms`;

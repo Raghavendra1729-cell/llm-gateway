@@ -8,6 +8,7 @@ import { KeysPage } from "./pages/KeysPage";
 import { LoginPage } from "./pages/LoginPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { ProvidersPage } from "./pages/ProvidersPage";
+import { PublicDashboard } from "./pages/PublicDashboard";
 import { RequestsPage } from "./pages/RequestsPage";
 
 function Authed() {
@@ -23,22 +24,38 @@ function Authed() {
           <Route path="requests" element={<RequestsPage />} />
           <Route path="requests/:requestId" element={<RequestsPage />} />
           <Route path="providers" element={<ProvidersPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<Navigate to="/admin" replace />} />
         </Route>
       </Routes>
     </QueryClientProvider>
   );
 }
 
-function Gate() {
+// Only /admin/* sits behind the key.
+function AdminGate() {
   const { adminKey } = useAdminKeyState();
   return adminKey === null ? <LoginPage /> : <Authed />;
+}
+
+// The public page never sees the admin key, and has its own cache.
+function Public() {
+  const [client] = useState(() => createQueryClient(() => {}));
+  useEffect(() => () => void client.cancelQueries(), [client]);
+  return (
+    <QueryClientProvider client={client}>
+      <PublicDashboard />
+    </QueryClientProvider>
+  );
 }
 
 export function App() {
   return (
     <AdminKeyProvider>
-      <Gate />
+      <Routes>
+        <Route index element={<Public />} />
+        <Route path="admin/*" element={<AdminGate />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
     </AdminKeyProvider>
   );
 }

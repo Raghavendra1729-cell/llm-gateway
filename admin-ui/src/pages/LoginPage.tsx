@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { checkSession } from "../api/admin";
 import { ApiError } from "../api/client";
 import { useAdminKeyState } from "../auth/AdminKeyContext";
@@ -68,6 +69,9 @@ export function LoginPage() {
         <Button type="submit" className="w-full" disabled={busy || key === ""}>
           Log in
         </Button>
+        <p className="text-center text-sm">
+          <Link to="/" className="text-ink-2 hover:text-ink hover:underline">Back to the public dashboard</Link>
+        </p>
       </form>
     </main>
   );

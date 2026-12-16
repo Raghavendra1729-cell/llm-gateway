@@ -32,7 +32,7 @@ function withQuery(path: string, query: Options["query"]): string {
   return text ? `${path}?${text}` : path;
 }
 
-async function errorFrom(response: Response): Promise<ApiError> {
+export async function errorFrom(response: Response): Promise<ApiError> {
   const body: unknown = await response.json().catch(() => null);
   const detail = (body as { error?: { code?: unknown; message?: unknown } } | null)?.error;
   const code = typeof detail?.code === "string" ? detail.code : "unknown";

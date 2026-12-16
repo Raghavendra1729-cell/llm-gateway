@@ -84,7 +84,7 @@ export function RequestPanel({ requestId, loaded, keyName, onClose }: Props) {
       {!row && missing && (
         <p>
           No request with id {requestId}.{" "}
-          <Link to="/requests" className="text-ink-2 hover:text-ink hover:underline">Back to requests</Link>
+          <Link to="/admin/requests" className="text-ink-2 hover:text-ink hover:underline">Back to requests</Link>
         </p>
       )}
       {!row && fetched.error && !missing && <p role="alert" className="text-bad">Couldn't load this request.</p>}

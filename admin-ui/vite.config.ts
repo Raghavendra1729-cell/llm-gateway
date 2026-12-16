@@ -11,7 +11,7 @@ export default defineConfig({
   server: {
     port: 5174,
     strictPort: true,
-    proxy: { "/admin": target, "/v1": target },
+    proxy: { "/admin": target, "/v1": target, "/public": target },
   },
   test: {
     globals: true,

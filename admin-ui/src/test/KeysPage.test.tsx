@@ -278,9 +278,9 @@ it("lists keys newest first and filters them by name or prefix in the URL", asyn
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(many)));
   renderPage(
     <Routes>
-      <Route path="/keys" element={<><KeysPage /><Location /></>} />
+      <Route path="/admin/keys" element={<><KeysPage /><Location /></>} />
     </Routes>,
-    "/keys?q=load",
+    "/admin/keys?q=load",
   );
   await screen.findByRole("table");
   expect(names()).toEqual(["loadtest-2gw_cccc", "loadtest-1gw_aaaa"]);
@@ -289,7 +289,7 @@ it("lists keys newest first and filters them by name or prefix in the URL", asyn
   await userEvent.clear(search);
   await userEvent.type(search, "gw_bb");
   expect(names()).toEqual(["diablo-localgw_bbbb"]);
-  expect(screen.getByTestId("location")).toHaveTextContent("/keys?q=gw_bb");
+  expect(screen.getByTestId("location")).toHaveTextContent("/admin/keys?q=gw_bb");
   await userEvent.clear(search);
   expect(names()).toEqual(["diablo-localgw_bbbb", "loadtest-2gw_cccc", "loadtest-1gw_aaaa"]);
   expect(screen.getByText("3 keys, newest first")).toBeInTheDocument();

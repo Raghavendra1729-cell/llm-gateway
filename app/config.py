@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     usage_buffer_max: int = 1000
     refusals_flush_s: float = 5
     metrics_token: str = ""
+    # A key of its own with a small daily budget; empty switches POST /public/demo off.
+    demo_key: str = ""
+    demo_base_url: str = "http://127.0.0.1:8100"
     log_level: str = "INFO"
     git_sha: str = "dev"
 

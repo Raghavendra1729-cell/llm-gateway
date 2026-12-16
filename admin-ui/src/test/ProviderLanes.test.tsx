@@ -62,5 +62,5 @@ it("keeps a recovered provider's traffic visible", () => {
 
 it("links each provider lane to its detail", () => {
   renderLanes();
-  expect(screen.getByRole("link", { name: /healthy/ })).toHaveAttribute("href", "/providers#healthy");
+  expect(screen.getByRole("link", { name: /healthy/ })).toHaveAttribute("href", "/admin/providers#healthy");
 });

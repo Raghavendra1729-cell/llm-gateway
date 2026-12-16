@@ -3,7 +3,7 @@ import hmac
 import logging
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST
 
 from app.errors import GatewayError
@@ -17,6 +17,11 @@ CHECK_TIMEOUT_S = 2
 async def check_postgres(request: Request) -> None:
     async with request.app.state.db.acquire() as conn:
         await conn.fetchval("select 1")
+
+
+@router.get("/", include_in_schema=False)
+async def root() -> RedirectResponse:
+    return RedirectResponse("/dashboard/", status_code=307)
 
 
 @router.get("/health")

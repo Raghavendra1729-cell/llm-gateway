@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
 
-from app.api import admin, chat, system
+from app.api import admin, chat, public, system
 from app.api.deps import MIN_ADMIN_KEY_LENGTH, admin_enabled
 from app.clients.db import close_pool, create_pool
 from app.clients.provider import create_http_client
@@ -25,6 +25,7 @@ from app.services.limiter import Limiter
 from app.services.metrics import Metrics
 from app.services.refusals import Refusals
 from app.services.status import ProviderStatus
+from app.services.ttl_cache import TTLCache
 from app.services.usage import UsageWriter
 
 log = logging.getLogger(__name__)
@@ -120,6 +121,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 on_event=lambda provider, event: write_event(app, provider, event),
                 metrics=app.state.metrics,
             )
+            app.state.public_cache = TTLCache()
             app.state.usage = UsageWriter(app.state.db, settings.usage_buffer_max)
             app.state.usage.start()
             app.state.metrics.usage_slots_held.set_function(lambda: app.state.usage.reserved)
@@ -150,5 +152,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(system.router)
     app.include_router(chat.router)
     app.include_router(admin.router)
+    app.include_router(public.router)
     mount_dashboard(app, UI_DIST)
     return app

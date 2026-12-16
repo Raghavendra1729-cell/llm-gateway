@@ -1,0 +1,117 @@
+import { NetworkError, errorFrom } from "./client";
+
+export type PublicRange = "24h" | "7d";
+
+export type PublicSummary = {
+  version: string;
+  generated_at: string;
+  window_hours: number;
+  all_time: { requests: number; tokens: number; first_request_at: string | null };
+  window: {
+    requests: number;
+    ok: number;
+    errors: number;
+    success_rate: number | null;
+    prompt_tokens: number;
+    completion_tokens: number;
+    failovers: number;
+    requests_with_failover: number;
+    p50_ms: number | null;
+    p95_ms: number | null;
+    ttft_p50_ms: number | null;
+    ttft_p95_ms: number | null;
+    gateway_p50_ms: number | null;
+    gateway_p95_ms: number | null;
+    by_status: Record<string, number>;
+    by_provider: Record<string, number>;
+  };
+  refused: Partial<Record<string, number>>;
+  refused_total: number;
+};
+
+export type TimePoint = {
+  t: string;
+  requests: number;
+  errors: number;
+  tokens: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  refused: number;
+};
+
+export type PublicTimeseries = { range: PublicRange; bucket: "hour" | "day"; points: TimePoint[] };
+
+export type PublicProvider = {
+  name: string;
+  state: "up" | "down" | "disabled" | "unconfigured" | "unknown";
+  breaker: "closed" | "open" | "half_open";
+  last_latency_ms: number | null;
+  last_seen: string | null;
+  since: string | null;
+  health_check: boolean;
+  requests_24h: number;
+  errors_24h: number;
+  p50_ms_24h: number | null;
+};
+
+export type PublicEvent = { provider: string; event: string; created_at: string };
+
+export type PublicProviders = { providers: PublicProvider[]; events: PublicEvent[] };
+
+export type PublicRequest = {
+  id: number;
+  created_at: string;
+  key: string;
+  alias: string;
+  provider: string | null;
+  model: string | null;
+  status: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  tokens_estimated: boolean;
+  failovers: number;
+  ttft_ms: number | null;
+  total_ms: number;
+  gateway_ms: number;
+};
+
+export type PublicRequestPage = { data: PublicRequest[]; next_cursor: number | null };
+
+// No admin header is ever sent from here.
+async function get<T>(path: string, query: Record<string, string | number | undefined>, signal?: AbortSignal): Promise<T> {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) if (value !== undefined) params.set(name, String(value));
+  const text = params.toString();
+  let response: Response;
+  try {
+    response = await fetch(text ? `${path}?${text}` : path, { signal });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new NetworkError();
+  }
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as T;
+}
+
+export const getPublicSummary = (signal?: AbortSignal) => get<PublicSummary>("/public/summary", {}, signal);
+
+export const getPublicTimeseries = (range: PublicRange, signal?: AbortSignal) =>
+  get<PublicTimeseries>("/public/timeseries", { range }, signal);
+
+export const getPublicProviders = (signal?: AbortSignal) => get<PublicProviders>("/public/providers", {}, signal);
+
+export const getPublicRequests = (cursor?: number, signal?: AbortSignal) =>
+  get<PublicRequestPage>("/public/requests", { limit: 25, cursor }, signal);
+
+export type DemoResult = { sent: number; ok: number; failed: number; statuses: Record<string, number>; p50_ms: number | null };
+
+export async function runPublicDemo(): Promise<DemoResult> {
+  let response: Response;
+  try {
+    response = await fetch("/public/demo", { method: "POST" });
+  } catch {
+    throw new NetworkError();
+  }
+  if (!response.ok) throw await errorFrom(response);
+  return (await response.json()) as DemoResult;
+}

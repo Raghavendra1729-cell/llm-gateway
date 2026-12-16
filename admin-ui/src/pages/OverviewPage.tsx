@@ -97,7 +97,7 @@ export function OverviewPage() {
       <section>
         <div className="mb-2 flex items-baseline justify-between">
           <h2 className="text-md font-semibold">Latest requests</h2>
-          <Link to="/requests" className="text-sm text-ink-2 hover:text-accent">View all</Link>
+          <Link to="/admin/requests" className="text-sm text-ink-2 hover:text-accent">View all</Link>
         </div>
         {latest === undefined ? (
           requests.isError ? null : <TableSkeleton rows={LATEST} />
@@ -108,7 +108,7 @@ export function OverviewPage() {
             columns={columns}
             rows={latest}
             rowKey={(r) => r.request_id}
-            onRowClick={(r) => void navigate(`/requests/${encodeURIComponent(r.request_id)}`)}
+            onRowClick={(r) => void navigate(`/admin/requests/${encodeURIComponent(r.request_id)}`)}
             rowLabel={(r) => openRequestLabel(r.request_id)}
             newKeys={newIds}
           />

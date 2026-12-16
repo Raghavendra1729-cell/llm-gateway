@@ -99,6 +99,22 @@ When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 20
 | `gateway_redis_errors_total` | counter | failed Redis calls |
 | `gateway_build_info{version}` | gauge | always 1; the label is the running version (same value as `/v1/status`) |
 
+## Public (no auth)
+
+Read-only numbers for the public dashboard, plus the one demo button. No prompts, answers, key names, key ids, prefixes, hashes, IP addresses, request ids or provider event details appear in any of them. Answers are cached in memory for 20 s (10 s for `/public/requests`). If Postgres cannot be read they return 503 `stats_unavailable`.
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/public/summary` | `version`, `generated_at`, `all_time` (requests, tokens, first request), `window` for the last 24 hours (requests, ok, errors, `success_rate` 0 to 1 or null, prompt and completion tokens, failovers, `requests_with_failover`, p50 and p95 of `total_ms`, `ttft_ms` and `gateway_ms`, `by_status`, `by_provider`), `refused` (the five reasons, last 24 hours) and `refused_total` |
+| GET | `/public/timeseries?range=24h\|7d` | hourly (24h, the default) or daily (7d) buckets, oldest first, empty buckets included: `t`, `requests`, `errors`, `tokens`, `p50_ms`, `p95_ms`, `refused`. Any other `range` gives 422 |
+| GET | `/public/providers` | per provider in config order: `name`, `state`, `breaker`, `last_latency_ms`, `last_seen`, `since`, `health_check`, `requests_24h`, `errors_24h`, `p50_ms_24h`; and `events`, the last 30 provider events (`provider`, `event`, `created_at`) |
+| GET | `/public/requests?limit=&cursor=` | recent requests newest first: `id`, `created_at`, `key` (`key-` and 6 hex characters of a hash of the key id, or `demo` for the key named exactly `demo`), `alias`, `provider`, `model`, `status`, token counts, `tokens_estimated`, `failovers`, `ttft_ms`, `total_ms`, `gateway_ms`. `limit` is 1 to 50 (default 25). Paging with `next_cursor` goes back at most 500 rows |
+| POST | `/public/demo` | sends 10 short chat requests (3 at a time, `max_tokens` 16, `user` `demo`) through `/v1/chat/completions` with `DEMO_KEY` and returns `{sent, ok, failed, statuses, p50_ms}`, never the answers. 503 `demo_disabled` without `DEMO_KEY`. 429 `demo_limited` (with `Retry-After`) after one run in the last minute from the same address or 30 runs in a UTC day; 503 `demo_unavailable` when Redis cannot be read |
+
+A request counts as ok when its `status` is `ok`; every other status counts as an error. Percentiles are `percentile_disc` in Postgres, so they are real values from the rows.
+
+`GET /` answers 307 to `/dashboard/`.
+
 ## Admin (header `X-Admin-Key`)
 
 If `ADMIN_KEY` is empty or shorter than 32 characters every admin request gets 503 `admin_disabled`. A missing or wrong key is 401 `invalid_api_key`. After 10 failed attempts from one client address (one more is allowed each minute) every admin request from it gets 429 `admin_login_limited` with `Retry-After`, even with the right key; requests with the right key do not count. The client address is the socket peer, or the last `X-Forwarded-For` entry when `TRUST_X_FORWARDED_FOR=true`. Admin answers carry `Cache-Control: no-store`; there are no CORS headers.

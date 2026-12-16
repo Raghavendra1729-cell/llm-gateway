@@ -11,7 +11,7 @@ const summary = { day: "2026-12-14", requests: 0, prompt_tokens: 0, completion_t
 
 function open() {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/admin"]}>
       <App />
     </MemoryRouter>,
   );
