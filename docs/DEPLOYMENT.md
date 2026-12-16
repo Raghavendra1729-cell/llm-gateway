@@ -4,6 +4,15 @@ How a commit of this repo gets onto the VM, how it comes back off, and what I di
 
 This repo owns the shared half of the VM: Caddy, the Prometheus and Grafana stack, `scripts/vm-setup.sh` and `ops/vm-deploy`, the script that both apps' deploy keys run. Diablo's side (its own pipeline, image, settings and backups) is in its repo: [DEPLOYMENT.md](https://github.com/Raghavendra1729-cell/Diablo/blob/main/docs/DEPLOYMENT.md).
 
+## Links
+
+- Live site (public example dashboard): https://gateway-raghav.duckdns.org
+- Running version: https://gateway-raghav.duckdns.org/v1/status
+- Health: https://gateway-raghav.duckdns.org/health and https://gateway-raghav.duckdns.org/ready
+- CI and deploy runs: https://github.com/Raghavendra1729-cell/llm-gateway/actions
+- Container image: https://github.com/Raghavendra1729-cell/llm-gateway/pkgs/container/llm-gateway
+- Diablo, the app that calls this gateway: https://diablo-raghav.duckdns.org (code: https://github.com/Raghavendra1729-cell/Diablo)
+
 ## Environment
 
 One Oracle Cloud Always Free VM in the Hyderabad region: VM.Standard.A1.Flex, 2 OCPU, 12 GB RAM, 50 GB boot volume, Ubuntu 24.04 on arm64, Docker 29 and Compose 5.8, a 2 GB swapfile. The account is on Pay As You Go only to avoid "out of capacity" errors. A quota policy called `free-tier-only` caps the A1 shape at 4 cores and 24 GB and block storage at 200 GB, and sets paid compute shapes to zero, and a budget alert exists. Whether Oracle reclaims an almost idle instance on a Pay As You Go account is something I have not verified.
