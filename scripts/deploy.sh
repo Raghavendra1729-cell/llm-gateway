@@ -209,12 +209,13 @@ restart_prometheus() {
 
 utc_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
-# deploys.log, tab separated: utc app sha ref result seconds commit_time
+# deploys.log, tab separated: utc app sha ref result seconds commit_time. result is one of ok,
+# rolled-back, rollback-failed, refused (the same words as Diablo's deploy.sh); a missing value is -.
 log_result() {
   local result=$1 sha=$2 ref=$3 ctime=""
   ctime=$(git show -s --format=%cI "$sha" 2>/dev/null || true)
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(utc_now)" "$APP" "$sha" "$ref" "$result" \
-    "$((SECONDS - START_SECONDS))" "$ctime" >>"$STATE_DIR/deploys.log" 2>/dev/null || true
+    "$((SECONDS - START_SECONDS))" "${ctime:--}" >>"$STATE_DIR/deploys.log" 2>/dev/null || true
 }
 
 read_state() {
@@ -250,7 +251,12 @@ write_state() {
 pull_image() {
   local ref=$1
   case "$ref" in
-    ghcr.io/*) docker pull --quiet "$ref" >/dev/null ;;
+    ghcr.io/*)
+      docker pull --quiet "$ref" >/dev/null || return 1
+      # An image pulled by digest has no tag, and "docker image prune" would remove it once it stops
+      # running. The sha- tag keeps it on the host as a rollback target.
+      if [[ "$ref" == *@sha256:* ]] && [ -n "${2:-}" ]; then docker tag "$ref" "$REPO:sha-$2"; fi
+      ;;
     *) docker image inspect "$ref" >/dev/null 2>&1 ;;
   esac
 }
@@ -305,11 +311,19 @@ tidy_images() {
 }
 
 start_new() {
+  local want=""
   export GATEWAY_IMAGE=$TARGET_REF
+  case "$TARGET_REF" in
+    # Every ghcr.io image has GIT_SHA baked in, so it must report its commit.
+    ghcr.io/*) want=${TARGET:0:7} ;;
+    # An old gateway-local:<sha7> image (a rollback with --allow-older): its tree's compose file uses
+    # GATEWAY_TAG, and the image has no version field in /v1/status.
+    *) export GATEWAY_TAG=${TARGET_REF##*:} ;;
+  esac
   compose up -d --no-build --pull never --remove-orphans || return 1
   recreate_caddy_if_changed || return 1
   wait_healthy || return 1
-  smoke_test "${TARGET:0:7}"
+  smoke_test "$want"
 }
 
 # Back to what was running before this deploy. The tree goes back to its commit too, because the
@@ -419,7 +433,7 @@ main() {
 
   # Nothing running has been touched up to here, so a failed pull leaves production as it was.
   say "pulling $TARGET_REF"
-  pull_image "$TARGET_REF" || refuse "could not get image $TARGET_REF"
+  pull_image "$TARGET_REF" "$TARGET" || refuse "could not get image $TARGET_REF"
   case "$TARGET_REF" in
     ghcr.io/*)
       built_from=$(image_version "$TARGET_REF")
@@ -450,9 +464,9 @@ main() {
 
   if start_new; then
     if [ -n "$(env_get GRAFANA_ADMIN_PASSWORD)" ]; then restart_prometheus || say "WARN prometheus did not restart"; fi
-    tidy_images
     write_state "$TARGET" "$TARGET_REF"
     log_result ok "$TARGET" "$TARGET_REF"
+    tidy_images || say "WARN tidying old images failed"
     say "deployed ${TARGET:0:7} ($TARGET_REF)"
     return 0
   fi
@@ -460,11 +474,11 @@ main() {
   say "deploy of ${TARGET:0:7} failed"
   if roll_back; then
     say "rolled back to ${CUR_REF}, it answers"
-    log_result failed_rolled_back "$TARGET" "$TARGET_REF"
+    log_result rolled-back "$TARGET" "$TARGET_REF"
     exit 1
   fi
   say "rollback did not complete, check: docker compose logs gateway"
-  log_result failed_rollback_failed "$TARGET" "$TARGET_REF"
+  log_result rollback-failed "$TARGET" "$TARGET_REF"
   exit 2
 }
 
