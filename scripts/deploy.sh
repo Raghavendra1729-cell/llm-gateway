@@ -1,21 +1,46 @@
 #!/usr/bin/env bash
-# Deploy one commit on the VM. Run from anywhere inside the repo folder:
-#   scripts/deploy.sh <commit> [--check-proxy]
-# <commit> is a full or short sha that exists on origin.
-# --check-proxy also asks Caddy on this machine for /health (200) and /metrics (404). It needs
-# SITE_ADDRESS in .env to be a plain host name that resolves to a certificate, so leave it off
-# for IP-only or test setups.
-# The whole script sits in main() so that the checkout below can replace this file while it runs.
+# Deploy one image on the VM. Run from anywhere inside the repo folder:
+#   scripts/deploy.sh <commit> --image <ref> [--allow-older] [--check-proxy]
+# <commit> is the sha the image was built from. <ref> is the image to run, normally
+# ghcr.io/raghavendra1729-cell/llm-gateway@sha256:<digest> (CI builds, scans and pushes it).
+# The VM never builds: it pulls the image first and only then touches the running stack.
+#
+# --allow-older  deploy a commit that is older than the one running (rollbacks use this)
+# --check-proxy  also asks Caddy on this machine for /health (200) and /metrics (404). It needs
+#                SITE_ADDRESS in .env to be a plain host name that resolves to a certificate, so
+#                leave it off for IP-only or test setups.
+#
+# Exit codes: 0 deployed, 1 failed and rolled back, 2 failed and the rollback failed too,
+#             3 refused before anything running was touched.
+# Test overrides: STATE_DIR (default /srv/deploy), BACKUP_DIR (default /srv/backups, read by backup.sh).
+#
+# The whole script sits in main() so that the checkouts below can replace this file while it runs.
 set -euo pipefail
+trap '' HUP
 
+APP=gateway
+REPO=ghcr.io/raghavendra1729-cell/llm-gateway
 BASE_FILES=(-f docker-compose.yml -f docker-compose.prod.yml)
 FILES=()
 COMPOSE_BIN=(docker compose)
 CADDY_HASH=""
 WAIT_SECONDS="${WAIT_SECONDS:-120}"
+STATE_DIR="${STATE_DIR:-/srv/deploy}"
+STATE_FILE=""
+START_SECONDS=$SECONDS
+CHECK_PROXY=0
+# What was running before this deploy (from the state file, or from the container on a first deploy).
+CUR_SHA="" CUR_REF="" PREV_SHA="" PREV_REF=""
+TARGET=""
+TARGET_REF=""
 
 say() { printf '%s\n' "$*"; }
-die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
+
+# Refusals happen before anything running is touched.
+die() {
+  printf 'deploy: %s\n' "$*" >&2
+  exit 3
+}
 
 compose() { "${COMPOSE_BIN[@]}" "${FILES[@]}" "$@"; }
 
@@ -30,15 +55,14 @@ file_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
 
 gateway_container() { compose ps -q gateway 2>/dev/null | head -n1 || true; }
 
-# Healthy, running container -> prints its image tag. Anything else prints nothing.
-running_tag() {
-  local cid health image
+# Healthy, running container -> prints the image it was started from. Anything else prints nothing.
+running_image() {
+  local cid health
   cid=$(gateway_container)
   [ -n "$cid" ] || return 0
   health=$(docker inspect -f '{{.State.Health.Status}}' "$cid" 2>/dev/null || true)
   [ "$health" = healthy ] || return 0
-  image=$(docker inspect -f '{{.Config.Image}}' "$cid")
-  printf '%s' "${image##*:}"
+  docker inspect -f '{{.Config.Image}}' "$cid"
 }
 
 wait_healthy() {
@@ -75,6 +99,25 @@ gateway_ok() {
   return 1
 }
 
+# $1 is the version the running gateway must report in /v1/status. Only the forward deploy of a
+# new image passes one. A rollback passes nothing: an older image has no version field and is
+# healthy as long as /health, /ready and /v1/status answer 200.
+check_version() {
+  local want=$1 got=""
+  for _ in 1 2 3 4 5; do
+    got=$(compose exec -T gateway python -c \
+      "import json, urllib.request as u; print(json.load(u.urlopen('http://localhost:8100/v1/status', timeout=5)).get('version', ''))" \
+      2>/dev/null | tr -d '\r\n' || true)
+    if [ "$got" = "$want" ]; then
+      say "ok  /v1/status version $got"
+      return 0
+    fi
+    sleep 2
+  done
+  say "FAIL /v1/status version is '${got:-none}', wanted $want"
+  return 1
+}
+
 proxy_status() {
   curl -sk -o /dev/null -w '%{http_code}' --max-time 5 \
     --resolve "$SITE:$HTTPS_PORT:127.0.0.1" "https://$SITE:$HTTPS_PORT$1" || true
@@ -108,11 +151,14 @@ check_forwarded_header() {
   fi
 }
 
+# $1: the version to require in /v1/status, empty to skip that check (rollbacks).
 smoke_test() {
+  local want_version=${1:-}
   gateway_ok /health || return 1
   check_forwarded_header || return 1
   gateway_ok /ready || return 1
   gateway_ok /v1/status || return 1
+  if [ -n "$want_version" ]; then check_version "$want_version" || return 1; fi
   if [ "$CHECK_PROXY" = 1 ]; then
     proxy_expect /health 200 || return 1
     proxy_expect /metrics 404 || return 1
@@ -161,52 +207,173 @@ restart_prometheus() {
   fi
 }
 
-start_new() {
-  compose build || return 1
-  compose up -d --remove-orphans || return 1
-  recreate_caddy_if_changed || return 1
-  wait_healthy || return 1
-  smoke_test
+utc_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# deploys.log, tab separated: utc app sha ref result seconds commit_time
+log_result() {
+  local result=$1 sha=$2 ref=$3 ctime=""
+  ctime=$(git show -s --format=%cI "$sha" 2>/dev/null || true)
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(utc_now)" "$APP" "$sha" "$ref" "$result" \
+    "$((SECONDS - START_SECONDS))" "$ctime" >>"$STATE_DIR/deploys.log" 2>/dev/null || true
 }
 
+read_state() {
+  local line
+  [ -f "$STATE_FILE" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      current=*) read -r CUR_SHA CUR_REF <<<"${line#current=}" || true ;;
+      previous=*) read -r PREV_SHA PREV_REF <<<"${line#previous=}" || true ;;
+    esac
+  done <"$STATE_FILE"
+}
+
+# New state after a successful deploy of $1 (sha) $2 (ref). The version that was running becomes
+# previous, unless this was a redeploy of the same sha: then the old previous stays.
+write_state() {
+  local sha=$1 ref=$2 tmp prev_sha=$PREV_SHA prev_ref=$PREV_REF
+  if [ -n "$CUR_SHA" ] && [ "$CUR_SHA" != "$sha" ]; then
+    prev_sha=$CUR_SHA
+    prev_ref=$CUR_REF
+  fi
+  tmp=$(mktemp "$STATE_DIR/.$APP.state.XXXXXX")
+  {
+    printf 'current=%s %s\n' "$sha" "$ref"
+    if [ -n "$prev_sha" ]; then printf 'previous=%s %s\n' "$prev_sha" "$prev_ref"; fi
+  } >"$tmp"
+  chmod 644 "$tmp"
+  mv -f "$tmp" "$STATE_FILE"
+}
+
+# GHCR images are pulled (a digest or sha tag never changes, so this is cheap when it is there already);
+# anything else, like an old gateway-local tag, has to be on the host.
+pull_image() {
+  local ref=$1
+  case "$ref" in
+    ghcr.io/*) docker pull --quiet "$ref" >/dev/null ;;
+    *) docker image inspect "$ref" >/dev/null 2>&1 ;;
+  esac
+}
+
+# For a rollback: the image is probably on the host still, so use that and only pull when it is not.
+have_image() {
+  docker image inspect "$1" >/dev/null 2>&1 || pull_image "$1"
+}
+
+# Third-party images are pinned in the compose files. The stack starts with --pull never, so they
+# have to be on the host before anything is touched.
+pull_other_images() {
+  local services=(postgres redis caddy)
+  if [ -n "$(env_get GRAFANA_ADMIN_PASSWORD)" ]; then services+=(prometheus grafana); fi
+  compose pull --quiet "${services[@]}"
+}
+
+# Tag what is running now, then keep the three newest images of the repo (never the current or
+# previous one) and drop dangling layers.
+tidy_images() {
+  local cid image_id
+  cid=$(gateway_container)
+  if [ -n "$cid" ]; then
+    image_id=$(docker inspect -f '{{.Image}}' "$cid")
+    docker tag "$image_id" gateway:current || say "WARN could not tag gateway:current"
+  fi
+  case "$TARGET_REF" in "$REPO"[@:]*) ;; *) return 0 ;; esac
+  local keep_ids=" " seen=" " n=0 id tag digest ref protect=""
+  for ref in "$TARGET_REF" "$CUR_REF" "$PREV_REF"; do
+    [ -n "$ref" ] || continue
+    id=$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true)
+    [ -z "$id" ] || protect="$protect$id "
+  done
+  while read -r id tag digest; do
+    [ -n "$id" ] || continue
+    case "$seen" in *" $id "*) ;; *) seen="$seen$id "; n=$((n + 1)) ;; esac
+    if [ "$n" -le 3 ]; then keep_ids="$keep_ids$id "; fi
+  done < <(docker image ls "$REPO" --digests --no-trunc --format '{{.ID}} {{.Tag}} {{.Digest}}')
+  while read -r id tag digest; do
+    [ -n "$id" ] || continue
+    case "$keep_ids$protect" in *" $id "*) continue ;; esac
+    if [ "$tag" != "<none>" ]; then ref="$REPO:$tag"; else ref="$REPO@$digest"; fi
+    docker rmi "$ref" >/dev/null 2>&1 || true
+  done < <(docker image ls "$REPO" --digests --no-trunc --format '{{.ID}} {{.Tag}} {{.Digest}}')
+  docker image prune -f >/dev/null 2>&1 || true
+}
+
+start_new() {
+  export GATEWAY_IMAGE=$TARGET_REF
+  compose up -d --no-build --pull never --remove-orphans || return 1
+  recreate_caddy_if_changed || return 1
+  wait_healthy || return 1
+  smoke_test "${TARGET:0:7}"
+}
+
+# Back to what was running before this deploy. The tree goes back to its commit too, because the
+# compose files and the Caddyfile come from it. No version check: an older image may not report one.
 roll_back() {
-  local previous_tag=$1 previous_rev=$2
-  if [ -z "$previous_tag" ]; then
+  if [ -z "$CUR_REF" ]; then
     say "nothing to roll back to: no healthy gateway was running before this deploy"
     return 1
   fi
-  say "rolling back to image tag $previous_tag"
-  git checkout --quiet --detach "$previous_rev"
-  export GATEWAY_TAG=$previous_tag
-  compose up -d --no-build --remove-orphans || return 1
+  say "rolling back to $CUR_REF"
+  if [ -n "$CUR_SHA" ]; then git checkout --quiet --detach "$CUR_SHA" || return 1; fi
+  have_image "$CUR_REF" || return 1
+  export GATEWAY_IMAGE=$CUR_REF
+  # Trees from before the registry used gateway-local:${GATEWAY_TAG}.
+  export GATEWAY_TAG=${CUR_REF##*:}
+  compose up -d --no-build --pull never --remove-orphans || return 1
   recreate_caddy_if_changed || return 1
   wait_healthy || return 1
-  smoke_test
+  smoke_test ""
+}
+
+# Put the tree back on the commit that is running, after a refusal that came after the checkout.
+restore_tree() {
+  if [ -n "$CUR_SHA" ]; then git checkout --quiet --detach "$CUR_SHA" 2>/dev/null || true; fi
+}
+
+refuse() {
+  restore_tree
+  log_result refused "${TARGET:-unknown}" "${TARGET_REF:-none}"
+  printf 'deploy: %s\n' "$*" >&2
+  exit 3
 }
 
 main() {
-  local target="" previous_tag="" previous_rev="" commit tag
-  CHECK_PROXY=0
-  for arg in "$@"; do
+  local arg allow_older=0 first_image tag
+
+  while [ "$#" -gt 0 ]; do
+    arg=$1
+    shift
     case "$arg" in
       --check-proxy) CHECK_PROXY=1 ;;
+      --allow-older) allow_older=1 ;;
+      --image)
+        [ "$#" -gt 0 ] || die "--image needs a value"
+        TARGET_REF=$1
+        shift
+        ;;
       -*) die "unknown option $arg" ;;
-      *) [ -z "$target" ] || die "only one commit"; target=$arg ;;
+      *) [ -z "$TARGET" ] || die "only one commit"; TARGET=$arg ;;
     esac
   done
-  [[ "$target" =~ ^[0-9a-f]{7,40}$ ]] || die "usage: scripts/deploy.sh <commit sha> [--check-proxy]"
+  [[ "$TARGET" =~ ^[0-9a-f]{7,40}$ ]] || die "usage: scripts/deploy.sh <commit sha> --image <ref> [--allow-older] [--check-proxy]"
+  [[ "$TARGET_REF" =~ ^[A-Za-z0-9._/:@-]+$ ]] || die "--image <ref> is required (like $REPO@sha256:...)"
 
   cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 
   [ -f .env ] || die ".env is missing"
   [ "$(file_mode .env)" = 600 ] || die ".env must have mode 600 (chmod 600 .env)"
   command -v docker >/dev/null || die "docker is not installed"
+  command -v flock >/dev/null || die "flock is not installed (util-linux)"
   git diff --quiet HEAD || die "tracked files have local changes, commit or discard them first"
 
-  # Shared with Diablo on this VM; the compose files expect both networks to exist already.
-  # edge: Caddy and Diablo. monitor: Prometheus and Diablo.
-  ensure_network "$(env_get EDGE_NETWORK)" edge
-  ensure_network "$(env_get MONITOR_NETWORK)" monitor
+  # One deploy at a time on this host, Diablo's included.
+  mkdir -p "$STATE_DIR" || die "cannot create $STATE_DIR"
+  STATE_FILE="$STATE_DIR/$APP.state"
+  exec 9>"$STATE_DIR/deploy.lock"
+  flock -w 900 9 || die "another deploy held the lock for 900 s"
+
+  if ! git cat-file -e "$TARGET^{commit}" 2>/dev/null; then git fetch --quiet origin || true; fi
+  TARGET=$(git rev-parse --verify --quiet "$TARGET^{commit}") || die "commit $TARGET not found, even after a fetch"
 
   FILES=("${BASE_FILES[@]}")
   if [ -n "$(env_get GRAFANA_ADMIN_PASSWORD)" ]; then
@@ -220,41 +387,73 @@ main() {
   HTTPS_PORT=${HTTPS_PORT:-443}
   if [ "$CHECK_PROXY" = 1 ] && [ -z "$SITE" ]; then die "--check-proxy needs SITE_ADDRESS in .env"; fi
 
-  previous_rev=$(git rev-parse HEAD)
-  previous_tag=$(running_tag)
-  CADDY_HASH=$(file_hash Caddyfile)
-  if [ -n "$previous_tag" ]; then
-    say "running now: gateway-local:$previous_tag"
-    # The tag is a commit when this script made it, "local" when someone started it by hand.
-    if git rev-parse --verify --quiet "$previous_tag^{commit}" >/dev/null; then
-      previous_rev=$(git rev-parse "$previous_tag^{commit}")
+  # What runs now. The state file knows; on a first deploy (no state file) the running container does,
+  # and its tag (gateway-local:<sha7>) names the commit.
+  read_state
+  if [ -z "$CUR_REF" ]; then
+    first_image=$(running_image)
+    if [ -n "$first_image" ]; then
+      CUR_REF=$first_image
+      tag=${first_image##*:}
+      if [[ "$first_image" != *@* && "$tag" =~ ^[0-9a-f]{7,40}$ ]]; then
+        CUR_SHA=$(git rev-parse --verify --quiet "$tag^{commit}" || true)
+      fi
+      say "running now (no state file yet): $CUR_REF"
+    else
+      say "no healthy gateway is running (first deploy), so there is nothing to roll back to"
     fi
   else
-    say "no healthy gateway is running (first deploy), so there is nothing to roll back to"
+    say "running now: $CUR_SHA $CUR_REF"
   fi
 
-  git fetch --quiet origin
-  commit=$(git rev-parse --verify --quiet "$target^{commit}") || die "commit $target not found after fetch"
-  git checkout --quiet --detach "$commit"
-  tag=$(git rev-parse --short=7 "$commit")
-  export GATEWAY_TAG=$tag
-  say "deploying $tag"
+  if [ "$allow_older" = 0 ] && [ -n "$CUR_SHA" ] && [ "$CUR_SHA" != "$TARGET" ] &&
+    git cat-file -e "$CUR_SHA^{commit}" 2>/dev/null && git merge-base --is-ancestor "$TARGET" "$CUR_SHA"; then
+    refuse "${TARGET:0:7} is older than the running ${CUR_SHA:0:7}; use --allow-older to go back on purpose"
+  fi
+
+  # Nothing running has been touched up to here, so a failed pull leaves production as it was.
+  say "pulling $TARGET_REF"
+  pull_image "$TARGET_REF" || refuse "could not get image $TARGET_REF"
+
+  ensure_network "$(env_get EDGE_NETWORK)" edge
+  ensure_network "$(env_get MONITOR_NETWORK)" monitor
+  git checkout --quiet --detach "$TARGET"
+  CADDY_HASH=$(file_hash Caddyfile)
+  say "deploying ${TARGET:0:7}"
+
+  if ! pull_other_images; then
+    refuse "could not pull the other images (postgres, redis, caddy, ...)"
+  fi
+
+  # A migration changes the data in place, so take a dump first.
+  if [ -n "$CUR_SHA" ] && git cat-file -e "$CUR_SHA^{commit}" 2>/dev/null &&
+    ! git diff --quiet "$CUR_SHA" "$TARGET" -- app/db/migrations && [ -x scripts/backup.sh ]; then
+    say "migrations changed since ${CUR_SHA:0:7}: backing up first"
+    if ! scripts/backup.sh --tag pre-deploy; then
+      refuse "pre-deploy backup failed, nothing was deployed"
+    fi
+  fi
 
   if [ -n "$(env_get GRAFANA_ADMIN_PASSWORD)" ]; then prepare_monitoring; fi
 
   if start_new; then
     if [ -n "$(env_get GRAFANA_ADMIN_PASSWORD)" ]; then restart_prometheus || say "WARN prometheus did not restart"; fi
-    say "deployed gateway-local:$tag"
+    tidy_images
+    write_state "$TARGET" "$TARGET_REF"
+    log_result ok "$TARGET" "$TARGET_REF"
+    say "deployed ${TARGET:0:7} ($TARGET_REF)"
     return 0
   fi
 
-  say "deploy of $tag failed"
-  if roll_back "$previous_tag" "$previous_rev"; then
-    say "rolled back to $previous_tag, it answers"
-  else
-    say "rollback did not complete, check: docker compose logs gateway"
+  say "deploy of ${TARGET:0:7} failed"
+  if roll_back; then
+    say "rolled back to ${CUR_REF}, it answers"
+    log_result failed_rolled_back "$TARGET" "$TARGET_REF"
+    exit 1
   fi
-  exit 1
+  say "rollback did not complete, check: docker compose logs gateway"
+  log_result failed_rollback_failed "$TARGET" "$TARGET_REF"
+  exit 2
 }
 
-main "$@"
+main "$@"; exit $?
