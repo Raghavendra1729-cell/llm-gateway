@@ -1,7 +1,9 @@
 name: security-scan
 
-# New CVEs are published without any change to this repo, so the same scans that run in ci.yml
-# also run once a week on main.
+# New CVEs are published without any change to this repo, so the scans run once a week as well.
+# The gateway image is the one on ghcr.io that CI pushed from main (what actually runs on the VM).
+# The third-party images are reported only: I cannot fix a CVE in postgres or caddy myself, I can
+# only see it and bump the pinned version.
 on:
   schedule:
     - cron: "23 4 * * 1"
@@ -12,13 +14,13 @@ permissions:
 
 jobs:
   image:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: docker build -t gateway:scan .
+      - name: Pull the image from main
+        run: docker pull ghcr.io/raghavendra1729-cell/llm-gateway:main
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: gateway:scan
+          image-ref: ghcr.io/raghavendra1729-cell/llm-gateway:main
           severity: HIGH,CRITICAL
           exit-code: "1"
           ignore-unfixed: true
@@ -35,3 +37,53 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "1"
           ignore-unfixed: true
+
+  # The image list is read from the Compose files, so it is always what is pinned there.
+  third-party-list:
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.list.outputs.images }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: List images
+        id: list
+        env:
+          # Dummy values, only so the Compose files can be rendered.
+          POSTGRES_PASSWORD: ci-dummy
+          REDIS_PASSWORD: ci-dummy
+          SITE_ADDRESS: example.com
+          GATEWAY_IMAGE: gateway:current
+        run: |
+          images=$(docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+            -f docker-compose.monitoring.yml -f docker-compose.monitoring.prod.yml config --images \
+            | grep -E '^(postgres|redis|caddy|prom/prometheus|grafana/grafana):' | sort -u \
+            | jq -R . | jq -sc .)
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+          echo "$images"
+
+  third-party:
+    needs: third-party-list
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.third-party-list.outputs.images) }}
+    steps:
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ matrix.image }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          format: table
+          output: trivy-report.txt
+      - name: Write the report to the summary
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          {
+            echo "### $IMAGE"
+            echo '```'
+            cat trivy-report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
