@@ -1,0 +1,10 @@
+# Crontab for the deploy user on the VM, installed with: crontab ops/crontab.example
+# (merge by hand if there are other lines already).
+
+# Nightly database dump at 03:15. Dumps go to /srv/backups/gateway, the result line to
+# /srv/backups/backups.log. cron mails nothing here, so check that log.
+15 3 * * * cd /srv/gateway && scripts/backup.sh >>/srv/backups/cron.log 2>&1
+
+# Once a month, by hand: prove the newest dump restores into a throwaway database.
+#   cd /srv/gateway && scripts/restore-test.sh
+# It exits non-zero if the dump is corrupt or the row counts do not fit.
