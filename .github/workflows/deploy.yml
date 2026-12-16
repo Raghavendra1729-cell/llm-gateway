@@ -1,67 +1,141 @@
 name: deploy
 
+# Called by ci.yml after every check is green, with the commit and the image digest the image job
+# pushed. It can also be started by hand: deploy a commit (default: the head of main) or roll back.
+# The VM never builds anything: the forced command behind the deploy key pulls the image by
+# digest, replaces the containers and rolls back by itself if the new ones are not healthy.
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
-    branches: [main]
+  workflow_call:
+    inputs:
+      sha:
+        description: Full commit sha to deploy
+        type: string
+        required: true
+      image:
+        description: Image reference, ghcr.io/raghavendra1729-cell/llm-gateway@sha256:...
+        type: string
+        required: true
   workflow_dispatch:
+    inputs:
+      action:
+        description: deploy or rollback
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
+      sha:
+        description: Full commit sha (empty = head of main)
+        type: string
+        required: false
+      image:
+        description: Image reference (empty = the sha- tag of that commit)
+        type: string
+        required: false
 
 permissions:
   contents: read
 
-concurrency:
-  group: deploy
-  cancel-in-progress: false
-
 jobs:
   deploy:
-    # Off until the repository variable DEPLOY_ENABLED is set to true, so a push before
-    # the VM and the secrets exist does not make a red run.
-    if: >-
-      vars.DEPLOY_ENABLED == 'true' && (
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository))
+    # The caller already checks DEPLOY_ENABLED; this keeps a manual run off as well.
+    if: vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
-    environment: production
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ vars.PUBLIC_URL }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
     env:
       DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
       DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
       DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
       DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
       PUBLIC_URL: ${{ vars.PUBLIC_URL }}
-      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      ACTION: ${{ inputs.action || 'deploy' }}
+      SHA: ${{ inputs.sha || github.sha }}
+      IMAGE: ${{ inputs.image || format('ghcr.io/raghavendra1729-cell/llm-gateway:sha-{0}', inputs.sha || github.sha) }}
     steps:
       - name: Check settings
         run: |
           for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS PUBLIC_URL; do
             test -n "${!name}" || { echo "$name is not set in the production environment"; exit 1; }
           done
+          [[ "$ACTION" =~ ^(deploy|rollback)$ ]] || { echo "action must be deploy or rollback"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "deploys run from main only"; exit 1; }
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "bad commit sha"; exit 1; }
+          [[ "$IMAGE" =~ ^ghcr\.io/raghavendra1729-cell/llm-gateway(@sha256:[0-9a-f]{64}|:sha-[0-9a-f]{40})$ ]] \
+            || { echo "bad image reference"; exit 1; }
           [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "DEPLOY_HOST must be a host name or IP"; exit 1; }
           [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo "DEPLOY_USER looks wrong"; exit 1; }
           [[ "$PUBLIC_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { echo "PUBLIC_URL must look like https://host, no path"; exit 1; }
+          echo "action: $ACTION"
+          echo "commit: $SHA"
+          echo "image:  $IMAGE"
+
+      - name: Write the ssh files
+        run: |
+          umask 077
+          mkdir "$RUNNER_TEMP/ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/ssh/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/ssh/known_hosts"
 
       - name: Deploy over ssh
         run: |
-          umask 077
-          dir=$(mktemp -d)
-          trap 'rm -rf "$dir"' EXIT
-          printf '%s\n' "$DEPLOY_SSH_KEY" > "$dir/key"
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$dir/known_hosts"
-          chmod 600 "$dir/key" "$dir/known_hosts"
-          ssh -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
-            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" \
-            "$DEPLOY_USER@$DEPLOY_HOST" "cd /srv/gateway && scripts/deploy.sh $SHA"
+          if [ "$ACTION" = rollback ]; then
+            remote="rollback"
+          else
+            remote="deploy $SHA $IMAGE"
+          fi
+          ssh -i "$RUNNER_TEMP/ssh/key" \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o BatchMode=yes \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
+            "$DEPLOY_USER@$DEPLOY_HOST" "$remote"
 
-      - name: Smoke test the public URL
+      # Looks at the public URL for up to two minutes. After a plain deploy the version has to be the
+      # one just deployed. After a manual rollback the version is whatever the VM went back to, so
+      # only the health checks apply.
+      - name: Verify
+        id: verify
+        run: |
+          code() { curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$PUBLIC_URL$1" || true; }
+          want=${SHA:0:7}
+          deadline=$((SECONDS + 120))
+          while :; do
+            health=$(code /health)
+            ready=$(code /ready)
+            metrics=$(code /metrics)
+            version=$(curl -fsS --max-time 5 "$PUBLIC_URL/v1/status" | jq -r '.version // empty' 2>/dev/null || true)
+            echo "health=$health ready=$ready metrics=$metrics version=${version:-none} (want ${want})"
+            if [ "$health" = 200 ] && [ "$ready" = 200 ] && [ "$metrics" = 404 ] \
+              && { [ "$ACTION" = rollback ] || [ "$version" = "$want" ]; }; then
+              echo "public checks passed"
+              exit 0
+            fi
+            [ "$SECONDS" -lt "$deadline" ] || break
+            sleep 5
+          done
+          echo "public checks did not pass within 2 minutes"
+          exit 1
+
+      - name: Roll back
+        if: failure() && steps.verify.outcome == 'failure' && env.ACTION == 'deploy'
+        run: |
+          ssh -i "$RUNNER_TEMP/ssh/key" \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o BatchMode=yes \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
+            "$DEPLOY_USER@$DEPLOY_HOST" rollback
+
+      - name: Health after the rollback
+        if: failure() && steps.verify.outcome == 'failure'
         run: |
           curl -fsS --retry 10 --retry-delay 5 --retry-connrefused "$PUBLIC_URL/health"
           echo
-          curl -fsS "$PUBLIC_URL/ready"
+          curl -fsS --retry 5 --retry-delay 5 "$PUBLIC_URL/ready"
           echo
-          code=$(curl -s -o /dev/null -w '%{http_code}' "$PUBLIC_URL/metrics")
-          test "$code" = 404 || { echo "/metrics answered $code, expected 404"; exit 1; }
+
+      - name: Remove the ssh files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/ssh"

@@ -2,6 +2,7 @@ name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -41,17 +42,115 @@ jobs:
       - run: ruff format --check .
       - run: pytest -q
 
-  image:
+  # Shell scripts, the prod Compose files, the Prometheus config and rules, and the Caddyfile.
+  checks:
     runs-on: ubuntu-latest
+    env:
+      # Dummy values, only so the Compose files can be rendered. Nothing here is a real secret.
+      POSTGRES_PASSWORD: ci-dummy
+      REDIS_PASSWORD: ci-dummy
+      ADMIN_KEY: ci-dummy
+      HF_TOKEN: ci-dummy
+      KEY_CACHE_SECRET: ci-dummy
+      GRAFANA_ADMIN_PASSWORD: ci-dummy
+      METRICS_TOKEN: ci-dummy
+      SITE_ADDRESS: example.com
+      GATEWAY_IMAGE: gateway:current
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: docker build -t gateway:ci .
+
+      - name: shellcheck
+        run: |
+          files=()
+          for f in scripts/*.sh ops/vm-deploy; do
+            if [ -f "$f" ]; then files+=("$f"); fi
+          done
+          shellcheck "${files[@]}"
+
+      - name: Compose files render
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+            -f docker-compose.monitoring.yml -f docker-compose.monitoring.prod.yml config -q
+
+      - name: Prometheus config and rules
+        run: |
+          d=$(mktemp -d)
+          cp monitoring/prometheus.yml monitoring/alerts.yml "$d/"
+          cp monitoring/diablo_targets.yml monitoring/sasta_targets.yml "$d/"
+          # The config points at token files; promtool checks that they exist.
+          echo ci-dummy > "$d/metrics_token"
+          echo ci-dummy > "$d/diablo_token"
+          mkdir "$d/rules.d"
+          chmod -R a+rX "$d"
+          image=$(docker compose -f docker-compose.monitoring.yml config --images | grep '^prom/prometheus:')
+          docker run --rm -v "$d:/etc/prometheus:ro" --entrypoint promtool "$image" \
+            check config /etc/prometheus/prometheus.yml
+          docker run --rm -v "$d:/etc/prometheus:ro" --entrypoint promtool "$image" \
+            check rules /etc/prometheus/alerts.yml
+
+      - name: Caddyfile validates
+        run: |
+          sites=$(mktemp -d)
+          image=$(docker compose -f docker-compose.yml -f docker-compose.prod.yml config --images | grep '^caddy:')
+          docker run --rm -e SITE_ADDRESS=example.com \
+            -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$sites:/etc/caddy/sites:ro" \
+            "$image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+  # Builds the image once, on a native arm64 runner (the VM is arm64), scans exactly that image
+  # and, on main, pushes it. The VM only pulls the digest this job prints.
+  image:
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Short sha
+        id: sha
+        run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          provenance: false
+          tags: gateway:ci
+          build-args: GIT_SHA=${{ steps.sha.outputs.short }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=gateway
+          cache-to: type=gha,scope=gateway,mode=max
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: gateway:ci
           severity: HIGH,CRITICAL
           exit-code: "1"
           ignore-unfixed: true
+      - name: Log in to ghcr.io
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push
+        id: push
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          repo=ghcr.io/raghavendra1729-cell/llm-gateway
+          docker tag gateway:ci "$repo:sha-$GITHUB_SHA"
+          docker tag gateway:ci "$repo:main"
+          docker push "$repo:sha-$GITHUB_SHA"
+          docker push "$repo:main"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$repo:sha-$GITHUB_SHA")
+          [[ "$digest" =~ ^ghcr\.io/raghavendra1729-cell/llm-gateway@sha256:[0-9a-f]{64}$ ]] \
+            || { echo "unexpected digest reference: $digest"; exit 1; }
+          echo "image=$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed $digest" >> "$GITHUB_STEP_SUMMARY"
 
   trivy-repo:
     runs-on: ubuntu-latest
@@ -83,3 +182,16 @@ jobs:
       - run: npm run typecheck
       - run: npm test -- --run
       - run: npm run build
+
+  # The VM pulls the digest the image job pushed. Off until the repository variable DEPLOY_ENABLED
+  # is true, so a push before the VM and the secrets exist does not make a red run.
+  deploy:
+    needs: [test, ui, trivy-repo, checks, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      sha: ${{ github.sha }}
+      image: ${{ needs.image.outputs.image }}
+    secrets: inherit
