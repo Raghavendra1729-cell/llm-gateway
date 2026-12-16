@@ -7,6 +7,7 @@
 # site blocks from CADDY_SITES_DIR (default ./caddy-sites, files ending in .caddy). The gateway itself
 # is NOT on `edge`: Diablo reaches it through Caddy's internal listener caddy:8081, so the gateway
 # only ever sees Caddy's address and the X-Forwarded-For that Caddy writes.
+# Postgres and Redis restart with unless-stopped too, so the whole stack comes back after a reboot.
 # The gateway image is tagged gateway-local:${GATEWAY_TAG}; scripts/deploy.sh sets the tag to the
 # commit, so the previous image stays on the host for a rollback.
 x-logging: &logging
@@ -15,12 +16,14 @@ x-logging: &logging
 
 services:
   postgres:
+    restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     ports: !reset []
     logging: *logging
 
   redis:
+    restart: unless-stopped
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
     ports: !reset []
