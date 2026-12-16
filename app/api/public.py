@@ -1,10 +1,16 @@
-"""Open, read-only numbers for the public page: no auth, no writes, cached for a few seconds."""
+"""Open, read-only numbers for the public page: no auth, cached for a few seconds.
+
+The page is a working example. Every number comes from the key in DEMO_KEY, whose requests are
+served by a simulated provider, so real traffic is never shown here. POST /public/demo sends those
+requests; its rows expire after 30 minutes.
+"""
 
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel
 
 from app.api.deps import client_address
 from app.clients.db import DB_ERRORS
@@ -15,9 +21,16 @@ from app.services import demo
 # Seconds an answer is kept. The VM is small, so the page costs a query per endpoint per TTL.
 STATS_TTL_S = 20
 REQUESTS_TTL_S = 10
+DEMO_KEY_TTL_S = 60
+DEMO_EXPIRY_MINUTES = 30
+DEMO_CLEANUP_EVERY_S = 60
 
 router = APIRouter(prefix="/public")
 log = logging.getLogger(__name__)
+
+
+class DemoBody(BaseModel):
+    previous_run_id: str | None = None
 
 
 async def cached(
@@ -32,10 +45,39 @@ async def cached(
         ) from exc
 
 
+async def demo_id(request: Request) -> str | None:
+    db = request.app.state.db
+    return await cached(
+        request,
+        "demo_key_id",
+        lambda: public_stats.demo_key_id(db, request.app.state.settings.demo_key),
+        DEMO_KEY_TTL_S,
+    )
+
+
+async def expire_demo_rows(request: Request, key_id: str | None) -> None:
+    """Deletes demo rows older than 30 minutes, at most once a minute."""
+    if key_id is None:
+        return
+    db = request.app.state.db
+
+    async def load() -> bool:
+        await public_stats.expire_demo_rows(db, key_id, DEMO_EXPIRY_MINUTES)
+        return True
+
+    await cached(request, "demo_expire", load, DEMO_CLEANUP_EVERY_S)
+
+
 @router.get("/summary")
 async def summary(request: Request) -> dict:
     db = request.app.state.db
-    body = await cached(request, "summary", lambda: public_stats.summary(db), STATS_TTL_S)
+    key_id = await demo_id(request)
+
+    async def load() -> dict:
+        await expire_demo_rows(request, key_id)
+        return await public_stats.summary(db, key_id)
+
+    body = await cached(request, "summary", load, STATS_TTL_S)
     return {"version": request.app.state.settings.git_sha, **body}
 
 
@@ -44,10 +86,11 @@ async def timeseries(request: Request, range: str = "24h") -> dict:
     if range not in public_stats.RANGES:
         raise GatewayError(422, "invalid_request", "range must be 24h or 7d")
     db = request.app.state.db
+    key_id = await demo_id(request)
     return await cached(
         request,
         f"timeseries:{range}",
-        lambda: public_stats.timeseries(db, range),
+        lambda: public_stats.timeseries(db, range, key_id),
         STATS_TTL_S,
     )
 
@@ -55,12 +98,18 @@ async def timeseries(request: Request, range: str = "24h") -> dict:
 @router.get("/providers")
 async def providers(request: Request) -> dict:
     db = request.app.state.db
+    key_id = await demo_id(request)
     seen = await cached(
-        request, "providers", lambda: public_stats.provider_activity(db), STATS_TTL_S
+        request,
+        "providers",
+        lambda: public_stats.provider_activity(db, key_id),
+        STATS_TTL_S,
     )
     status = request.app.state.provider_status
     out = []
-    for name in request.app.state.providers.providers:
+    for name in public_stats.SIM_PROVIDERS:
+        if name not in request.app.state.providers.providers:
+            continue
         state = status.snapshot(name)
         activity = seen["activity"].get(name, {})
         out.append(
@@ -87,24 +136,37 @@ async def requests(
     cursor: Annotated[int | None, Query(ge=0)] = None,
 ) -> dict:
     db = request.app.state.db
+    key_id = await demo_id(request)
     return await cached(
         request,
         f"requests:{limit}:{cursor}",
-        lambda: public_stats.recent_requests(db, limit, cursor),
+        lambda: public_stats.recent_requests(db, limit, cursor, key_id),
         REQUESTS_TTL_S,
     )
 
 
 @router.post("/demo")
-async def run_demo(request: Request) -> dict:
-    """Sends a few short test requests through the gateway so the page shows traffic."""
+async def run_demo(request: Request, body: DemoBody | None = None) -> dict:
+    """Sends 45 simulated requests through the gateway; the run before this one is deleted."""
     state = request.app.state
     if not state.settings.demo_key:
         raise GatewayError(503, "demo_disabled", "the demo is switched off")
+    key_id = await demo_id(request)
+    if key_id is None:
+        raise GatewayError(503, "demo_disabled", "DEMO_KEY is not a key in this gateway")
     await demo.take_run(state.redis, client_address(request))
+    await expire_demo_rows(request, key_id)
+    previous = body.previous_run_id if body else None
+    if demo.valid_run_id(previous):
+        try:
+            await public_stats.delete_demo_rows(state.db, key_id, previous)
+        except DB_ERRORS as exc:
+            log.warning(
+                "could not delete the previous demo run", extra={"reason": type(exc).__name__}
+            )
     return await demo.run(
         state.http,
         state.settings.demo_base_url.rstrip("/"),
         state.settings.demo_key,
-        next(iter(state.providers.aliases)),
+        demo.new_run_id(),
     )

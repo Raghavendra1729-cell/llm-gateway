@@ -2,13 +2,17 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { PublicDashboard } from "../pages/PublicDashboard";
 import { AdminKeyProvider } from "../auth/AdminKeyContext";
 import { json } from "./helpers";
 
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => localStorage.setItem("gw-tour-done", "1"));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
 
 const summary = {
   version: "abc1234def",
@@ -19,13 +23,14 @@ const summary = {
     requests: 1532, ok: 1500, errors: 32, success_rate: 0.979, prompt_tokens: 41002, completion_tokens: 7208,
     failovers: 4, requests_with_failover: 3, p50_ms: 420, p95_ms: 1800, ttft_p50_ms: 210, ttft_p95_ms: 600,
     gateway_p50_ms: 4, gateway_p95_ms: 9, by_status: { ok: 1500 }, by_provider: { sasta: 1532 },
+    tokens_by_model: [{ model: "llama-3", prompt_tokens: 41002, completion_tokens: 7208 }],
   },
   refused: { rate_limited: 7, budget_exceeded: 1 },
   refused_total: 8,
 };
 
 const point = (hour: number) => ({
-  t: `2026-12-17T${String(hour).padStart(2, "0")}:00:00Z`, requests: 10 + hour, errors: hour % 3, tokens: 100,
+  t: `2026-12-17T${String(hour).padStart(2, "0")}:00:00Z`, requests: 10 + hour, errors: hour % 3, tokens: 100, prompt_tokens: 60, completion_tokens: 40,
   p50_ms: 400, p95_ms: 1500, refused: 0,
 });
 
@@ -75,11 +80,12 @@ it("shows the figures from the public endpoints without sending any admin header
   expect(screen.getByText("15.4k all time since 10 Dec 2026")).toBeInTheDocument();
   expect(screen.getByText("abc1234")).toBeInTheDocument();
   expect(await screen.findByText("Rate limited")).toBeInTheDocument();
-  expect(screen.getByText(/Read-only\. Prompts and responses are never stored/)).toBeInTheDocument();
+  expect(screen.getByText(/Read-only example data\. Real traffic is visible only to the admin/)).toBeInTheDocument();
   await screen.findByText("key-ab12cd");
   expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(4);
   for (const [url, init] of fetchMock.mock.calls) {
     expect(url).toMatch(/^\/public\//);
+    expect(url).not.toContain("traffic");
     expect(JSON.stringify((init as RequestInit | undefined)?.headers ?? {}).toLowerCase()).not.toContain("admin");
   }
 });
@@ -115,23 +121,75 @@ it("stays calm when the database is down", async () => {
   expect(screen.getByRole("heading", { level: 1, name: "LLM Gateway" })).toBeInTheDocument();
 });
 
-it("runs the demo, shows the result, and shows the limiter message when refused", async () => {
+it("runs example traffic, sends and stores the run id, and shows the limiter message when refused", async () => {
+  localStorage.setItem("gw-demo-run", "old-run");
   const fetchMock = serve();
   const base = fetchMock.getMockImplementation()!;
-  let calls = 0;
+  const bodies: unknown[] = [];
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === "/public/demo") {
       expect(init?.method).toBe("POST");
-      return calls++ === 0
-        ? json({ sent: 10, ok: 10, failed: 0, statuses: { "200": 10 }, p50_ms: 840 })
+      bodies.push(JSON.parse(String(init?.body)));
+      return bodies.length === 1
+        ? json({ run_id: "new-run", expires_in_s: 1800, sent: 45, ok: 42, failed: 3, statuses: { "200": 42 }, p50_ms: 420 })
         : json({ error: { code: "demo_limited", message: "Demo limit reached, try again in an hour." } }, 429);
     }
     return base(url);
   });
   renderPublic();
   await screen.findByText("key-ab12cd");
-  await userEvent.click(screen.getByRole("button", { name: "Send 10 test requests" }));
-  expect(await screen.findByText("10 sent, 10 ok, p50 840 ms")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Send 10 test requests" }));
+  await userEvent.click(screen.getByRole("button", { name: "Run example traffic" }));
+  expect(await screen.findByText("45 sent, 42 ok, 3 failed over to the backup or errored, p50 420 ms")).toBeInTheDocument();
+  expect(bodies[0]).toEqual({ previous_run_id: "old-run" });
+  expect(localStorage.getItem("gw-demo-run")).toBe("new-run");
+  await userEvent.click(screen.getByRole("button", { name: "Run example traffic" }));
   expect(await screen.findByText("Demo limit reached, try again in an hour.")).toBeInTheDocument();
+  expect(bodies[1]).toEqual({ previous_run_id: "new-run" });
+});
+
+it("shows the example banner and the new intro", async () => {
+  serve();
+  renderPublic();
+  expect(screen.getByText("Example data: real metrics are admin-only.")).toBeInTheDocument();
+  expect(screen.getByText(/only visible to the admin/)).toBeInTheDocument();
+  await screen.findByText("key-ab12cd");
+});
+
+it("shows the empty state with the button when there is no example traffic", async () => {
+  const fetchMock = serve();
+  const base = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url: string) =>
+    url.startsWith("/public/summary") ? json({ ...summary, window: { ...summary.window, requests: 0 } }) : base(url),
+  );
+  renderPublic();
+  expect(await screen.findByText(/No example traffic yet\. Press Run example traffic/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Run example traffic" })).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Tokens" })).not.toBeInTheDocument();
+});
+
+it("shows the tour on the first visit, not after it is finished, and reopens from the header", async () => {
+  localStorage.removeItem("gw-tour-done");
+  serve();
+  renderPublic();
+  expect(screen.getByRole("dialog")).toHaveTextContent("Step 1 of 5");
+  await userEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Step 2 of 5");
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(localStorage.getItem("gw-tour-done")).toBe("1");
+  await userEvent.click(screen.getByRole("button", { name: "Take the tour" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Step 1 of 5");
+});
+
+it("does not show the tour again once it is done", () => {
+  serve();
+  renderPublic();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("shows the token split and the busiest model", async () => {
+  serve();
+  renderPublic();
+  expect(await screen.findByText("48,210")).toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "Tokens" })).getByText("llama-3")).toBeInTheDocument();
 });

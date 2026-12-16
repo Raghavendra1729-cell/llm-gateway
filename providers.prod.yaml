@@ -6,8 +6,22 @@ providers:
     base_url: "${HF_URL:-https://router.huggingface.co}/v1"
     api_key_env: HF_TOKEN
     first_token_timeout_s: 20
+  sim-a:
+    base_url: http://127.0.0.1:8100/sim/v1
+    first_token_timeout_s: 5
+    timeout_s: 10
+  sim-b:
+    base_url: http://127.0.0.1:8100/sim/v1
+    first_token_timeout_s: 5
+    timeout_s: 10
 aliases:
   small:
     - {provider: hf, model: Qwen/Qwen3-Next-80B-A3B-Instruct}
   main:
     - {provider: hf, model: MiniMaxAI/MiniMax-M3}
+  demo-fast:
+    - {provider: sim-a, model: sim-small}
+    - {provider: sim-b, model: sim-small}
+  demo-chat:
+    - {provider: sim-b, model: sim-large}
+    - {provider: sim-a, model: sim-large}

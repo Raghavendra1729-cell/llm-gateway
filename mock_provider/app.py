@@ -81,9 +81,9 @@ async def stream_answer(
         stats.active -= 1
 
 
-def create_mock_app() -> FastAPI:
+def create_mock_app(behaviour: Behaviour | None = None) -> FastAPI:
     app = FastAPI(title="mock provider")
-    behaviour = Behaviour.from_env()
+    behaviour = behaviour or Behaviour.from_env()
     stats = Stats()
 
     @app.post("/v1/chat/completions")
@@ -102,7 +102,9 @@ def create_mock_app() -> FastAPI:
         try:
             if behaviour.down:
                 return JSONResponse(error_body(503), status_code=503, headers=echo)
-            delay = 3600 if behaviour.hang else behaviour.latency_ms / 1000
+            slowest = max(behaviour.latency_max_ms or 0, behaviour.latency_ms)
+            wait_ms = random.uniform(behaviour.latency_ms, slowest)
+            delay = 3600 if behaviour.hang else wait_ms / 1000
             if delay and not await wait_unless_disconnected(request, delay):
                 stats.cancelled += 1
                 return JSONResponse(error_body(499), status_code=499)

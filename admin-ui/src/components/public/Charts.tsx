@@ -158,6 +158,34 @@ export function LatencyChart({ points, bucket }: ChartProps) {
   );
 }
 
+export function TokensChart({ points, bucket }: ChartProps) {
+  const max = niceMax(Math.max(0, ...points.map((p) => p.prompt_tokens + p.completion_tokens)));
+  return (
+    <Frame
+      points={points}
+      bucket={bucket}
+      max={max}
+      format={formatCompact}
+      label={`Tokens per ${bucket}, split into prompt and completion`}
+      plot={points.map((p, i) => {
+        const prompt = (p.prompt_tokens / max) * 100;
+        const completion = (p.completion_tokens / max) * 100;
+        return (
+          <g key={p.t}>
+            <rect x={i + 0.12} y={100 - prompt} width={0.76} height={prompt} className="fill-accent" />
+            <rect x={i + 0.12} y={100 - prompt - completion} width={0.76} height={completion} className="fill-ok" />
+          </g>
+        );
+      })}
+      tip={(p) => (
+        <p className="text-ink-2">
+          {formatCompact(p.prompt_tokens)} read, {formatCompact(p.completion_tokens)} written
+        </p>
+      )}
+    />
+  );
+}
+
 export function Legend({ items }: { items: { label: string; className: string }[] }) {
   return (
     <ul className="flex gap-3 text-xs text-ink-2">

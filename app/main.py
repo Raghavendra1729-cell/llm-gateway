@@ -24,6 +24,7 @@ from app.services.health import run_checks
 from app.services.limiter import Limiter
 from app.services.metrics import Metrics
 from app.services.refusals import Refusals
+from app.services.sim import sim_app
 from app.services.status import ProviderStatus
 from app.services.ttl_cache import TTLCache
 from app.services.usage import UsageWriter
@@ -153,5 +154,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(chat.router)
     app.include_router(admin.router)
     app.include_router(public.router)
+    if settings.demo_key:
+        app.mount("/sim", sim_app(), name="sim")
     mount_dashboard(app, UI_DIST)
     return app

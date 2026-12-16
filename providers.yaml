@@ -19,6 +19,14 @@ providers:
     health_url: "${MOCK_B_URL:-http://localhost:9101}/health"
     first_token_timeout_s: 5
     timeout_s: 10
+  sim-a:
+    base_url: http://127.0.0.1:8100/sim/v1
+    first_token_timeout_s: 5
+    timeout_s: 10
+  sim-b:
+    base_url: http://127.0.0.1:8100/sim/v1
+    first_token_timeout_s: 5
+    timeout_s: 10
 aliases:
   small:
     - {provider: sasta, model: mlx-community/Qwen2.5-3B-Instruct-4bit}
@@ -29,3 +37,9 @@ aliases:
   mock:
     - {provider: mock, model: mock-1}
     - {provider: mock-b, model: mock-1}
+  demo-fast:
+    - {provider: sim-a, model: sim-small}
+    - {provider: sim-b, model: sim-small}
+  demo-chat:
+    - {provider: sim-b, model: sim-large}
+    - {provider: sim-a, model: sim-large}

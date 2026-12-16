@@ -6,6 +6,7 @@ import {
   getPublicTimeseries,
   type PublicRange,
 } from "../api/public";
+
 // The server is small, so the public page refreshes slowly. Hidden tabs do not poll.
 export const PUBLIC_POLL_MS = 15_000;
 

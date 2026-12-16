@@ -108,6 +108,12 @@
   }
 }
 
+[data-tour-active] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 6px;
+  border-radius: 6px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,

@@ -15,6 +15,9 @@ function ProviderRow({ provider, max, now }: { provider: PublicProvider; max: nu
       <div className="grid gap-x-4 gap-y-1 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <span className="truncate font-semibold" title={provider.name}>{provider.name}</span>
+          {provider.name.startsWith("sim-") && (
+            <span className="rounded-sm bg-off-soft px-1.5 py-0.5 text-xs text-ink-2" title="A simulated provider used by the example traffic">simulated</span>
+          )}
           <StatusChip status={status} />
           <span className="text-xs text-ink-3">{breakerWords[provider.breaker]}</span>
         </div>

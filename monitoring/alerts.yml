@@ -8,21 +8,21 @@ groups:
           summary: Prometheus cannot scrape the gateway (down, wrong token, or network).
 
       - alert: ProviderDown
-        expr: gateway_provider_up == 0
+        expr: gateway_provider_up{provider!~"sim-.*"} == 0
         for: 2m
         annotations:
           summary: "{{ $labels.provider }} is not taking traffic. Aliases that need it fail over or return 503."
 
       - alert: BreakerOpen
-        expr: gateway_breaker_open == 1
+        expr: gateway_breaker_open{provider!~"sim-.*"} == 1
         for: 1m
         annotations:
           summary: "Breaker open for {{ $labels.provider }}: repeated errors, requests skip it."
 
       - alert: ErrorRate
         expr: |
-          sum(rate(gateway_requests_total{status!~"ok|client_cancelled"}[5m]))
-            / sum(rate(gateway_requests_total[5m])) > 0.05
+          sum(rate(gateway_requests_total{status!~"ok|client_cancelled",alias!~"demo-.*"}[5m]))
+            / sum(rate(gateway_requests_total{alias!~"demo-.*"}[5m])) > 0.05
         for: 5m
         annotations:
           summary: More than 5% of finished requests ended in an error status.

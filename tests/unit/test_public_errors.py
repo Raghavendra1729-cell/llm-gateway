@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import asyncpg
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -11,7 +13,7 @@ class BrokenPool:
     async def fetchrow(self, *args):
         raise asyncpg.InterfaceError("pool is closed")
 
-    acquire = fetch = fetchrow
+    acquire = fetch = fetchval = fetchrow
 
 
 def test_a_database_error_is_a_clean_503():
@@ -19,6 +21,7 @@ def test_a_database_error_is_a_clean_503():
     install_error_handlers(app)
     app.include_router(public.router)
     app.state.db = BrokenPool()
+    app.state.settings = SimpleNamespace(demo_key="gw_test")
     app.state.public_cache = TTLCache()
     r = TestClient(app).get("/public/requests")
     assert r.status_code == 503

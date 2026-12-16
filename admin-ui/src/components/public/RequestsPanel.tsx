@@ -76,7 +76,7 @@ export function RequestsPanel() {
   }
 
   return (
-    <Panel title="Recent requests" note="Newest first. Keys appear as a short hash, prompts and responses are never stored. First token is the time until the answer starts appearing.">
+    <Panel title="Recent requests" note="Newest example requests first. Prompts and responses are never stored. First token is the time until the answer starts appearing.">
       {rows === undefined ? (
         <Unavailable>{first.isError ? "Recent requests are unavailable right now." : "Loading requests."}</Unavailable>
       ) : rows.length === 0 ? (

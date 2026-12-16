@@ -82,7 +82,7 @@ Diablo's app shares the `monitor` network with Prometheus, so Diablo (or anyone 
 | `GET /health` | none | The process is up. The Dockerfile and Compose health checks use it. It checks nothing else |
 | `GET /ready` | none | 200 only when Redis and Postgres both answer, else 503 with `failed` |
 | `GET /v1/status` | none | `version` (the deployed commit's first 7 characters) and the providers with `healthy` and `last_seen` |
-| `GET /public/summary`, `/public/timeseries`, `/public/providers`, `/public/requests` | none | read-only numbers for the public dashboard, cached 20 s (10 s for requests); see [`docs/API.md`](API.md#public-no-auth) |
+| `GET /public/summary`, `/public/timeseries`, `/public/providers`, `/public/requests` | none | read-only numbers for the public example page (demo key only), cached 20 s (10 s for requests); see [`docs/API.md`](API.md#public-no-auth) |
 
 ### Running Prometheus and Grafana on a laptop
 

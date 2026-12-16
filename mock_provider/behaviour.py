@@ -17,6 +17,8 @@ class Behaviour(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     latency_ms: int = Field(0, ge=0)
+    # When set, each answer waits a random time between latency_ms and this.
+    latency_max_ms: int | None = Field(None, ge=0)
     tokens_per_second: float = Field(0, ge=0)
     error_rate: float = Field(0, ge=0, le=1)
     error_status: int = Field(500, ge=400, le=599)

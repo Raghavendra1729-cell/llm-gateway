@@ -2,6 +2,8 @@ import { NetworkError, errorFrom } from "./client";
 
 export type PublicRange = "24h" | "7d";
 
+export type ModelTokens = { model: string; prompt_tokens: number; completion_tokens: number };
+
 export type PublicSummary = {
   version: string;
   generated_at: string;
@@ -24,6 +26,7 @@ export type PublicSummary = {
     gateway_p95_ms: number | null;
     by_status: Record<string, number>;
     by_provider: Record<string, number>;
+    tokens_by_model: ModelTokens[];
   };
   refused: Partial<Record<string, number>>;
   refused_total: number;
@@ -34,6 +37,8 @@ export type TimePoint = {
   requests: number;
   errors: number;
   tokens: number;
+  prompt_tokens: number;
+  completion_tokens: number;
   p50_ms: number | null;
   p95_ms: number | null;
   refused: number;
@@ -103,12 +108,16 @@ export const getPublicProviders = (signal?: AbortSignal) => get<PublicProviders>
 export const getPublicRequests = (cursor?: number, signal?: AbortSignal) =>
   get<PublicRequestPage>("/public/requests", { limit: 25, cursor }, signal);
 
-export type DemoResult = { sent: number; ok: number; failed: number; statuses: Record<string, number>; p50_ms: number | null };
+export type DemoResult = { run_id: string; expires_in_s: number; sent: number; ok: number; failed: number; statuses: Record<string, number>; p50_ms: number | null };
 
-export async function runPublicDemo(): Promise<DemoResult> {
+export async function runPublicDemo(previousRunId?: string): Promise<DemoResult> {
   let response: Response;
   try {
-    response = await fetch("/public/demo", { method: "POST" });
+    response = await fetch("/public/demo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(previousRunId ? { previous_run_id: previousRunId } : {}),
+    });
   } catch {
     throw new NetworkError();
   }

@@ -1,5 +1,7 @@
 import asyncio
 import math
+import random
+import secrets
 import statistics
 import time
 from collections import Counter
@@ -10,11 +12,14 @@ from redis.asyncio import Redis
 
 from app.errors import GatewayError
 
-RUNS_PER_DAY = 30
-REQUESTS_PER_RUN = 10
-CONCURRENCY = 3
+RUNS_PER_DAY = 50
+REQUESTS_PER_RUN = 45
+CONCURRENCY = 5
 CALL_TIMEOUT_S = 20
 ADDRESS_WAIT_S = 60
+EXPIRES_IN_S = 1800
+ALIASES = ["demo-fast", "demo-chat"]
+VISITORS = ["ana", "ben", "chloe", "dev", "elif", "farid"]
 PROMPTS = [
     "Say hello in five words.",
     "Name one prime number above 100.",
@@ -64,16 +69,24 @@ async def take_run(redis: Redis, address: str) -> None:
         ) from exc
 
 
-async def run(client: httpx.AsyncClient, base_url: str, key: str, model: str) -> dict:
+def new_run_id() -> str:
+    return secrets.token_hex(8)
+
+
+def valid_run_id(value: str | None) -> bool:
+    return value is not None and len(value) == 16 and all(c in "0123456789abcdef" for c in value)
+
+
+async def run(client: httpx.AsyncClient, base_url: str, key: str, run_id: str) -> dict:
     gate = asyncio.Semaphore(CONCURRENCY)
 
-    async def one(i: int) -> tuple[str, int]:
+    async def one(n: int) -> tuple[str, int]:
         body = {
-            "model": model,
-            "messages": [{"role": "user", "content": PROMPTS[i % len(PROMPTS)]}],
-            "max_tokens": 16,
+            "model": random.choice(ALIASES),
+            "messages": [{"role": "user", "content": random.choice(PROMPTS)}],
+            "max_tokens": random.randint(16, 64),
             "stream": False,
-            "user": "demo",
+            "user": random.choice(VISITORS),
         }
         async with gate:
             started = time.monotonic()
@@ -81,7 +94,10 @@ async def run(client: httpx.AsyncClient, base_url: str, key: str, model: str) ->
                 r = await client.post(
                     f"{base_url}/v1/chat/completions",
                     json=body,
-                    headers={"Authorization": f"Bearer {key}"},
+                    headers={
+                        "Authorization": f"Bearer {key}",
+                        "X-Request-Id": f"demo-{run_id}-{n}",
+                    },
                     timeout=CALL_TIMEOUT_S,
                 )
                 code = str(r.status_code)
@@ -89,13 +105,15 @@ async def run(client: httpx.AsyncClient, base_url: str, key: str, model: str) ->
                 code = "error"
             return code, int((time.monotonic() - started) * 1000)
 
-    results = await asyncio.gather(*(one(i) for i in range(REQUESTS_PER_RUN)))
+    results = await asyncio.gather(*(one(n) for n in range(REQUESTS_PER_RUN)))
     statuses = Counter(code for code, _ in results)
     good = [ms for code, ms in results if code == "200"]
     return {
+        "run_id": run_id,
         "sent": REQUESTS_PER_RUN,
         "ok": len(good),
         "failed": REQUESTS_PER_RUN - len(good),
         "statuses": dict(statuses),
         "p50_ms": int(statistics.median(good)) if good else None,
+        "expires_in_s": EXPIRES_IN_S,
     }

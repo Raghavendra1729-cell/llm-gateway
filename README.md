@@ -138,21 +138,20 @@ The overview at 390 pixels wide.
 
 ## Public dashboard
 
-Anyone can open the site's root (the bare domain redirects to `/dashboard/`) and look without logging in. It shows all-time and last-24-hour totals, success rate, latency percentiles (total, time to first token, time the gateway adds), traffic over the last 24 hours or 7 days, each provider with its state, breaker and recent events, failovers, refused requests by reason, and a list of recent requests. It can only read. Changing a key or switching a provider still needs the admin key.
-
-The page reads four open endpoints under `/public`, all GET and all read-only: `/public/summary`, `/public/timeseries?range=24h|7d`, `/public/providers` and `/public/requests?limit=&cursor=`. [`docs/API.md`](docs/API.md#public-no-auth) has the fields.
+The site's root (the bare domain redirects to `/dashboard/`) is a working example anyone can open without logging in. It starts empty, with a button that sends 45 test requests through the real gateway path (key check, limits, routing, failover, usage rows, metrics). A simulated provider answers them, so the page then fills with totals, success rate, latency percentiles, tokens by model, traffic over 24 hours or 7 days, the two simulated providers and their events, refused requests and a request list. It only reads. My real traffic, Diablo's, is visible only on the admin pages behind the admin key. The page reads `GET /public/summary`, `/public/timeseries?range=24h|7d`, `/public/providers` and `/public/requests?limit=&cursor=`, and the button calls `POST /public/demo`; [`docs/API.md`](docs/API.md#public-no-auth) has the fields.
 
 Why it looks like this:
 
-- **Nothing sensitive is stored, so nothing can leak.** The gateway never saves prompts or answers, only counts and timings, so there is no text to hide in the first place.
-- **Keys show as a short hash.** A request row says `key-` plus 6 characters of a hash of the key id, which lets you see that two requests came from the same key without learning its name, id or prefix.
-- **No `detail` column.** Provider events show the event name and time only, because `detail` can hold the upstream's error text.
-- **No IP addresses and no request ids.** The client request id is chosen by the caller, so I leave it out too.
-- **Answers are cached in memory for 20 seconds (10 for the request list).** The VM has 2 CPUs and the page is open to everyone, so many visitors share one query per endpoint instead of each running their own.
-- **The request list goes back 500 rows and no further.** A reader cannot page through the whole table. The 7 day chart is the longest range.
-- **No new index.** I checked the queries with `EXPLAIN` on 300,000 generated rows in a scratch database. The last-24-hours and 7-day queries use the existing `usage_records_created` index (3 ms and 42 ms), and the paged list uses the primary key. The all-time count scans the table (about 20 ms at that size), which is fine once every 20 seconds.
-- **A demo button sends 10 real requests.** `POST /public/demo` sends 10 short chat requests through the normal path, 3 at a time, so a visitor can watch traffic appear. They spend real provider tokens, so they use their own gateway key (named `demo`, set as `DEMO_KEY`) with a small daily token budget. Each address gets one run a minute and the whole site 30 runs a day, counted in Redis, and the endpoint refuses to run when Redis cannot be read. Without `DEMO_KEY` it answers 503 `demo_disabled`. The request list shows these rows as `demo`.
-- **Postgres down gives a 503.** The public endpoints answer 503 `stats_unavailable` instead of showing old or made-up numbers.
+- **Only example data.** Every public number comes from the gateway key in `DEMO_KEY` (found by its hash), so a visitor cannot see real prompts, tokens or keys. Without that key every number is zero.
+- **Simulated provider, zero real tokens.** The demo key uses the aliases `demo-fast` and `demo-chat`, which go to `sim-a` and `sim-b`: the test mock mounted inside the gateway at `/sim`, with 150 to 900 ms of latency and about 8 % failures so errors and failover appear. `/sim` answers only callers on the same machine and gives everyone else 404.
+- **Nothing is seeded by itself.** Loading the page does not start a run, because every crawler or passer-by would otherwise spend a run and a slot of the daily cap.
+- **Each run replaces the last.** The page sends the previous `run_id` with the next press, and that run's rows (and only the demo key's rows) are deleted. Anything older than 30 minutes is deleted too, at most once a minute, when the summary loads or a run starts, so there is no background job.
+- **Demo limits.** One run per address per minute and 50 runs a day, both counted in Redis, and the button refuses to run when Redis cannot be read. Without `DEMO_KEY` it answers 503 `demo_disabled`.
+- **Nothing sensitive is stored.** The gateway never saves prompts or answers, only counts and timings. Rows show the key as `demo`; there are no IP addresses, no request ids (the client request id is chosen by the caller) and no provider event `detail`, which can hold upstream error text.
+- **Answers are cached in memory for 20 seconds (10 for the request list).** The VM has 2 CPUs and the page is open to everyone, so many visitors share one query per endpoint.
+- **The request list goes back 500 rows and no further**, and the longest chart range is 7 days, so no reader can walk the whole table.
+- **No new index.** Every public query filters on the demo key, and the existing indexes cover that: on my local copy with 260,000 rows, the all-time count used `usage_records_key_created` (0.9 ms) and the 24-hour query used `usage_records_created` (0.1 ms), checked with `EXPLAIN ANALYZE`. The paged list uses the primary key.
+- **Postgres down gives a 503** (`stats_unavailable`) instead of old or made-up numbers.
 
 ## Use it
 
