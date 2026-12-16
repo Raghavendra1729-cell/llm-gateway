@@ -19,7 +19,7 @@ Body: the OpenAI chat completions format. `model` is an alias (`small`, `main`, 
 
 | Field | Rule |
 |---|---|
-| `max_tokens`, `max_completion_tokens` | 1 to `MAX_TOKENS_CAP` (8192). The larger one is reserved. When both are missing the gateway reserves `DEFAULT_MAX_TOKENS` (512) and also sends it upstream as `max_tokens` |
+| `max_tokens`, `max_completion_tokens` | 1 to `MAX_TOKENS_CAP` (8192). The larger one is reserved. When both are missing the gateway reserves `DEFAULT_MAX_TOKENS` (1024) and also sends it upstream as `max_tokens` |
 | `n` | 1 to 8; multiplies the reservation |
 | `user` | optional; turns on the per-user limit when the key has one. Diablo sends a hashed visitor id |
 | `stream_options` | object; the gateway adds `include_usage: true` for streams |

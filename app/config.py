@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     api_docs: bool = False
     providers_file: str = "providers.yaml"
     max_body_bytes: int = 1_000_000
-    default_max_tokens: int = 512
+    default_max_tokens: int = 1024
     max_tokens_cap: int = 8192
     max_tries: int = 3
     stream_max_seconds: int = 300
