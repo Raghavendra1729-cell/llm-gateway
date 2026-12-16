@@ -78,11 +78,23 @@ clone_repo() {
   fi
 }
 
+# The networks shared with Diablo: edge (Caddy and Diablo) and monitor (Prometheus and Diablo). The
+# docker group does not apply to this shell yet when it was just added, so fall back to sudo.
+create_shared_networks() {
+  local d=docker net
+  docker info >/dev/null 2>&1 || d="sudo docker"
+  for net in edge monitor; do
+    $d network inspect "$net" >/dev/null 2>&1 || $d network create "$net" >/dev/null
+    echo "docker network $net is there"
+  done
+}
+
 install_docker
 add_to_docker_group
 open_web_ports
 make_swap
 clone_repo
+create_shared_networks
 
 cat <<MSG
 

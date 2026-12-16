@@ -130,6 +130,12 @@ recreate_caddy_if_changed() {
   fi
 }
 
+# $1 is the name from .env (may be empty), $2 the default.
+ensure_network() {
+  local name=${1:-$2}
+  docker network inspect "$name" >/dev/null 2>&1 || docker network create "$name" >/dev/null
+}
+
 prepare_monitoring() {
   # Prometheus reads the metrics token from a file, not from .env.
   umask 077
@@ -179,9 +185,14 @@ main() {
   command -v docker >/dev/null || die "docker is not installed"
   git diff --quiet HEAD || die "tracked files have local changes, commit or discard them first"
 
+  # Shared with Diablo on this VM; the compose files expect both networks to exist already.
+  # edge: Caddy and Diablo. monitor: Prometheus and Diablo.
+  ensure_network "$(env_get EDGE_NETWORK)" edge
+  ensure_network "$(env_get MONITOR_NETWORK)" monitor
+
   FILES=("${BASE_FILES[@]}")
   if [ -n "$(env_get GRAFANA_ADMIN_PASSWORD)" ]; then
-    FILES+=(-f docker-compose.monitoring.yml)
+    FILES+=(-f docker-compose.monitoring.yml -f docker-compose.monitoring.prod.yml)
     say "monitoring: on (GRAFANA_ADMIN_PASSWORD is set)"
   else
     say "monitoring: off"

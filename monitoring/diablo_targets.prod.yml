@@ -1,0 +1,2 @@
+# Diablo's container on the monitor network, shared only with Diablo and Prometheus (docker-compose.monitoring.prod.yml mounts this one).
+- targets: ["diablo:8200"]

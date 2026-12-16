@@ -1,0 +1,2 @@
+# Diablo running on the host at port 8200 (local setup).
+- targets: ["host.docker.internal:8200"]

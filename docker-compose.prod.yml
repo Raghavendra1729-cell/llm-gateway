@@ -2,6 +2,11 @@
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 # Both passwords and SITE_ADDRESS must be in .env. Only Caddy publishes ports (80 and 443, or
 # CADDY_HTTP_PORT and CADDY_HTTPS_PORT), and the mocks only start with --profile mocks.
+# Other apps on this VM (Diablo) share Caddy: only Caddy joins the external Docker network `edge`
+# (EDGE_NETWORK changes its name; scripts/deploy.sh and vm-setup.sh create it), and Caddy reads extra
+# site blocks from CADDY_SITES_DIR (default ./caddy-sites, files ending in .caddy). The gateway itself
+# is NOT on `edge`: Diablo reaches it through Caddy's internal listener caddy:8081, so the gateway
+# only ever sees Caddy's address and the X-Forwarded-For that Caddy writes.
 # The gateway image is tagged gateway-local:${GATEWAY_TAG}; scripts/deploy.sh sets the tag to the
 # commit, so the previous image stays on the host for a rollback.
 x-logging: &logging
@@ -53,10 +58,17 @@ services:
       - "${CADDY_HTTPS_PORT:-443}:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${CADDY_SITES_DIR:-./caddy-sites}:/etc/caddy/sites:ro
       - caddydata:/data
       - caddyconfig:/config
+    networks: [default, edge]
     depends_on: [gateway]
     logging: *logging
+
+networks:
+  edge:
+    name: ${EDGE_NETWORK:-edge}
+    external: true
 
 volumes:
   caddydata:

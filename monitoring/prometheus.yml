@@ -24,13 +24,14 @@ scrape_configs:
     static_configs:
       - targets: ["host.docker.internal:8000"]
 
-  # Optional: Diablo on host port 8200. Its /metrics needs an admin key and answers 404 without
-  # one. Put the key in monitoring/diablo_token (no newline) once Diablo accepts it as a bearer
-  # token; until then this target stays down.
+  # Optional: Diablo. Its /metrics needs its admin key and answers 404 without one, so the key goes in
+  # monitoring/diablo_token (no newline). The target comes from diablo_targets.yml: the host at port
+  # 8200 locally, the container diablo:8200 on the VM (docker-compose.monitoring.prod.yml swaps the
+  # file). Down when Diablo is not running; nothing else depends on it.
   - job_name: diablo
     metrics_path: /metrics
     authorization:
       type: Bearer
       credentials_file: /etc/prometheus/diablo_token
-    static_configs:
-      - targets: ["host.docker.internal:8200"]
+    file_sd_configs:
+      - files: [/etc/prometheus/diablo_targets.yml]

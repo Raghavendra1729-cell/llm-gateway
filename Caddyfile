@@ -4,3 +4,19 @@
 
 	reverse_proxy gateway:8100
 }
+
+# Site blocks for other apps on this VM, one file each (Diablo writes diablo.caddy here).
+# An empty folder is fine.
+import /etc/caddy/sites/*.caddy
+
+# Internal listener for other containers on the edge network (Diablo calls http://caddy:8081/v1).
+# No host port is published for it. Caddy sets X-Forwarded-For to the address it saw, so the gateway's
+# limiter sees the caller's own address and not a header the caller made up.
+http://:8081 {
+	@metrics path /metrics /metrics/*
+	respond @metrics 404
+
+	reverse_proxy gateway:8100 {
+		flush_interval -1
+	}
+}
