@@ -1,0 +1,2 @@
+# Sasta Ollama running on the host at port 8000 (local setup).
+- targets: ["host.docker.internal:8000"]

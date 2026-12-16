@@ -139,8 +139,26 @@ ensure_network() {
 prepare_monitoring() {
   # Prometheus reads the metrics token from a file, not from .env.
   umask 077
+  rm -f monitoring/metrics_token
   { grep '^METRICS_TOKEN=' .env || true; } | cut -d= -f2- | tr -d '\n' >monitoring/metrics_token
-  touch monitoring/diablo_token
+  [ -e monitoring/diablo_token ] || touch monitoring/diablo_token
+  hand_tokens_to_prometheus
+}
+
+# The Prometheus image runs as the user nobody (65534), which cannot read a mode 600 file that belongs
+# to us. So the two token files change owner to 65534 and stay mode 600: nobody else can read them.
+# Needs sudo without a password, which the Oracle Ubuntu image gives the ubuntu user.
+hand_tokens_to_prometheus() {
+  sudo -n chown 65534:65534 monitoring/metrics_token monitoring/diablo_token 2>/dev/null ||
+    say "WARN could not change the owner of the token files (needs sudo without a password), Prometheus may not be able to read them"
+}
+
+# Prometheus mounts the token files one by one, so it keeps reading the old copy when a file was
+# replaced. Restarting it is quick and its data stays in the promdata volume.
+restart_prometheus() {
+  if [ -n "$(compose ps -q prometheus 2>/dev/null)" ]; then
+    compose restart prometheus >/dev/null && say "restarted prometheus so it reads the token files"
+  fi
 }
 
 start_new() {
@@ -225,6 +243,7 @@ main() {
   if [ -n "$(env_get GRAFANA_ADMIN_PASSWORD)" ]; then prepare_monitoring; fi
 
   if start_new; then
+    if [ -n "$(env_get GRAFANA_ADMIN_PASSWORD)" ]; then restart_prometheus || say "WARN prometheus did not restart"; fi
     say "deployed gateway-local:$tag"
     return 0
   fi

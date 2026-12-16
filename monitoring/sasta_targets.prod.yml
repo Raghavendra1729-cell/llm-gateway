@@ -1,0 +1,2 @@
+# On the VM Sasta Ollama does not run, so there is nothing to scrape (docker-compose.monitoring.prod.yml mounts this one).
+[]

@@ -1,12 +1,14 @@
 # On the VM, scripts/deploy.sh adds this after docker-compose.monitoring.yml. Prometheus joins the
 # external network `monitor`, which only Prometheus and Diablo's app are on (MONITOR_NETWORK renames
 # it; deploy.sh creates it). It can then scrape Diablo as diablo:8200. Prometheus has no login, so it
-# is deliberately not on `edge`. The diablo job reads that target from monitoring/diablo_targets.prod.yml.
+# is deliberately not on `edge`. The diablo job reads that target from monitoring/diablo_targets.prod.yml,
+# and the sasta job gets an empty list (monitoring/sasta_targets.prod.yml) because Sasta does not run here.
 services:
   prometheus:
     networks: [default, monitor]
     volumes:
       - ./monitoring/diablo_targets.prod.yml:/etc/prometheus/diablo_targets.yml:ro
+      - ./monitoring/sasta_targets.prod.yml:/etc/prometheus/sasta_targets.yml:ro
 
 networks:
   monitor:

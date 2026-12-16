@@ -17,12 +17,13 @@ scrape_configs:
     static_configs:
       - targets: ["gateway:8100"]
 
-  # Optional: Sasta Ollama, when it runs on the same machine (host port 8000).
-  # Down when it is not running; nothing else depends on it.
+  # Optional: Sasta Ollama, when it runs on the same machine (host port 8000). The target comes from
+  # sasta_targets.yml; docker-compose.monitoring.prod.yml swaps in an empty list on the VM, where
+  # Sasta does not run. Down when it is not running; nothing else depends on it.
   - job_name: sasta
     metrics_path: /metrics
-    static_configs:
-      - targets: ["host.docker.internal:8000"]
+    file_sd_configs:
+      - files: [/etc/prometheus/sasta_targets.yml]
 
   # Optional: Diablo. Its /metrics needs its admin key and answers 404 without one, so the key goes in
   # monitoring/diablo_token (no newline). The target comes from diablo_targets.yml: the host at port
