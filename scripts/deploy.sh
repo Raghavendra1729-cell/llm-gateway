@@ -94,8 +94,23 @@ proxy_expect() {
   return 1
 }
 
+# Behind Caddy the login limiter needs the forwarded address, or all visitors share one bucket.
+check_forwarded_header() {
+  local line
+  line=$(compose logs gateway 2>/dev/null | { grep 'admin API on' || true; } | tail -n1)
+  if [ -z "$line" ]; then
+    say "skip trust_x_forwarded_for check: no 'admin API on' line (ADMIN_KEY too short?)"
+  elif [[ "$line" == *'"trust_x_forwarded_for": true'* ]]; then
+    say "ok  trust_x_forwarded_for is true"
+  else
+    say "FAIL trust_x_forwarded_for is not true"
+    return 1
+  fi
+}
+
 smoke_test() {
   gateway_ok /health || return 1
+  check_forwarded_header || return 1
   gateway_ok /ready || return 1
   gateway_ok /v1/status || return 1
   if [ "$CHECK_PROXY" = 1 ]; then

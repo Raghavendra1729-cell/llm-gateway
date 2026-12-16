@@ -33,6 +33,9 @@ services:
 
   gateway:
     image: gateway-local:${GATEWAY_TAG:-local}
+    environment:
+      # Caddy is always in front here, so this beats whatever .env says.
+      TRUST_X_FORWARDED_FOR: "true"
     ports: !reset []
     extra_hosts: !reset []
     depends_on: !override
