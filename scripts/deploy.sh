@@ -255,6 +255,12 @@ pull_image() {
   esac
 }
 
+# The GIT_SHA the image was built with (the Dockerfile bakes it in as an env var). A digest on its own
+# does not say which commit it was built from, so a pulled image has to carry the commit being deployed.
+image_version() {
+  docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | sed -n 's/^GIT_SHA=//p' | head -n1
+}
+
 # For a rollback: the image is probably on the host still, so use that and only pull when it is not.
 have_image() {
   docker image inspect "$1" >/dev/null 2>&1 || pull_image "$1"
@@ -414,6 +420,12 @@ main() {
   # Nothing running has been touched up to here, so a failed pull leaves production as it was.
   say "pulling $TARGET_REF"
   pull_image "$TARGET_REF" || refuse "could not get image $TARGET_REF"
+  case "$TARGET_REF" in
+    ghcr.io/*)
+      built_from=$(image_version "$TARGET_REF")
+      [ "$built_from" = "${TARGET:0:7}" ] || refuse "image $TARGET_REF was built from '${built_from:-unknown}', not ${TARGET:0:7}"
+      ;;
+  esac
 
   ensure_network "$(env_get EDGE_NETWORK)" edge
   ensure_network "$(env_get MONITOR_NETWORK)" monitor
