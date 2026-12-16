@@ -1,0 +1,36 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  # The token file is empty when METRICS_TOKEN is empty (local default); the gateway then
+  # ignores the header.
+  - job_name: gateway
+    metrics_path: /metrics
+    scrape_interval: 15s
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/metrics_token
+    static_configs:
+      - targets: ["gateway:8100"]
+
+  # Optional: Sasta Ollama, when it runs on the same machine (host port 8000).
+  # Down when it is not running; nothing else depends on it.
+  - job_name: sasta
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8000"]
+
+  # Optional: Diablo on host port 8200. Its /metrics needs an admin key and answers 404 without
+  # one. Put the key in monitoring/diablo_token (no newline) once Diablo accepts it as a bearer
+  # token; until then this target stays down.
+  - job_name: diablo
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/diablo_token
+    static_configs:
+      - targets: ["host.docker.internal:8200"]

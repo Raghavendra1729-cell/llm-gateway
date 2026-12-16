@@ -1,0 +1,45 @@
+groups:
+  - name: gateway
+    rules:
+      - alert: GatewayDown
+        expr: up{job="gateway"} == 0
+        for: 1m
+        annotations:
+          summary: Prometheus cannot scrape the gateway (down, wrong token, or network).
+
+      - alert: ProviderDown
+        expr: gateway_provider_up == 0
+        for: 2m
+        annotations:
+          summary: "{{ $labels.provider }} is not taking traffic. Aliases that need it fail over or return 503."
+
+      - alert: BreakerOpen
+        expr: gateway_breaker_open == 1
+        for: 1m
+        annotations:
+          summary: "Breaker open for {{ $labels.provider }}: repeated errors, requests skip it."
+
+      - alert: ErrorRate
+        expr: |
+          sum(rate(gateway_requests_total{status!~"ok|client_cancelled"}[5m]))
+            / sum(rate(gateway_requests_total[5m])) > 0.05
+        for: 5m
+        annotations:
+          summary: More than 5% of finished requests ended in an error status.
+
+      - alert: RefusalRate
+        expr: sum(rate(gateway_refused_total[5m])) > 1
+        for: 10m
+        annotations:
+          summary: Callers are being refused (limits, budget, limiter or usage backlog); a client may be misbehaving or a limit is too low.
+
+      - alert: RedisErrors
+        expr: rate(gateway_redis_errors_total[5m]) > 0
+        for: 2m
+        annotations:
+          summary: Redis calls are failing. Limits run in fallback mode or requests get 503 limiter_unavailable.
+      - alert: UsageBacklog
+        expr: gateway_usage_rows_unwritten > 0.8 * 1000
+        for: 2m
+        annotations:
+          summary: Usage rows are not reaching Postgres. Near USAGE_BUFFER_MAX (1000 by default) new requests get 503 usage_backlog_full. Change 1000 if USAGE_BUFFER_MAX changes.
