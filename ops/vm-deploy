@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# The forced command for the deploy keys on the VM. Installed as /usr/local/bin/vm-deploy and used by
+# both apps. The app is fixed by the key in authorized_keys, never by what the client sends:
+#   restrict,command="/usr/local/bin/vm-deploy gateway" ssh-ed25519 AAAA... gh-deploy-gateway
+# The client can only ask for one of these (SSH_ORIGINAL_COMMAND):
+#   deploy <40-hex sha> <image ref>   check out the sha and run that commit's scripts/deploy.sh
+#   rollback                          go back to the previous= entry of the state file
+#   status                            print the state file and the running containers
+# Anything else exits 2. Exit 3 means a precondition failed (sha not on origin/main, dirty tree, ...).
+# deploy.sh passes its own exit codes through (0 ok, 1 rolled back, 2 rollback failed, 3 refused).
+# Test only: VM_DEPLOY_ROOT (default /srv), IMAGE_PREFIX (default ghcr.io/raghavendra1729-cell/),
+# STATE_DIR (default /srv/deploy).
+set -euo pipefail
+
+ROOT="${VM_DEPLOY_ROOT:-/srv}"
+IMAGE_PREFIX="${IMAGE_PREFIX:-ghcr.io/raghavendra1729-cell/}"
+STATE_DIR="${STATE_DIR:-/srv/deploy}"
+
+bad() {
+  printf 'vm-deploy: %s\n' "$*" >&2
+  exit 2
+}
+
+refused() {
+  printf 'vm-deploy: %s\n' "$*" >&2
+  exit 3
+}
+
+[ "$#" -eq 1 ] || bad "usage: vm-deploy <gateway|diablo> (the command comes in SSH_ORIGINAL_COMMAND)"
+APP=$1
+case "$APP" in
+  gateway) IMAGE_NAME=llm-gateway ;;
+  diablo) IMAGE_NAME=diablo ;;
+  *) bad "unknown app" ;;
+esac
+APP_DIR="$ROOT/$APP"
+
+command_line="${SSH_ORIGINAL_COMMAND:-}"
+case "$command_line" in
+  *[!A-Za-z0-9\ .:@/_-]*) bad "unexpected characters in the command" ;;
+esac
+read -r -a words <<<"$command_line" || true
+
+action="${words[0]:-}"
+case "$action" in
+  deploy)
+    [ "${#words[@]}" -eq 3 ] || bad "usage: deploy <40 hex sha> <image ref>"
+    sha=${words[1]}
+    ref=${words[2]}
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || bad "the sha must be 40 lowercase hex characters"
+    [[ "$ref" == "$IMAGE_PREFIX"* ]] || bad "the image must come from $IMAGE_PREFIX"
+    rest=${ref#"$IMAGE_PREFIX"}
+    [[ "$rest" =~ ^"$IMAGE_NAME"(@sha256:[0-9a-f]{64}|:sha-[0-9a-f]{40})$ ]] || bad "the image must be $IMAGE_NAME by digest or by sha- tag"
+    if [[ "$rest" == *":sha-"* ]] && [ "${rest##*:sha-}" != "$sha" ]; then
+      bad "the sha- tag does not match the sha"
+    fi
+    ;;
+  rollback | status)
+    [ "${#words[@]}" -eq 1 ] || bad "$action takes no arguments"
+    ;;
+  *) bad "allowed: deploy <sha> <image>, rollback, status" ;;
+esac
+
+state_file="$STATE_DIR/$APP.state"
+
+if [ "$action" = status ]; then
+  echo "state ($state_file):"
+  if [ -f "$state_file" ]; then cat "$state_file"; else echo "  none yet"; fi
+  echo
+  docker ps --filter "label=com.docker.compose.project=$APP" --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
+  exit 0
+fi
+
+[ -d "$APP_DIR/.git" ] || refused "$APP_DIR is not a git clone"
+cd "$APP_DIR"
+
+# One deploy or rollback per app at a time. The fd stays open through exec, so the lock is held until
+# deploy.sh ends. deploy.sh takes the host-wide lock itself, always after this one.
+mkdir -p "$STATE_DIR" || refused "cannot create $STATE_DIR"
+exec 8>"$STATE_DIR/$APP.dispatch.lock"
+flock -w 900 8 || refused "another deploy or rollback of $APP is running"
+
+[ -z "$(git status --porcelain --untracked-files=no)" ] || refused "the working tree in $APP_DIR has local changes"
+
+if [ "$action" = deploy ]; then
+  git fetch --quiet origin || refused "git fetch failed"
+  git cat-file -e "$sha^{commit}" 2>/dev/null || refused "$sha is not a commit on origin"
+  git merge-base --is-ancestor "$sha" origin/main || refused "$sha is not on origin/main"
+  git checkout --quiet --detach "$sha"
+  # The checkout above is the new commit, so this is the new deploy.sh.
+  exec scripts/deploy.sh "$sha" --image "$ref"
+fi
+
+# rollback
+[ -f "$state_file" ] || refused "no state file, nothing to roll back to"
+previous=$({ grep -E '^previous=' "$state_file" || true; } | tail -n1)
+[ -n "$previous" ] || refused "the state file has no previous= line"
+read -r sha ref <<<"${previous#previous=}"
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || refused "previous sha in the state file is not a sha"
+[[ "$ref" =~ ^[A-Za-z0-9._/:@-]+$ ]] || refused "previous image in the state file is not a usable reference"
+
+here=$(git rev-parse HEAD)
+git cat-file -e "$sha^{commit}" 2>/dev/null || refused "previous commit $sha is not in this clone"
+git checkout --quiet --detach "$sha"
+if ! grep -q -- '--allow-older' scripts/deploy.sh; then
+  # That commit is from before deploy.sh took --image: use the script that is on the host now. It checks
+  # out the sha itself.
+  git checkout --quiet --detach "$here"
+fi
+exec scripts/deploy.sh "$sha" --image "$ref" --allow-older
