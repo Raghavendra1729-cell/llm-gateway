@@ -21,6 +21,8 @@ CMD ["uvicorn", "mock_provider.app:create_mock_app", "--factory", "--host", "0.0
 
 FROM base AS gateway
 COPY app ./app
+# The simulated provider behind /sim (the public demo) is the same code as the mock.
+COPY mock_provider ./mock_provider
 COPY scripts ./scripts
 COPY providers.yaml providers.prod.yaml ./
 COPY --from=dashboard /ui/dist ./admin-ui/dist
