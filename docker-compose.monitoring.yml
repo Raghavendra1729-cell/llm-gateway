@@ -1,7 +1,7 @@
 # Prometheus and Grafana on the same Compose network as the gateway:
 #   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana
 # In production add the prod file too. Both ports are published on 127.0.0.1 only; do not
-# change that. Before the first start: create monitoring/metrics_token (see docs/DEPLOY.md).
+# change that. Before the first start: create monitoring/metrics_token (see docs/OPERATIONS.md, "Running Prometheus and Grafana on a laptop").
 services:
   prometheus:
     image: prom/prometheus:v2.55.1

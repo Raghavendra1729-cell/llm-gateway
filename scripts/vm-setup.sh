@@ -113,7 +113,7 @@ cat <<MSG
 
 Done. Still to do by hand:
   1. cp $APP_DIR/.env.example $APP_DIR/.env, fill it in, chmod 600 $APP_DIR/.env
-     (docs/DEPLOY.md lists the values the prod setup needs). Also add the COMPOSE_FILE line from
+     (the Settings table in docs/DEPLOYMENT.md lists the values the prod setup needs). Also add the COMPOSE_FILE line from
      .env.example, so a plain "docker compose" in $APP_DIR uses the prod files and not the dev stack.
   2. In the Oracle console, allow ingress on 80 and 443 in the subnet security list
   3. Install the deploy command (a root-owned copy, so the deploy keys cannot change what they run):
