@@ -253,9 +253,6 @@ pull_image() {
   case "$ref" in
     ghcr.io/*)
       docker pull --quiet "$ref" >/dev/null || return 1
-      # An image pulled by digest has no tag, and "docker image prune" would remove it once it stops
-      # running. The sha- tag keeps it on the host as a rollback target.
-      if [[ "$ref" == *@sha256:* ]] && [ -n "${2:-}" ]; then docker tag "$ref" "$REPO:sha-$2"; fi
       ;;
     *) docker image inspect "$ref" >/dev/null 2>&1 ;;
   esac
@@ -336,6 +333,11 @@ roll_back() {
   say "rolling back to $CUR_REF"
   if [ -n "$CUR_SHA" ]; then git checkout --quiet --detach "$CUR_SHA" || return 1; fi
   have_image "$CUR_REF" || return 1
+  # A local ghcr.io image must still be the commit it claims to be; if not, get it from the registry again.
+  if [[ "$CUR_REF" == ghcr.io/* ]] && [ -n "$CUR_SHA" ] && [ "$(image_version "$CUR_REF")" != "${CUR_SHA:0:7}" ]; then
+    pull_image "$CUR_REF" || return 1
+    [ "$(image_version "$CUR_REF")" = "${CUR_SHA:0:7}" ] || { say "$CUR_REF was not built from ${CUR_SHA:0:7}"; return 1; }
+  fi
   export GATEWAY_IMAGE=$CUR_REF
   # Trees from before the registry used gateway-local:${GATEWAY_TAG}.
   export GATEWAY_TAG=${CUR_REF##*:}
@@ -433,11 +435,14 @@ main() {
 
   # Nothing running has been touched up to here, so a failed pull leaves production as it was.
   say "pulling $TARGET_REF"
-  pull_image "$TARGET_REF" "$TARGET" || refuse "could not get image $TARGET_REF"
+  pull_image "$TARGET_REF" || refuse "could not get image $TARGET_REF"
   case "$TARGET_REF" in
     ghcr.io/*)
       built_from=$(image_version "$TARGET_REF")
       [ "$built_from" = "${TARGET:0:7}" ] || refuse "image $TARGET_REF was built from '${built_from:-unknown}', not ${TARGET:0:7}"
+      # Only now that the image is known to be this commit: an image pulled by digest has no tag, and
+      # "docker image prune" would remove it once it stops running. The sha- tag keeps it as a rollback target.
+      if [[ "$TARGET_REF" == *@sha256:* ]]; then docker tag "$TARGET_REF" "$REPO:sha-$TARGET"; fi
       ;;
   esac
 
