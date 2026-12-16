@@ -43,3 +43,6 @@ aliases:
   demo-chat:
     - {provider: sim-b, model: sim-large}
     - {provider: sim-a, model: sim-large}
+  demo-long:
+    - {provider: sim-a, model: sim-xl}
+    - {provider: sim-b, model: sim-xl}

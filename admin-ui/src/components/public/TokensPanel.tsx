@@ -26,13 +26,13 @@ export function TokensPanel({ summary, series }: { summary: PublicSummary | unde
     .slice(0, 6);
   const top = models[0] ? models[0].prompt_tokens + models[0].completion_tokens : 0;
   return (
-    <Panel title="Tokens" note="Tokens are units of text. The AI reads some (the prompt) and writes some (the completion).">
+    <Panel title="Tokens" note="Tokens are units of text: the prompt is read, the completion is written.">
       {w === undefined ? (
         <Unavailable />
       ) : (
         <div className="divide-y divide-rule">
           <div className="grid divide-y divide-rule md:grid-cols-2 md:divide-x md:divide-y-0">
-            <Block title="Last 24 hours" help="Everything the AI read and wrote for these requests.">
+            <Block title="Last 24 hours" help="Everything read and written.">
               <p className="text-fig font-semibold">{formatNumber(total)}</p>
               <div aria-hidden className="mt-2 flex h-2 overflow-hidden rounded-full bg-off-soft">
                 <div className="bg-accent" style={{ width: `${total > 0 ? (w.prompt_tokens / total) * 100 : 0}%` }} />
@@ -42,7 +42,7 @@ export function TokensPanel({ summary, series }: { summary: PublicSummary | unde
                 {formatNumber(w.prompt_tokens)} read (prompt), {formatNumber(w.completion_tokens)} written (completion)
               </p>
             </Block>
-            <Block title="By model" help="Which AI model used the most tokens.">
+            <Block title="By model" help="Which model used the most.">
               {models.length === 0 ? (
                 <p className="text-sm text-ink-3">No token usage yet.</p>
               ) : (
@@ -66,7 +66,7 @@ export function TokensPanel({ summary, series }: { summary: PublicSummary | unde
               )}
             </Block>
           </div>
-          <Block title="Over time" help="Tokens used in each time slot, split into read and written.">
+          <Block title="Over time" help="Read vs written in each time slot.">
             <div className="mb-2"><Legend items={legend} /></div>
             {series ? <TokensChart points={series.points} bucket={series.bucket} /> : <Unavailable />}
           </Block>

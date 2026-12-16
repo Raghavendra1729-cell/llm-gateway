@@ -1,11 +1,11 @@
-import { useCallback, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import type { PublicRange } from "../api/public";
 import { useAdminKeyState } from "../auth/AdminKeyContext";
 import { LiveIndicator } from "../components/LiveIndicator";
 import { Legend, LatencyChart, TrafficChart } from "../components/public/Charts";
 import { DemoButton } from "../components/public/DemoButton";
-import { HowBuiltPanel } from "../components/public/HowBuiltPanel";
 import { KpiStrip } from "../components/public/KpiStrip";
 import { Panel, Unavailable } from "../components/public/Panel";
 import { EventsPanel, ProviderPanel } from "../components/public/ProviderPanel";
@@ -13,7 +13,16 @@ import { Tour, markTourDone, tourDone } from "../components/public/Tour";
 import { TokensPanel } from "../components/public/TokensPanel";
 import { RefusalsPanel } from "../components/public/RefusalsPanel";
 import { RequestsPanel } from "../components/public/RequestsPanel";
-import { PUBLIC_POLL_MS, usePublicProviders, usePublicSummary, usePublicTimeseries } from "../hooks/usePublic";
+import {
+  PUBLIC_POLL_MS,
+  useDemoProgress,
+  usePublicProviders,
+  usePublicSummary,
+  usePublicTimeseries,
+} from "../hooks/usePublic";
+
+// After a run ends, keep polling fast this long so the last rows are written and shown.
+const SETTLE_MS = 3_000;
 
 const DIABLO = "https://diablo-raghav.duckdns.org";
 const REPO = "https://github.com/Raghavendra1729-cell/llm-gateway";
@@ -53,9 +62,27 @@ export function PublicDashboard() {
     markTourDone();
     setTourOpen(false);
   }, []);
-  const summary = usePublicSummary();
-  const series = usePublicTimeseries(range);
-  const providers = usePublicProviders();
+  const client = useQueryClient();
+  const [run, setRun] = useState<string | null>(null);
+  const [fast, setFast] = useState(false);
+  const progress = useDemoProgress(run).data;
+  const finished = progress?.finished === true;
+  useEffect(() => {
+    if (!finished) return;
+    const timer = setTimeout(() => {
+      void client.invalidateQueries({ queryKey: ["public"] });
+      setFast(false);
+    }, SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [finished, client]);
+  const startRun = (runId: string) => {
+    setRun(runId);
+    setFast(true);
+    void client.invalidateQueries({ queryKey: ["public"] });
+  };
+  const summary = usePublicSummary(fast);
+  const series = usePublicTimeseries(range, fast);
+  const providers = usePublicProviders(fast);
   const unavailable = [summary, series, providers].some((q) => q.data === undefined && q.isError);
   const empty = summary.data?.window.requests === 0;
   const bucket = series.data?.bucket ?? (range === "24h" ? "hour" : "day");
@@ -76,11 +103,9 @@ export function PublicDashboard() {
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
             <LiveIndicator everySeconds={PUBLIC_POLL_MS / 1000} />
-            {summary.data && (
-              <span className="rounded-sm bg-off-soft px-2 py-0.5 font-mono text-xs text-ink-2" title={`Build ${summary.data.version}`}>
-                {summary.data.version.slice(0, 7)}
-              </span>
-            )}
+            <a href={REPO} target="_blank" rel="noreferrer" className="text-sm font-medium text-ink-2 underline-offset-2 hover:text-ink hover:underline">
+              Code on GitHub
+            </a>
             <button
               type="button"
               onClick={() => setTourOpen(true)}
@@ -127,7 +152,7 @@ export function PublicDashboard() {
               No example traffic yet. Press Run example traffic to send ~45 requests through the gateway to a simulated provider.
             </p>
           )}
-          <DemoButton />
+          <DemoButton onStart={startRun} progress={progress} running={run !== null && !finished} />
         </div>
 
         {!empty && (
@@ -146,7 +171,7 @@ export function PublicDashboard() {
               <div className="grid gap-4 lg:grid-cols-2">
                 <Panel
                   title={`Requests per ${unit}`}
-                  note="How many requests arrived. The red part is the ones that failed."
+                  note="Requests arriving per time slot. Red is failures."
                   actions={<Legend items={[{ label: "Requests", className: "bg-accent" }, { label: "Errors", className: "bg-bad" }]} />}
                 >
                   <div className="p-4">
@@ -155,7 +180,7 @@ export function PublicDashboard() {
                 </Panel>
                 <Panel
                   title="Latency"
-                  note={`How long answers took, by ${unit}. p50 is a typical request, p95 the slow end.`}
+                  note="p50 is a typical request, p95 the slow end."
                   actions={<Legend items={[{ label: "p50", className: "bg-accent" }, { label: "p95", className: "bg-warn" }]} />}
                 >
                   <div className="p-4">
@@ -171,18 +196,14 @@ export function PublicDashboard() {
 
             <RefusalsPanel summary={summary.data} />
             <div id="tour-requests">
-              <RequestsPanel />
+              <RequestsPanel fast={fast} />
             </div>
           </>
         )}
-        <HowBuiltPanel />
       </main>
 
       <footer className="mx-auto w-full max-w-[1240px] px-4 pb-8 pt-2 text-xs text-ink-3 md:px-6">
-        Read-only example data. Real traffic is visible only to the admin. Prompts and responses are never stored.{" "}
-        <a href={REPO} target="_blank" rel="noreferrer" className="text-ink-2 underline underline-offset-2 hover:text-accent">
-          Source on GitHub
-        </a>
+        Read-only example data. Real traffic is visible only to the admin. Prompts and responses are never stored.
       </footer>
       {tourOpen && <Tour onClose={closeTour} />}
     </>

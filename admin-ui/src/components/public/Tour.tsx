@@ -23,27 +23,27 @@ const STEPS = [
   {
     target: "tour-intro",
     title: "What an LLM gateway is",
-    text: "It sits between apps and AI providers and handles keys, limits, failover and usage records. Everything here is example data from a simulated provider. Real traffic is only visible to the admin.",
+    text: "A gateway sits between apps and AI providers and handles keys, limits, failover and usage records. Everything here is example data; real traffic is admin-only.",
   },
   {
     target: "tour-demo",
     title: "Run example traffic",
-    text: "This button sends about 45 requests through the real gateway to a simulated provider. It costs no AI tokens, and the example rows delete themselves after 30 minutes.",
+    text: "Sends about 45 requests through the real gateway to a simulated provider. No AI tokens are used.",
   },
   {
     target: "tour-kpis",
     title: "The numbers",
-    text: "Requests, success rate, latency, failovers and refusals for the last 24 hours. The Tokens panel below shows how much text the AI read and wrote.",
+    text: "Requests, success rate, latency, failovers, refusals and tokens for the last 24 hours.",
   },
   {
     target: "tour-health",
-    title: "Traffic, latency and failover",
-    text: "The charts show load and speed over time. The provider panel shows which AI providers are healthy, and the event list shows when the gateway switched to another one.",
+    title: "Traffic and failover",
+    text: "Charts show load and speed. Providers show health, and when the gateway switched to another.",
   },
   {
     target: "tour-requests",
     title: "Requests and admin",
-    text: "Every request is listed with a short key hash, never a prompt. The Log in as admin button at the top opens the real dashboard, which only the admin can see.",
+    text: "Each request appears live, with no prompts stored. Log in as admin to see real traffic.",
   },
 ];
 

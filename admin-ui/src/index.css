@@ -128,9 +128,11 @@
   @keyframes row-new {
     from {
       background-color: var(--color-accent-soft);
+      opacity: 0.2;
     }
     to {
       background-color: transparent;
+      opacity: 1;
     }
   }
   .row-new {

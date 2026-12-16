@@ -22,6 +22,7 @@ const columns: Column<PublicRequest>[] = [
         <span className="whitespace-nowrap font-mono text-xs">{r.key}</span>
       ),
   },
+  { header: "App", cell: (r) => r.app ?? DASH },
   {
     header: "Model",
     cell: (r) => (
@@ -43,8 +44,8 @@ const columns: Column<PublicRequest>[] = [
   { header: "Total", align: "right", cell: (r) => formatMs(r.total_ms) },
 ];
 
-export function RequestsPanel() {
-  const first = usePublicRequests();
+export function RequestsPanel({ fast = false }: { fast?: boolean }) {
+  const first = usePublicRequests(fast);
   const [older, setOlder] = useState<PublicRequest[]>([]);
   // undefined: nothing older fetched yet, so the first page decides. null: the server has no more.
   const [olderCursor, setOlderCursor] = useState<number | null | undefined>(undefined);
@@ -76,7 +77,7 @@ export function RequestsPanel() {
   }
 
   return (
-    <Panel title="Recent requests" note="Newest example requests first. Prompts and responses are never stored. First token is the time until the answer starts appearing.">
+    <Panel title="Recent requests" note="Live, newest first. Prompts are never stored. First token: time until the answer starts.">
       {rows === undefined ? (
         <Unavailable>{first.isError ? "Recent requests are unavailable right now." : "Loading requests."}</Unavailable>
       ) : rows.length === 0 ? (

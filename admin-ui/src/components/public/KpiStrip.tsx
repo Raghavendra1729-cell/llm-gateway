@@ -24,7 +24,7 @@ export function KpiStrip({ summary }: { summary: PublicSummary | undefined }) {
     <section aria-label="Last 24 hours" className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-rule bg-rule md:grid-cols-3">
       <Kpi
         label="Requests, 24 h"
-        help="Calls the gateway handled in the last 24 hours."
+        help="Calls handled in the last 24 hours."
         value={w ? formatCompact(w.requests) : DASH}
         sub={summary ? `${formatCompact(summary.all_time.requests)} all time${since}` : " "}
       />
@@ -36,9 +36,9 @@ export function KpiStrip({ summary }: { summary: PublicSummary | undefined }) {
       />
       <Kpi
         label="Latency p50"
-        help="p50: half of requests were faster. p95: 95% were faster. First token: time until the answer starts appearing."
+        help="p95: 95% of requests were faster than this."
         value={w ? formatMs(w.p50_ms) : DASH}
-        sub={w ? `p95 ${formatMs(w.p95_ms)}, first token p50 ${formatMs(w.ttft_p50_ms)}` : " "}
+        sub={w ? `p95 ${formatMs(w.p95_ms)}, first token ${formatMs(w.ttft_p50_ms)}` : " "}
       />
       <Kpi
         label="Tokens, 24 h"
@@ -48,13 +48,13 @@ export function KpiStrip({ summary }: { summary: PublicSummary | undefined }) {
       />
       <Kpi
         label="Failovers"
-        help="When one AI provider fails, the gateway switches to another."
+        help="Failover: a provider failed, the gateway retried on another."
         value={w ? formatNumber(w.failovers) : DASH}
         sub={w ? `across ${formatNumber(w.requests_with_failover)} requests` : " "}
       />
       <Kpi
         label="Refused"
-        help="Requests the gateway turned away to protect limits or budget."
+        help="Refused: turned away by a limit before reaching any provider."
         value={summary ? formatNumber(summary.refused_total) : DASH}
         sub="stopped before any provider"
         tone={summary && summary.refused_total > 0 ? "warn" : undefined}

@@ -4,18 +4,18 @@ import { REFUSAL_REASONS } from "../../lib/refusals";
 import { Panel, Unavailable } from "./Panel";
 
 const explanations: Record<string, string> = {
-  rate_limited: "A key sent more requests or tokens per minute than its limit allows.",
-  user_rate_limited: "One end user of a key went over their own per-minute limit.",
+  rate_limited: "A key went over its per-minute limit.",
+  user_rate_limited: "One user went over their own per-minute limit.",
   budget_exceeded: "A key used up its daily token budget.",
-  limiter_unavailable: "The rate limiter could not be reached, so the gateway refused instead of guessing.",
-  usage_backlog_full: "Usage records were backing up, so new requests paused to avoid losing them.",
+  limiter_unavailable: "The limiter was unreachable, so the gateway refused to guess.",
+  usage_backlog_full: "Usage records were backing up, so new requests paused.",
 };
 
 export function RefusalsPanel({ summary }: { summary: PublicSummary | undefined }) {
   const counts = summary?.refused ?? {};
   const max = Math.max(0, ...REFUSAL_REASONS.map((r) => counts[r.value] ?? 0));
   return (
-    <Panel title="Refused requests" note="Turned away by the gateway before reaching any provider, last 24 hours">
+    <Panel title="Refused requests" note="Turned away before reaching any provider, last 24 hours.">
       {summary === undefined ? (
         <Unavailable />
       ) : (

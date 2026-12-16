@@ -21,6 +21,8 @@ from app.services import demo
 # Seconds an answer is kept. The VM is small, so the page costs a query per endpoint per TTL.
 STATS_TTL_S = 20
 REQUESTS_TTL_S = 10
+# While a demo run is going, the page polls fast, so answers are kept for only this long.
+LIVE_TTL_S = 2
 DEMO_KEY_TTL_S = 60
 DEMO_EXPIRY_MINUTES = 30
 DEMO_CLEANUP_EVERY_S = 60
@@ -36,6 +38,8 @@ class DemoBody(BaseModel):
 async def cached(
     request: Request, key: str, load: Callable[[], Awaitable[Any]], ttl_s: float
 ) -> Any:
+    if demo.live() and ttl_s < DEMO_KEY_TTL_S:
+        ttl_s = min(ttl_s, LIVE_TTL_S)
     try:
         return await request.app.state.public_cache.get(key, load, ttl_s)
     except DB_ERRORS as exc:
@@ -77,8 +81,7 @@ async def summary(request: Request) -> dict:
         await expire_demo_rows(request, key_id)
         return await public_stats.summary(db, key_id)
 
-    body = await cached(request, "summary", load, STATS_TTL_S)
-    return {"version": request.app.state.settings.git_sha, **body}
+    return await cached(request, "summary", load, STATS_TTL_S)
 
 
 @router.get("/timeseries")
@@ -147,7 +150,7 @@ async def requests(
 
 @router.post("/demo")
 async def run_demo(request: Request, body: DemoBody | None = None) -> dict:
-    """Sends 45 simulated requests through the gateway; the run before this one is deleted."""
+    """Starts 45 simulated requests, spread over about 25 s; the run before this one is deleted."""
     state = request.app.state
     if not state.settings.demo_key:
         raise GatewayError(503, "demo_disabled", "the demo is switched off")
@@ -164,9 +167,19 @@ async def run_demo(request: Request, body: DemoBody | None = None) -> dict:
             log.warning(
                 "could not delete the previous demo run", extra={"reason": type(exc).__name__}
             )
-    return await demo.run(
-        state.http,
+    return demo.start(
+        state,
         state.settings.demo_base_url.rstrip("/"),
         state.settings.demo_key,
         demo.new_run_id(),
+        state.background,
     )
+
+
+@router.get("/demo/{run_id}")
+async def demo_progress(run_id: str) -> dict:
+    """How far a run has got. Kept in this process only; no database query."""
+    found = demo.progress_of(run_id)
+    if found is None:
+        raise GatewayError(404, "not_found", "no such demo run")
+    return found

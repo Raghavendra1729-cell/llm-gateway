@@ -7,12 +7,14 @@ Only rows of the demo key (the one in DEMO_KEY, found by its hash) are ever coun
 Its id is passed in as `demo_id`; with no such key it is None and every number is zero.
 """
 
+import re
 from datetime import UTC, datetime, timedelta
 
 import asyncpg
 
 from app.repositories import refusals
 from app.services.auth import hash_key
+from app.services.demo import APPS
 
 WINDOW_HOURS = 24
 EVENT_LIMIT = 30
@@ -21,6 +23,14 @@ TOP_MODELS = 8
 HISTORY_ROWS = 500
 # The simulated providers; only these and their events are shown.
 SIM_PROVIDERS = ["sim-a", "sim-b"]
+DEMO_APP = re.compile(r"demo-[0-9a-f]{16}-\d+-([a-z-]+)")
+
+
+def app_label(client_request_id: str | None) -> str | None:
+    """The app named in a demo request id, only if it is one of the known labels."""
+    found = DEMO_APP.fullmatch(client_request_id or "")
+    return found.group(1) if found and found.group(1) in APPS else None
+
 
 # range -> (date_trunc unit, bucket width, how many buckets)
 RANGES = {
@@ -214,7 +224,7 @@ async def recent_requests(
     pool: asyncpg.Pool, limit: int, cursor: int | None, demo_id: str | None
 ) -> dict:
     rows = await pool.fetch(
-        "select u.id, u.created_at, u.alias, u.provider,"
+        "select u.id, u.created_at, u.alias, u.provider, u.client_request_id,"
         " u.model, u.status, u.prompt_tokens, u.completion_tokens, u.tokens_estimated,"
         " u.failovers, u.ttft_ms, u.total_ms, u.gateway_ms"
         " from usage_records u"
@@ -231,5 +241,7 @@ async def recent_requests(
     page = rows[:limit]
     data = []
     for row in page:
-        data.append({**dict(row), "key": "demo"})
+        item = dict(row)
+        item["app"] = app_label(item.pop("client_request_id"))
+        data.append({**item, "key": "demo"})
     return {"data": data, "next_cursor": page[-1]["id"] if len(rows) > limit else None}

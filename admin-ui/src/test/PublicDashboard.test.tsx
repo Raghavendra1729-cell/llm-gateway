@@ -15,7 +15,6 @@ afterEach(() => {
 });
 
 const summary = {
-  version: "abc1234def",
   generated_at: "2026-12-17T10:00:00Z",
   window_hours: 24,
   all_time: { requests: 15400, tokens: 2_000_000, first_request_at: "2026-12-10T08:00:00Z" },
@@ -42,7 +41,7 @@ const providers = {
 };
 
 const request = {
-  id: 7, created_at: "2026-12-17T09:59:00Z", key: "key-ab12cd", alias: "chat", provider: "sasta", model: "llama-3",
+  id: 7, created_at: "2026-12-17T09:59:00Z", key: "key-ab12cd", app: "support-bot", alias: "chat", provider: "sasta", model: "llama-3",
   status: "ok", prompt_tokens: 12, completion_tokens: 34, tokens_estimated: false, failovers: 0, ttft_ms: 120, total_ms: 900, gateway_ms: 3,
 };
 
@@ -78,7 +77,7 @@ it("shows the figures from the public endpoints without sending any admin header
   expect(screen.getByText("97.9%")).toBeInTheDocument();
   expect(screen.getByText("420 ms")).toBeInTheDocument();
   expect(screen.getByText("15.4k all time since 10 Dec 2026")).toBeInTheDocument();
-  expect(screen.getByText("abc1234")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Code on GitHub" })).toHaveAttribute("href", expect.stringContaining("llm-gateway"));
   expect(await screen.findByText("Rate limited")).toBeInTheDocument();
   expect(screen.getByText(/Read-only example data\. Real traffic is visible only to the admin/)).toBeInTheDocument();
   await screen.findByText("key-ab12cd");
@@ -121,7 +120,7 @@ it("stays calm when the database is down", async () => {
   expect(screen.getByRole("heading", { level: 1, name: "LLM Gateway" })).toBeInTheDocument();
 });
 
-it("runs example traffic, sends and stores the run id, and shows the limiter message when refused", async () => {
+it("runs example traffic, shows its progress, stores the run id, and shows the limiter message when refused", async () => {
   localStorage.setItem("gw-demo-run", "old-run");
   const fetchMock = serve();
   const base = fetchMock.getMockImplementation()!;
@@ -131,15 +130,19 @@ it("runs example traffic, sends and stores the run id, and shows the limiter mes
       expect(init?.method).toBe("POST");
       bodies.push(JSON.parse(String(init?.body)));
       return bodies.length === 1
-        ? json({ run_id: "new-run", expires_in_s: 1800, sent: 45, ok: 42, failed: 3, statuses: { "200": 42 }, p50_ms: 420 })
+        ? json({ run_id: "new-run", total: 45, expires_in_s: 1800 })
         : json({ error: { code: "demo_limited", message: "Demo limit reached, try again in an hour." } }, 429);
+    }
+    if (url === "/public/demo/new-run") {
+      return json({ run_id: "new-run", total: 45, sent: 45, ok: 40, failed: 0, refused: 3, failovers: 2, finished: true });
     }
     return base(url);
   });
   renderPublic();
   await screen.findByText("key-ab12cd");
+  expect(screen.getByText("support-bot")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Run example traffic" }));
-  expect(await screen.findByText("45 sent, 42 ok, 3 failed over to the backup or errored, p50 420 ms")).toBeInTheDocument();
+  expect(await screen.findByText("45/45 sent · 40 ok · 2 failed over · 3 refused")).toBeInTheDocument();
   expect(bodies[0]).toEqual({ previous_run_id: "old-run" });
   expect(localStorage.getItem("gw-demo-run")).toBe("new-run");
   await userEvent.click(screen.getByRole("button", { name: "Run example traffic" }));

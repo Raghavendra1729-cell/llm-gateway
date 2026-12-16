@@ -1,8 +1,13 @@
+import asyncio
+import json
+import re
+
 import asyncpg
 import httpx
 import pytest
 import redis
 
+from app.services import demo
 from tests.conftest import HTTP_TIMEOUT, TEST_DB_URL, TEST_REDIS_URL, create_key, usage_rows
 
 pytestmark = pytest.mark.integration
@@ -140,9 +145,11 @@ async def test_requests_page_with_cursor(seeded):
     row = first["data"][0]
     assert row["status"] == "upstream_error"
     assert row["key"] == "demo"
+    assert row["app"] is None
     assert set(row) == {
         "id", "created_at", "key", "alias", "provider", "model", "status", "prompt_tokens",
         "completion_tokens", "tokens_estimated", "failovers", "ttft_ms", "total_ms", "gateway_ms",
+        "app",
     }  # fmt: skip
     second = (await get(gw, "/public/requests", limit=1, cursor=first["next_cursor"])).json()
     assert second["data"][0]["status"] == "ok"
@@ -262,12 +269,25 @@ async def test_summary_lists_tokens_by_model(seeded):
     assert (point["prompt_tokens"], point["completion_tokens"]) == (15, 20)
 
 
-async def test_demo_run_sends_45_and_the_next_run_deletes_it(mock, make_gateway, tmp_path):
+async def wait_finished(gw, run_id: str) -> dict:
+    for _ in range(100):
+        progress = (await get(gw, f"/public/demo/{run_id}")).json()
+        if progress["finished"]:
+            return progress
+        await asyncio.sleep(0.1)
+    raise AssertionError("the demo run did not finish")
+
+
+async def test_demo_run_starts_at_once_and_the_next_run_deletes_it(
+    mock, make_gateway, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(demo, "SPREAD_S", 0.5)
     providers = tmp_path / "demo-providers.yaml"
     providers.write_text(
         f"providers:\n  mock:\n    base_url: {mock.url}/v1\n    first_token_timeout_s: 2\n"
         "aliases:\n  demo-fast: [{provider: mock, model: sim-small}]\n"
         "  demo-chat: [{provider: mock, model: sim-large}]\n"
+        "  demo-long: [{provider: mock, model: sim-xl}]\n"
     )
     gw = make_gateway(mock.url, providers_file=str(providers), demo_key="placeholder")
     demo_key = await create_key(gw, name="demo", rpm_limit=1000)
@@ -278,14 +298,23 @@ async def test_demo_run_sends_45_and_the_next_run_deletes_it(mock, make_gateway,
     first = await post_demo(gw)
     assert first.status_code == 200, first.text
     run = first.json()
-    assert (run["sent"], run["ok"], run["failed"]) == (45, 45, 0)
-    assert len(run["run_id"]) == 16 and run["expires_in_s"] == 1800
+    assert set(run) == {"run_id", "total", "expires_in_s"}
+    assert (run["total"], run["expires_in_s"], len(run["run_id"])) == (45, 1800, 16)
     assert demo_key["key"] not in first.text
+    done = await wait_finished(gw, run["run_id"])
+    assert (done["sent"], done["ok"], done["failed"], done["refused"]) == (45, 45, 0, 0)
+
     rows = await usage_rows(45, key_id=demo_key["id"])
-    assert {r["client_request_id"] for r in rows} == {
-        f"demo-{run['run_id']}-{n}" for n in range(45)
-    }
-    assert {r["alias"] for r in rows} == {"demo-fast", "demo-chat"}
+    ids = {r["client_request_id"] for r in rows}
+    parts = [re.fullmatch(r"(demo-[0-9a-f]{16}-\d+)-([a-z-]+)", i) for i in ids]
+    assert {p.group(1) for p in parts} == {f"demo-{run['run_id']}-{n}" for n in range(45)}
+    assert {p.group(2) for p in parts} <= set(demo.APPS)
+    assert {r["alias"] for r in rows} <= {"demo-fast", "demo-chat", "demo-long"}
+
+    page = (await get(gw, "/public/requests", limit=50)).json()
+    assert {r["app"] for r in page["data"]} <= set(demo.APPS)
+    assert all(r["app"] for r in page["data"])
+    assert run["run_id"] not in json.dumps(page)
 
     limited = await post_demo(gw)
     assert limited.status_code == 429
@@ -302,6 +331,7 @@ async def test_demo_run_sends_45_and_the_next_run_deletes_it(mock, make_gateway,
     second = await post_demo(gw, previous_run_id=run["run_id"])
     assert second.status_code == 200
     assert second.json()["run_id"] != run["run_id"]
+    await wait_finished(gw, second.json()["run_id"])
     left = await sql(
         "select key_id::text, client_request_id from usage_records where client_request_id like $1",
         f"demo-{run['run_id']}-%",
@@ -309,6 +339,12 @@ async def test_demo_run_sends_45_and_the_next_run_deletes_it(mock, make_gateway,
     assert [(r["key_id"], r["client_request_id"]) for r in left] == [
         (other["id"], f"demo-{run['run_id']}-0")
     ]
+
+
+async def test_progress_of_an_unknown_run_is_404(gateway):
+    for run_id in ("0123456789abcdef", "nope", "../etc"):
+        r = await get(gateway, f"/public/demo/{run_id}")
+        assert r.status_code == 404
 
 
 async def test_old_demo_rows_are_deleted_when_the_summary_loads(gateway):

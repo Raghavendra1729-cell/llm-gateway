@@ -5,7 +5,6 @@ export type PublicRange = "24h" | "7d";
 export type ModelTokens = { model: string; prompt_tokens: number; completion_tokens: number };
 
 export type PublicSummary = {
-  version: string;
   generated_at: string;
   window_hours: number;
   all_time: { requests: number; tokens: number; first_request_at: string | null };
@@ -67,6 +66,7 @@ export type PublicRequest = {
   id: number;
   created_at: string;
   key: string;
+  app: string | null;
   alias: string;
   provider: string | null;
   model: string | null;
@@ -108,9 +108,20 @@ export const getPublicProviders = (signal?: AbortSignal) => get<PublicProviders>
 export const getPublicRequests = (cursor?: number, signal?: AbortSignal) =>
   get<PublicRequestPage>("/public/requests", { limit: 25, cursor }, signal);
 
-export type DemoResult = { run_id: string; expires_in_s: number; sent: number; ok: number; failed: number; statuses: Record<string, number>; p50_ms: number | null };
+export type DemoStart = { run_id: string; total: number; expires_in_s: number };
 
-export async function runPublicDemo(previousRunId?: string): Promise<DemoResult> {
+export type DemoProgress = {
+  run_id: string;
+  total: number;
+  sent: number;
+  ok: number;
+  failed: number;
+  refused: number;
+  failovers: number;
+  finished: boolean;
+};
+
+export async function startPublicDemo(previousRunId?: string): Promise<DemoStart> {
   let response: Response;
   try {
     response = await fetch("/public/demo", {
@@ -122,5 +133,8 @@ export async function runPublicDemo(previousRunId?: string): Promise<DemoResult>
     throw new NetworkError();
   }
   if (!response.ok) throw await errorFrom(response);
-  return (await response.json()) as DemoResult;
+  return (await response.json()) as DemoStart;
 }
+
+export const getDemoProgress = (runId: string, signal?: AbortSignal) =>
+  get<DemoProgress>(`/public/demo/${encodeURIComponent(runId)}`, {}, signal);
