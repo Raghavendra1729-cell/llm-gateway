@@ -164,6 +164,7 @@ The deploy is `scripts/deploy.sh <commit>` on the VM. GitHub Actions runs it ove
 | secret | `DEPLOY_USER` | the ssh user |
 | secret | `DEPLOY_SSH_KEY` | private key whose public half is in the VM user's `authorized_keys` |
 | secret | `DEPLOY_KNOWN_HOSTS` | the VM's host key line, from `ssh-keyscan -t ed25519 <host>`; compare its fingerprint with the one the Oracle console or the VM shows before saving it |
+| repository variable (not in the environment) | `DEPLOY_ENABLED` | `true` once the VM and the four secrets are in place; until then the deploy workflow skips instead of failing |
 | variable | `PUBLIC_URL` | `https://<SITE_ADDRESS>`, no trailing slash |
 
 The workflow connects with `StrictHostKeyChecking=yes` against that pinned host key, so a changed key makes it fail instead of trusting the new one.
