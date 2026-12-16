@@ -94,7 +94,11 @@ To follow one question through the gateway, search the gateway logs for the `X-R
 
 ## Deploy
 
-Deploying, the HTTPS proxy, the dashboard login on a public host, backups, rollback and monitoring are in [`DEPLOY.md`](DEPLOY.md).
+Deploying, the HTTPS proxy, the dashboard login on a public host, backups, rollback and monitoring are in [`DEPLOY.md`](DEPLOY.md). Short version, on the VM in `/srv/gateway` with a mode-600 `.env`:
+
+    scripts/deploy.sh <commit sha>
+
+It builds the image as `gateway-local:<short sha>`, starts the stack with the prod file (and the monitoring file when `GRAFANA_ADMIN_PASSWORD` is set), waits for the gateway to be healthy, runs the smoke test, and starts the previous image again if anything fails. GitHub Actions runs the same command over ssh after CI passes on `main`. The workflow, `scripts/vm-setup.sh` and the real certificate have not run yet; only the script against a local clone has.
 
 ## When something breaks
 
@@ -111,4 +115,7 @@ Deploying, the HTTPS proxy, the dashboard login on a public host, backups, rollb
 | HF answers 401, 402 or 403 | The token is wrong or the account is out of credit. Requests fail over to the next provider and `hf` stays down until I enable it again, because a good health ping does not bring it back. Fix the token or the credit, then `POST /admin/providers/hf/enable` (or restart the gateway after changing the token). |
 | 503 `usage_backlog_full` with Postgres up | The gateway is overloaded, or a slot leaked. `/metrics`: `gateway_usage_slots_held` should drop to 0 when no requests are running; if it stays above 0, restart the gateway and write down what happened. |
 | HF token leaked | Revoke it on Hugging Face, put the new one in `.env`, `docker compose up -d gateway`. |
-| Disk filling up | `docker system df`, then `docker image prune`. Usage rows are about 200 bytes each. |
+| A deploy failed | `deploy.sh` prints which step failed and starts the previous image tag by itself. Look at `docker compose logs gateway` for the reason. If it says there was nothing to roll back to, it was the first deploy. |
+| The new version passed the smoke test but is wrong | Start the previous tag without a rebuild; the commands are under "Rollback" in [`DEPLOY.md`](DEPLOY.md). |
+| Certificate not issued | `docker compose logs caddy`. The name in `SITE_ADDRESS` must resolve to the VM and ports 80 and 443 must be open both in the Oracle security list and in the VM's iptables. |
+| Disk filling up | `docker system df`. Old `gateway-local:<sha>` tags are kept for rollback and `docker image prune` does not remove them; delete old ones with `docker rmi`. Container logs are capped at about 50 MB each. Usage rows are about 200 bytes each. |

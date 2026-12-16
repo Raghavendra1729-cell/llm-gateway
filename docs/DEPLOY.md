@@ -2,9 +2,7 @@
 
 One document for putting the gateway on a public host and watching it. Running it on a laptop, connecting it to the other two projects, and fixing things are in [`RUNBOOK.md`](RUNBOOK.md).
 
-Nothing is deployed. What exists and has been run locally: the Dockerfile and the Compose file. What exists but has not run, because the repo has not been pushed: the GitHub Actions workflow (`.github/workflows/ci.yml`). `docker-compose.prod.yml` was checked with `docker compose config` only, not on a host.
-
-For a real host I would use one small VM running this same Compose file plus Caddy in front for HTTPS.
+Nothing is deployed. The target is one Ubuntu ARM VM (Oracle Cloud) running these Compose files, with Caddy in front for HTTPS. What has been run locally: the Dockerfile, the Compose files, and `scripts/deploy.sh` against a throwaway clone with `SITE_ADDRESS=localhost` (a first deploy, a second deploy, and a deliberately broken commit that rolled back). What has not run, because the repo has not been pushed and there is no VM yet: the GitHub Actions workflows (`ci.yml`, `deploy.yml`), `scripts/vm-setup.sh`, and a real certificate from Let's Encrypt.
 
 ## 1. Before you deploy
 
@@ -18,13 +16,14 @@ Checklist. Do all of it before the first `up`.
 - [ ] `POSTGRES_PASSWORD` and `REDIS_PASSWORD`: letters and digits only, because they are put into the connection URLs. `openssl rand -hex 24` works. `docker-compose.prod.yml` refuses to start without both. Postgres only reads its password when the data volume is first created, so set it before the first start.
 - [ ] `KEY_CACHE_SECRET`: signs the names of cached key records in Redis. If it is empty, each process makes a random one, which is fine for one process. Set it (same command) when more than one gateway process shares one Redis, so they find each other's entries and revocation markers.
 - [ ] `HF_TOKEN`: only if Hugging Face should be on. Without it the `hf` provider is unconfigured and skipped.
-- [ ] `TRUST_X_FORWARDED_FOR=true` once Caddy is in front, `false` otherwise (the reason is in "Deploying with the dashboard" below).
+- [ ] `SITE_ADDRESS`: the host name Caddy serves, for example `<vm ip>.sslip.io` (a free name that resolves to that IP). The prod file refuses to start without it.
+- [ ] `TRUST_X_FORWARDED_FOR`: nothing to set. `docker-compose.prod.yml` forces it to `true` for the gateway, because Caddy is always in front there (the reason is in "Deploying with the dashboard" below).
 - [ ] HTTPS only. Do not publish port 8100 to the internet, only Caddy's 443 (and 80 for the certificate).
 - [ ] `.env` has mode 600. The file is never committed.
 
-Ports. With `docker-compose.prod.yml` the host publishes nothing: Postgres, Redis, the gateway and the mocks have no `ports:`. Only Caddy publishes 80 and 443. Open 22 from my IP only. Without the prod file (the local file alone) everything is published on 127.0.0.1 only, and `GATEWAY_BIND=0.0.0.0` opens the gateway port to the network.
+Ports. With `docker-compose.prod.yml` Postgres, Redis, the gateway and the mocks have no `ports:`. Only Caddy publishes 80 and 443. Prometheus and Grafana, when the monitoring file is added, stay on 127.0.0.1 and do not go through Caddy. Open 22 from my IP only. Without the prod file (the local file alone) everything is published on 127.0.0.1 only, and `GATEWAY_BIND=0.0.0.0` opens the gateway port to the network.
 
-What `docker-compose.prod.yml` changes: it refuses to start until `.env` has `POSTGRES_PASSWORD` and `REDIS_PASSWORD`, publishes no port on the host (so no `ports:` line has to be removed by hand), drops the `host.docker.internal` entry, and leaves the mocks out (they only start with `--profile mocks`). It also removes the gateway's wait for the mocks.
+What `docker-compose.prod.yml` changes: it refuses to start until `.env` has `POSTGRES_PASSWORD`, `REDIS_PASSWORD` and `SITE_ADDRESS`, publishes no port on the host except Caddy's, drops the `host.docker.internal` entry, and leaves the mocks out (they only start with `--profile mocks`). It also removes the gateway's wait for the mocks, sets `TRUST_X_FORWARDED_FOR=true`, tags the gateway image `gateway-local:${GATEWAY_TAG:-local}`, and turns on log rotation for every service. `CADDY_HTTP_PORT` and `CADDY_HTTPS_PORT` change Caddy's host ports (default 80 and 443); I only change them to test on a laptop.
 
 ## 2. Image scan with Trivy
 
@@ -78,7 +77,7 @@ Protection: when `METRICS_TOKEN` is set, the request needs `Authorization: Beare
 
 (Run these from a container on the Compose network, since the prod file publishes no port; for example `docker compose exec gateway python -c ...` or from the Prometheus container.)
 
-The proxy should not expose `/metrics`: it shows traffic volume, provider names and failure patterns, and the token is the only thing between that and the internet. Prometheus reaches it inside the Compose network at `gateway:8100`, so the public side does not need it. The Caddyfile below answers 404 for it.
+The proxy should not expose `/metrics`: it shows traffic volume, provider names and failure patterns, and the token is the only thing between that and the internet. Prometheus reaches it inside the Compose network at `gateway:8100`, so the public side does not need it. The `Caddyfile` in the repo answers 404 for `/metrics` and anything under it.
 
 ## 4. Prometheus
 
@@ -96,7 +95,7 @@ Start it, locally:
 
     docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana
 
-In production, add the prod file (`-f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml`). Add `--no-deps` if the other services are already running and should not be touched. Open `http://localhost:9090/targets`; `gateway` should be UP.
+In production, add the prod file (`-f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml`); `scripts/deploy.sh` does this itself when `GRAFANA_ADMIN_PASSWORD` is set in `.env`, and it also writes `monitoring/metrics_token` from `METRICS_TOKEN`. Add `--no-deps` if the other services are already running and should not be touched. Open `http://localhost:9090/targets`; `gateway` should be UP.
 
 Two optional jobs scrape my other projects when they run on the same machine, through `host.docker.internal`: `sasta` (Sasta Ollama, port 8000) and `diablo` (port 8200). A job whose project is not running is just shown as DOWN; nothing else depends on it. Diablo's `/metrics` needs an admin key and answers 404 without one, so its job sends the contents of `monitoring/diablo_token` as a bearer token. That only works once Diablo accepts `Authorization: Bearer`; until a key is in the file it stays down. These two jobs make no sense on a public host: remove them there.
 
@@ -130,35 +129,57 @@ Prometheus and Grafana must not be published to the internet. Both are bound to 
 
 ## 6. Deploy steps
 
-1. Create the VM (I want to do this with Terraform; not written yet). Open ports 80 and 443, and 22 from my IP only. Postgres and Redis stay on the Compose network and are not published to the host.
-2. Clone the repo on the VM. The Compose file builds the images from the source (`gateway-local`, `gateway-mock`) and nothing is pushed to a registry, so the two Compose files alone are not enough. Add a `.env` (mode 600) with `ADMIN_KEY`, `METRICS_TOKEN`, `HF_TOKEN`, `POSTGRES_PASSWORD` and `REDIS_PASSWORD`, set `TRUST_X_FORWARDED_FOR=true`, and `KEY_CACHE_SECRET` if more than one gateway process will run. Section 1 says how to make each.
-3. Put Caddy in front. The Compose files have no Caddy service yet. `docker-compose.prod.yml` publishes no port, so Caddy has to run as a container on the same Compose network, where the name `gateway` resolves. It gets a certificate on its own. This Caddyfile keeps `/metrics` off the internet while passing `/v1`, `/admin` and `/dashboard` (the dashboard is meant to be reached from anywhere; see "Deploying with the dashboard" below):
+The deploy is `scripts/deploy.sh <commit>` on the VM. GitHub Actions runs it over ssh (`.github/workflows/deploy.yml`), and I can run it by hand the same way.
 
-       gateway.example.com {
-           respond /metrics 404
-           reverse_proxy gateway:8100
-       }
+**One-time, VM.**
 
-   Not in the repo yet. Add a `caddy` service to the override file, for example:
+1. Create the Oracle VM (Ubuntu 24.04, ARM). I want to do this with Terraform; not written yet. In the Oracle console allow ingress on 80 and 443 in the subnet's security list, and 22 from my IP only. Point a name at the VM; the free `<ip>.sslip.io` works, and the name has to resolve before the first start or the certificate fails.
+2. Run `scripts/vm-setup.sh` over ssh as the normal user: `REPO_URL=https://github.com/<owner>/<repo>.git bash vm-setup.sh` (copy the file over first, or paste it, since the repo is not on the VM yet). It installs Docker Engine and the compose plugin from Docker's apt repository, adds the user to the `docker` group, opens 80 and 443 in the iptables rules the Oracle image ships with and saves them, creates a 2 GB swap file, creates `/srv/gateway` and clones the repo there. Running it twice does nothing the second time. Log out and in again afterwards so the docker group applies. I have not run it on a VM.
+3. Create `/srv/gateway/.env` from `.env.example` and `chmod 600` it. Values the prod setup needs:
 
-       caddy:
-         image: caddy:2
-         restart: unless-stopped
-         ports: ["80:80", "443:443"]
-         volumes:
-           - ./Caddyfile:/etc/caddy/Caddyfile:ro
-           - caddydata:/data
-         depends_on: [gateway]
+   | Name | Value |
+   |---|---|
+   | `SITE_ADDRESS` | the host name, for example `1.2.3.4.sslip.io` |
+   | `ADMIN_KEY` | 32+ characters (section 1) |
+   | `METRICS_TOKEN` | random string (section 1) |
+   | `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | letters and digits only |
+   | `HF_TOKEN` | only if Hugging Face should be on |
+   | `KEY_CACHE_SECRET` | only if more than one gateway process shares Redis |
+   | `GRAFANA_ADMIN_PASSWORD` | only if Prometheus and Grafana should start; setting it is what turns the monitoring file on |
 
-   with `caddydata:` under `volumes:`. The DNS name must point at the VM before the first start, or the certificate fails.
-4. Start it:
+   `deploy.sh` stops if `.env` is missing or its mode is not 600.
 
-       docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+**One-time, GitHub.** Create an environment called `production` and put these in it:
 
-   Add `-f docker-compose.monitoring.yml` for Prometheus and Grafana (sections 4 and 5), and set `GRAFANA_ADMIN_PASSWORD` in `.env` first.
-5. Smoke test, below.
+| Kind | Name | Value |
+|---|---|---|
+| secret | `DEPLOY_HOST` | the VM's address |
+| secret | `DEPLOY_USER` | the ssh user |
+| secret | `DEPLOY_SSH_KEY` | private key whose public half is in the VM user's `authorized_keys` |
+| secret | `DEPLOY_KNOWN_HOSTS` | the VM's host key line, from `ssh-keyscan -t ed25519 <host>`; compare its fingerprint with the one the Oracle console or the VM shows before saving it |
+| variable | `PUBLIC_URL` | `https://<SITE_ADDRESS>`, no trailing slash |
 
-To check the Compose files without starting anything: `docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q` (it fails when a password is missing from `.env`).
+The workflow connects with `StrictHostKeyChecking=yes` against that pinned host key, so a changed key makes it fail instead of trusting the new one.
+
+**Every deploy.**
+
+- Push to `main`. When the `ci` workflow finishes green for that push, `deploy.yml` starts. It can also be started by hand from the Actions tab (only from `main`, and without waiting for CI). Two deploys never run at once.
+- The workflow writes the key to a temporary file with mode 600, runs `cd /srv/gateway && scripts/deploy.sh <sha>` on the VM, deletes the file, then checks the public URL: `/health` and `/ready` must answer 200 and `/metrics` must answer 404.
+- By hand on the VM: `cd /srv/gateway && scripts/deploy.sh <sha>`. Add `--check-proxy` to also ask Caddy on the VM itself (needs a real host name in `SITE_ADDRESS`).
+
+What `deploy.sh` does, in order:
+
+1. Refuses to start if `.env` is missing or its mode is not 600, if the argument is not a hex sha, or if tracked files have local changes. It never prints values from `.env`.
+2. Records the tag of the gateway image that is running and healthy. On a first deploy there is none, and the rollback step is skipped.
+3. `git fetch`, then checks out the commit (detached) and sets `GATEWAY_TAG` to its short sha.
+4. `docker compose build`, then `up -d` with `docker-compose.yml` and `docker-compose.prod.yml`, plus `docker-compose.monitoring.yml` when `GRAFANA_ADMIN_PASSWORD` is set in `.env`. If the `Caddyfile` changed it recreates the Caddy container, because a checkout replaces the file and the container would keep the old one.
+5. Waits up to 120 s (`WAIT_SECONDS`) for the gateway container to be healthy; a container that is restarting or exited fails at once.
+6. Smoke test from inside the gateway container (the prod file publishes no gateway port): `/health`, `/ready` and `/v1/status` must answer 200, and the startup log must say `admin API on` with `trust_x_forwarded_for` true.
+7. If any step from 4 on fails, it checks out the previous commit, starts the previous image tag with `--no-build`, waits for it and runs the smoke test again, then exits non-zero either way.
+
+The local dry run used a throwaway clone with `SITE_ADDRESS=localhost` and Caddy on ports 18080 and 18443. The first deploy passed. A second commit changed `Caddyfile`, and Caddy was recreated. A third commit made the gateway container exit; the script reported the failure, started the second image again, and `/health` answered 200 and `/metrics` 404 through Caddy afterwards. Prometheus and Grafana were also started once through the `GRAFANA_ADMIN_PASSWORD` switch. A real certificate, the ssh step and the Oracle firewall were not tested.
+
+To check the Compose files without starting anything: `docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q` (it fails when a password or `SITE_ADDRESS` is missing from `.env`).
 
 ### Smoke test
 
@@ -166,7 +187,10 @@ To check the Compose files without starting anything: `docker compose -f docker-
     curl https://<host>/ready                       # 200 only when Redis and Postgres both answer
     curl https://<host>/v1/status                   # providers, healthy, last seen
     curl -i https://<host>/metrics                  # 404 through Caddy
-    docker compose logs gateway | grep "admin API"  # "admin API on", trust_x_forwarded_for as expected
+
+`deploy.sh` and the workflow already run these checks. To look by hand on the VM:
+
+    docker compose logs gateway | grep "admin API"  # "admin API on", trust_x_forwarded_for true
     docker compose ps                               # gateway "healthy"
 
 Then one request. The mocks only start with `--profile mocks`, so either start them for this check (`docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile mocks up -d`) and use alias `mock`, or use a real alias with `HF_TOKEN` set. Create a key and send:
@@ -183,15 +207,23 @@ Then open `https://<host>/dashboard`, log in with `ADMIN_KEY`, and check the req
 The dashboard has one login: the `ADMIN_KEY`. To put it on a public host:
 
 1. Generate a long random key and put it in `.env` (mode 600), as in section 1. Anything shorter than 32 characters turns the admin API off.
-2. Serve it over HTTPS only. The key travels in a header on every admin call, so plain HTTP would show it to anyone on the path. Caddy (above) gets a certificate on its own; do not publish port 8100 to the internet, only Caddy's 443.
-3. Set `TRUST_X_FORWARDED_FOR=true`, because failed logins are limited per client address and behind Caddy every request comes from Caddy's address: with it off, all visitors share one bucket and anyone can lock the dashboard. Leave it `false` when nothing sits in front: then the header is ignored, otherwise any caller could send a new address with every guess. Caddy replaces the header with the address it saw, and the gateway reads only the last entry.
-4. After the `up -d` above, check `docker compose logs gateway | grep "admin API"` says `admin API on` with `trust_x_forwarded_for` as expected.
+2. Serve it over HTTPS only. The key travels in a header on every admin call, so plain HTTP would show it to anyone on the path. Caddy gets a certificate on its own; do not publish port 8100 to the internet, only Caddy's 443.
+3. `TRUST_X_FORWARDED_FOR` is `true` in `docker-compose.prod.yml` and wins over `.env`, because failed logins are limited per client address and behind Caddy every request comes from Caddy's address: with it off, all visitors share one bucket and anyone can lock the dashboard. It has to stay `false` when nothing sits in front (the local file alone): then the header is ignored, otherwise any caller could send a new address with every guess. Caddy replaces the header with the address it saw, and the gateway reads only the last entry.
+4. `deploy.sh` checks that `docker compose logs gateway | grep "admin API"` says `admin API on` with `trust_x_forwarded_for` true, and fails the deploy otherwise.
 
-After 10 wrong keys from one address, every admin call from it gets 429, even with the right key, until attempts refill (one per minute, so at most 10 minutes after the wrong keys stop). The dashboard shows how long to wait. This is a trade-off I accept: someone on the same network as me can lock me out for that long. The long random key is what really protects the dashboard; the limit is a second layer. If I am locked out and cannot wait: `docker compose exec redis redis-cli del rl:admin:<my address>`. When `REDIS_PASSWORD` is set, Redis refuses that without the password: `docker compose exec redis redis-cli -a <password> del rl:admin:<my address>`. To keep the dashboard off the internet entirely, add `@admin path /admin* /dashboard*` and `respond @admin 404` for every address except mine (`not remote_ip <my ip>`) to the Caddyfile; I do not, because I log in from different networks.
+After 10 wrong keys from one address, every admin call from it gets 429, even with the right key, until attempts refill (one per minute, so at most 10 minutes after the wrong keys stop). The dashboard shows how long to wait. This is a trade-off I accept: someone on the same network as me can lock me out for that long. The long random key is what really protects the dashboard; the limit is a second layer. If I am locked out and cannot wait: `docker compose exec redis redis-cli del rl:admin:<my address>`. When `REDIS_PASSWORD` is set, Redis refuses that without the password: `docker compose exec redis redis-cli -a <password> del rl:admin:<my address>`. To keep the dashboard off the internet entirely, add a matcher for `/admin*` and `/dashboard*` that answers 404 for every address except mine (`not remote_ip <my ip>`) to the `Caddyfile`; I do not, because I log in from different networks.
 
 ### Rollback
 
-Roll back by checking out the previous commit and running the same `up -d --build` command again. The images have no version tags, so there is no older image to pull; the rebuild is the rollback. Code only: the schema is not rolled back, and I have not written down any migration that needs it. If the last deploy changed the database, restore the dump from the backup below as well. Not in the repo yet: tagging images. The cheap step is to add `image: gateway-local:<git sha>` through the override and build with that, so the previous image stays on the host.
+Every deploy builds the gateway image as `gateway-local:<short sha>`, and the old tags stay on the host, so a rollback does not rebuild anything. `deploy.sh` does it by itself when the new version does not become healthy or fails the smoke test: it checks out the commit of the tag that was running and starts that tag with `--no-build`.
+
+By hand, if a deploy passed but the new version turned out bad (the previous tag is in `docker images gateway-local`):
+
+    cd /srv/gateway
+    git checkout --detach <previous sha>
+    GATEWAY_TAG=<previous sha> docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build
+
+Add `-f docker-compose.monitoring.yml` if that is running. Code only: the schema is not rolled back, and I have not written down any migration that needs it. If the last deploy changed the database, restore the dump from the backup below as well. Old image tags are not removed by anything; `docker image prune` does not touch tagged images, so remove old `gateway-local` tags by hand when the disk fills (`docker rmi gateway-local:<sha>`), keeping the last few.
 
 ### Backups
 
@@ -220,19 +252,14 @@ Every log line is one JSON object on stdout (`docker compose logs gateway`). Fie
 - Admin action line: `"msg": "admin action"` with `action`, `target` and `client` (the address, see `TRUST_X_FORWARDED_FOR`). Find them with `docker compose logs gateway | grep "admin action"`.
 - Level: `LOG_LEVEL` (default `INFO`).
 
-Docker keeps these logs in its default driver without a size limit. Not in the repo yet: log rotation. Add to the gateway service in the override file:
-
-    logging:
-      driver: json-file
-      options: {max-size: "10m", max-file: "5"}
+The prod override sets the `json-file` driver with `max-size: 10m` and `max-file: 5` on every service (and the monitoring file does the same for Prometheus and Grafana), so each container keeps at most about 50 MB of logs. `docker compose logs` reads those files. There is no log collector, so logs older than that are gone. The local Compose file alone has no limit.
 
 ### What is not built yet
 
 - The VM and its Terraform.
-- A Caddy service and Caddyfile in the repo.
 - Alertmanager, so nothing sends an alert out.
-- `.trivyignore`; a Trivy scan of the mock image, the files and the Compose file in CI.
-- Image tags and a registry, so rollback is a rebuild.
+- `.trivyignore`; a Trivy scan of the mock image, the files and the Compose file in CI. `trivy config` (0.75, run locally) finds nothing in the repo; it only reads the Dockerfile, so I left the CI scan as it is.
+- A registry: images are built on the VM, so a VM that is lost takes its old tags with it.
 - A scheduled Postgres dump and a tested restore.
-- Log rotation and a log collector.
+- A log collector.
 - A CI run of any of it: the repo is not pushed.
