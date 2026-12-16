@@ -41,6 +41,8 @@ services:
     environment:
       # Caddy is always in front here, so this beats whatever .env says.
       TRUST_X_FORWARDED_FOR: "true"
+      # Only the hosted router on the VM; providers.yaml also lists Sasta and the mocks.
+      PROVIDERS_FILE: ${PROVIDERS_FILE:-providers.prod.yaml}
     ports: !reset []
     extra_hosts: !reset []
     depends_on: !override

@@ -1,0 +1,13 @@
+# The provider list for the VM. Only the hosted router: Sasta Ollama lives on my Mac and the mocks are
+# for tests, so listing them here would show them as down in Grafana and fire ProviderDown all day.
+# To demo failover, point PROVIDERS_FILE at providers.yaml and start the mocks (see docs/DEPLOY.md).
+providers:
+  hf:
+    base_url: "${HF_URL:-https://router.huggingface.co}/v1"
+    api_key_env: HF_TOKEN
+    first_token_timeout_s: 20
+aliases:
+  small:
+    - {provider: hf, model: Qwen/Qwen3-Next-80B-A3B-Instruct}
+  main:
+    - {provider: hf, model: MiniMaxAI/MiniMax-M3}

@@ -22,7 +22,7 @@ CMD ["uvicorn", "mock_provider.app:create_mock_app", "--factory", "--host", "0.0
 FROM base AS gateway
 COPY app ./app
 COPY scripts ./scripts
-COPY providers.yaml .
+COPY providers.yaml providers.prod.yaml ./
 COPY --from=dashboard /ui/dist ./admin-ui/dist
 USER app
 EXPOSE 8100

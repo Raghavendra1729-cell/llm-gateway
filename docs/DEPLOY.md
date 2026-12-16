@@ -133,6 +133,10 @@ Diablo's app container shares the `monitor` network with Prometheus, so Diablo (
 
 Prometheus and Grafana must not be published to the internet. Both are bound to 127.0.0.1. Prometheus has no login at all. On a server I reach them with `ssh -L 9090:127.0.0.1:9090 -L 3001:127.0.0.1:3001 <host>`. If I ever want Grafana reachable from anywhere, it goes behind Caddy with its own login, never as a published port.
 
+### Which providers run on the VM
+
+The VM uses `providers.prod.yaml`, which lists only the hosted Hugging Face router (`main` and `small` both go there). `providers.yaml` also lists Sasta Ollama (my Mac) and the two mocks; on a VM those would show as down in Grafana and keep `ProviderDown` firing. To show failover on the VM anyway, put `PROVIDERS_FILE=providers.yaml` in `.env` and start the mocks with `--profile mocks`, then stop one and watch the dashboard; set it back afterwards. I checked that `providers.prod.yaml` loads with the gateway's own loader and that `docker compose config` shows the setting; I have not started the stack with it.
+
 ## 6. Deploy steps
 
 The deploy is `scripts/deploy.sh <commit>` on the VM. GitHub Actions runs it over ssh (`.github/workflows/deploy.yml`), and I can run it by hand the same way.
