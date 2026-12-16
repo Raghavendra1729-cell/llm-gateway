@@ -4,6 +4,8 @@
 # Nightly database dump at 03:15. Dumps go to /srv/backups/gateway, the result line to
 # /srv/backups/backups.log. cron mails nothing here, so check that log.
 15 3 * * * cd /srv/gateway && scripts/backup.sh >>/srv/backups/cron.log 2>&1
+# Diablo's database at 03:30 (its own scripts/backup.sh, dumps in /srv/backups/diablo).
+30 3 * * * cd /srv/diablo && scripts/backup.sh >>/srv/backups/cron.log 2>&1
 
 # Once a month, by hand: prove the newest dump restores into a throwaway database.
 #   cd /srv/gateway && scripts/restore-test.sh
