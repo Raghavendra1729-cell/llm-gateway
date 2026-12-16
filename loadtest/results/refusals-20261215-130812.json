@@ -1,0 +1,18 @@
+{
+ "source": "GET /admin/refusals after the run",
+ "since": "2026-12-15T07:38:00Z",
+ "rows": [
+  {
+   "minute": "2026-12-15T07:39:00Z",
+   "key_id": "918bbfe5-aa15-4f05-939e-7a6380e6de13",
+   "status": "usage_backlog_full",
+   "count": 2697
+  },
+  {
+   "minute": "2026-12-15T07:38:00Z",
+   "key_id": "918bbfe5-aa15-4f05-939e-7a6380e6de13",
+   "status": "usage_backlog_full",
+   "count": 2757
+  }
+ ]
+}
