@@ -1,5 +1,13 @@
 # LLM Gateway
 
+**Live: https://gateway-raghav.duckdns.org**
+
+## Try it
+
+1. Open https://gateway-raghav.duckdns.org. A five-step tour explains the page on the first visit; "Take the tour" in the header opens it again.
+2. Press **Run example traffic**. About 45 requests go through the real gateway (key check, rate limits, routing, failover, usage records) to a simulated provider, and the numbers, token charts, latency, provider lanes and request list fill in within a few seconds. It costs no AI tokens, and example rows delete themselves after 30 minutes.
+3. Everything on the public page is example data. My real traffic, from the Diablo chatbot, is only on the admin pages behind **Log in as admin**.
+
 Every model call in my projects goes through this one service. It takes OpenAI-style chat completion requests with a gateway key, checks the key, applies rate limits and a daily token budget, picks a provider for the model name, streams the answer back, and records the token usage of each request in Postgres.
 
 ![Dashboard overview: today's totals, one lane per provider with its last hour of traffic, and the latest requests](docs/images/overview.png)
@@ -8,7 +16,7 @@ The screenshots in this README are from the running dashboard on my laptop on 20
 
 I wrote it because my other two projects both call a model, the credit I have is small and shared, and nothing else in front of them counted what each one spent.
 
-- Live: https://gateway-raghav.duckdns.org on one Oracle Cloud VM, behind Caddy with a Let's Encrypt certificate. `/health`, `/ready` and `/v1/status` (https://gateway-raghav.duckdns.org/v1/status, with the running version) are open; the API needs a gateway key, the dashboard at `/dashboard` needs the admin key, and `/metrics` answers 404 from outside.
+- Live: https://gateway-raghav.duckdns.org on one Oracle Cloud VM, behind Caddy with a Let's Encrypt certificate. `/health`, `/ready` and `/v1/status` (https://gateway-raghav.duckdns.org/v1/status, with the running version) are open; the API needs a gateway key, the root shows the public example page (below), the admin pages at `/dashboard/admin` need the admin key, and `/metrics` answers 404 from outside.
 - Diablo, the chat agent that calls it, runs on the same VM: https://diablo-raghav.duckdns.org (code: https://github.com/Raghavendra1729-cell/Diablo).
 
 ## Run it
@@ -22,7 +30,7 @@ All five containers (gateway, postgres, redis, mock, mock-b) should say `healthy
     curl localhost:8100/health
     curl localhost:8100/v1/status
 
-The dashboard is at http://localhost:8100/dashboard and asks for the `ADMIN_KEY`. Without a `.env`, or with `ADMIN_KEY` left empty, the stack still starts but every `/admin` call gets 503 `admin_disabled`, so the dashboard cannot log in.
+The public page is at http://localhost:8100 and the admin pages at http://localhost:8100/dashboard/admin, which ask for the `ADMIN_KEY`. For the example-traffic button, make a key with `POST /admin/keys` and put it after `DEMO_KEY=` in `.env`. Without a `.env`, or with `ADMIN_KEY` left empty, the stack still starts but every `/admin` call gets 503 `admin_disabled`, so the dashboard cannot log in.
 
 It needs Docker with Compose and nothing else. The tests need Python 3.13 and Node 24 (what CI and the Dockerfile use), the load tests need k6, and `main` and `small` only give real answers when Sasta Ollama runs on port 8000 (its own repo) or `HF_TOKEN` is set.
 
@@ -100,7 +108,7 @@ In the code a request goes route (`app/api/chat.py`) to service (`app/services/c
 - **Usage.** One row per request in Postgres: tokens, provider, status, timings. The rows go through a bounded queue so a slow database does not slow down answers. When the queue is full new requests get 503; I chose accounting over availability there.
 - **Mock provider.** A fake OpenAI-compatible server that can add latency, stream, return errors, hang or go down on command. The tests, the load test and the failure runs all use it, so none of them calls a paid model. It has its own alias `mock`; I kept it out of `main` and `small` because a demo could look real.
 - **Refused requests.** Every 429 and 503 from the limits is counted per key, reason and minute, and shown on the dashboard. I used counters and not one row per refusal because a key holder could otherwise write rows as fast as they send requests.
-- **Dashboard.** A small React + TypeScript admin page with an overview, keys and their daily budget, the request log (each request has its own link, `/dashboard/requests/<id>`) and provider events. The overview has one lane per provider, so a failover shows as bars moving from one lane to the next. I did not use a Recharts stacked area chart for it: it has the default look and would have been the biggest dependency.
+- **Dashboard.** A small React + TypeScript admin page with an overview, keys and their daily budget, the request log (each request has its own link, `/dashboard/admin/requests/<id>`) and provider events. The overview has one lane per provider, so a failover shows as bars moving from one lane to the next. I did not use a Recharts stacked area chart for it: it has the default look and would have been the biggest dependency.
 
 The docs:
 
@@ -119,7 +127,7 @@ Prometheus and Grafana are in `docker-compose.monitoring.yml`, with a provisione
 
 The "LLM gateway" dashboard shows requests per second by status, the latency the gateway adds, time to first token by provider, tokens per second, refused requests, failovers, which providers are up, which breakers are open, the usage queue, Redis errors and a "Running version" panel, with a marker on the graphs when the version changes. Seven alert rules are in `monitoring/alerts.yml`; there is no Alertmanager, so they only show on the Prometheus page. [`docs/OPERATIONS.md`](docs/OPERATIONS.md#monitoring) has the metric list and the alerts.
 
-## The dashboard
+## The admin pages
 
 ![Request log](docs/images/requests.png)
 Request log filtered to provider `hf` and status ok, with the detail panel open on one request.
@@ -229,7 +237,7 @@ Stop the first provider. The next request fails over to `mock-b` before any byte
 
 The status is only as fresh as the health check: with the default 5 s interval a dead provider can still show `healthy: true` for about 10 s (up to about 14 s if it hangs rather than refuses). See [`docs/API.md`](docs/API.md).
 
-Then open http://localhost:8100/dashboard, log in with `ADMIN_KEY`, and the requests above are on the overview, the keys page and the request log, the two refusals are in the Refused figure and the refused requests table, and `mock` is back to up on the providers page.
+Then open http://localhost:8100/dashboard/admin, log in with `ADMIN_KEY`, and the requests above are on the overview, the keys page and the request log, the two refusals are in the Refused figure and the refused requests table, and `mock` is back to up on the providers page.
 
 ## Tests
 

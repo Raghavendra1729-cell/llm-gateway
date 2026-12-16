@@ -151,13 +151,13 @@ Caddy gets and renews the Let's Encrypt certificates for both host names and kee
 
 ## Admin dashboard
 
-The dashboard is a React app in `admin-ui/`, served by the gateway at `/dashboard`. It asks for the `ADMIN_KEY` on the login screen and keeps it in memory only, so a reload logs you out. What to look at when something seems wrong:
+The dashboard is a React app in `admin-ui/`, served by the gateway at `/dashboard`: the public example page at `/dashboard/` and the admin pages at `/dashboard/admin`, which ask for the `ADMIN_KEY` on the login screen and keep it in memory only, so a reload logs you out. What to look at when something seems wrong:
 
 - The dot in the top bar. "Reconnecting" means the dashboard cannot reach `/admin`; the numbers on screen are from the time it shows, and they dim after 15 seconds.
 - The provider lanes on the overview. A provider shows "Down" when its health check fails, "Breaker open" after repeated errors, and "Probing" while the breaker lets a test request through. Hugging Face has no health URL, so its state comes from traffic: "No traffic yet" before its first answer, "Up" while it answered in the last 10 minutes, "No recent traffic" after that. The providers page has the same state with a list of events and their times.
-- A request id from a client's `X-Request-Id` can be pasted into the filter on the requests page. Each request also has its own link, `/dashboard/requests/<gateway request id>`.
+- A request id from a client's `X-Request-Id` can be pasted into the filter on the requests page. Each request also has its own link, `/dashboard/admin/requests/<gateway request id>`.
 
-The image holds a built copy of the dashboard, so after changing `admin-ui/` the image has to be rebuilt before `/dashboard` shows the change. For development, with the gateway running on 8100: `cd admin-ui && npm ci && npm run dev`, then open http://localhost:5174/dashboard/ (Vite forwards `/admin` and `/v1` to port 8100).
+The image holds a built copy of the dashboard, so after changing `admin-ui/` the image has to be rebuilt before `/dashboard` shows the change. For development, with the gateway running on 8100: `cd admin-ui && npm ci && npm run dev`, then open http://localhost:5174/dashboard/ (Vite forwards `/admin`, `/public` and `/v1` to port 8100).
 
 ## When something is wrong
 

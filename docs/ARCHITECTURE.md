@@ -12,7 +12,7 @@ How the gateway works inside, and where it runs. How a commit gets onto the VM i
 - Router: alias to an ordered list of providers, so I can change providers without touching Diablo (D18). It skips providers that are down, disabled, unconfigured (empty `api_key_env`, such as HF locally), have an open breaker or lack a capability the request uses.
 - Usage queue with a background writer to Postgres, and a counter for refused requests with its own writer. I did not write the row inside the request because that fails when Postgres is down (D14).
 - Provider client, stream relay and a background health checker.
-- Admin API and a small React dashboard served at `/dashboard`. The Dockerfile has three targets: `dashboard` (builds the UI), `mock` and `gateway` (the default, API plus built UI).
+- Admin API and a small React dashboard served at `/dashboard`: a public page with example traffic only, and the admin pages under `/dashboard/admin`. The Dockerfile has three targets: `dashboard` (builds the UI), `mock` and `gateway` (the default, API plus built UI).
 - Two mock providers (OpenAI format) for tests, demos and the load test. They are real servers with runtime controls; I did not patch HTTP in the tests (D22).
 
 ### One request
