@@ -43,6 +43,7 @@ async def ready(request: Request) -> JSONResponse:
 async def provider_states(request: Request) -> dict:
     status = request.app.state.provider_status
     return {
+        "version": request.app.state.settings.git_sha,
         "providers": [
             {
                 "name": name,
@@ -50,15 +51,17 @@ async def provider_states(request: Request) -> dict:
                 "last_seen": status.health[name].last_seen,
             }
             for name in request.app.state.providers.providers
-        ]
+        ],
     }
 
 
 @router.get("/metrics")
 async def metrics(request: Request) -> Response:
-    token = request.app.state.settings.metrics_token
+    settings = request.app.state.settings
+    token = settings.metrics_token
     if token:
         sent = bearer_token(request.headers.get("authorization")) or ""
         if not hmac.compare_digest(sent.encode(), token.encode()):
             raise GatewayError(401, "invalid_api_key", "metrics token required")
+    request.app.state.metrics.set_build_info(settings.git_sha)
     return Response(request.app.state.metrics.render(), media_type=CONTENT_TYPE_LATEST)

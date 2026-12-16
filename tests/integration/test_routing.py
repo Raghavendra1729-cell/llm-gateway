@@ -263,6 +263,7 @@ async def test_public_status_shows_only_name_health_and_last_seen(mock, gateway)
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
         r = await client.get(f"{gateway.url}/v1/status")
     assert r.status_code == 200
+    assert set(r.json()) == {"version", "providers"}
     (entry,) = r.json()["providers"]
     assert set(entry) == {"name", "healthy", "last_seen"}
     assert entry["name"] == "mock" and entry["healthy"] is True and entry["last_seen"]

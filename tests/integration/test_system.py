@@ -84,3 +84,15 @@ def test_wrong_method_is_method_not_allowed(gateway):
     r = httpx.post(f"{gateway.url}/health")
     assert r.status_code == 405
     assert r.json()["error"]["code"] == "method_not_allowed"
+
+
+def test_status_version_defaults_to_dev(gateway):
+    assert httpx.get(f"{gateway.url}/v1/status").json()["version"] == "dev"
+
+
+def test_status_and_metrics_show_the_build_version(make_gateway, mock):
+    gw = make_gateway(mock.url, git_sha="abc1234")
+    assert httpx.get(f"{gw.url}/v1/status").json()["version"] == "abc1234"
+    metrics = httpx.get(f"{gw.url}/metrics").text
+    assert 'gateway_build_info{version="abc1234"} 1.0' in metrics
+    assert 'version="dev"' not in metrics

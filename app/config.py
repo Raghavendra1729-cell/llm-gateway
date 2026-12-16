@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     refusals_flush_s: float = 5
     metrics_token: str = ""
     log_level: str = "INFO"
+    git_sha: str = "dev"
 
 
 class ProviderConfig(BaseModel):

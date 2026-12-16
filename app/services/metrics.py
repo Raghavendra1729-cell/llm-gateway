@@ -63,6 +63,16 @@ class Metrics:
         self.redis_errors = Counter(
             "gateway_redis_errors_total", "Redis calls that failed", registry=self.registry
         )
+        self.build_info = Gauge(
+            "gateway_build_info",
+            "1 for the version this process is running",
+            ["version"],
+            registry=self.registry,
+        )
+
+    def set_build_info(self, version: str) -> None:
+        self.build_info.clear()
+        self.build_info.labels(version).set(1)
 
     def render(self) -> bytes:
         return generate_latest(self.registry)

@@ -1,6 +1,6 @@
 import pytest
 
-from app.config import ProvidersConfig, expand_env, load_providers
+from app.config import ProvidersConfig, Settings, expand_env, load_providers
 
 
 def test_expand_uses_env_value(monkeypatch):
@@ -18,6 +18,16 @@ def test_expand_uses_default_when_unset_or_empty(monkeypatch):
 def test_expand_unset_without_default_is_empty(monkeypatch):
     monkeypatch.delenv("SOME_URL", raising=False)
     assert expand_env("x${SOME_URL}y") == "xy"
+
+
+def test_git_sha_defaults_to_dev(monkeypatch):
+    monkeypatch.delenv("GIT_SHA", raising=False)
+    assert Settings(_env_file=None).git_sha == "dev"
+
+
+def test_git_sha_comes_from_the_environment(monkeypatch):
+    monkeypatch.setenv("GIT_SHA", "abc1234")
+    assert Settings(_env_file=None).git_sha == "abc1234"
 
 
 def test_repo_providers_file_loads(monkeypatch):
