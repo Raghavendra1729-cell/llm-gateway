@@ -1,4 +1,12 @@
 {$SITE_ADDRESS} {
+	# Headers on the public site only. Deleting Server hides "uvicorn"; the others replace what the app sends.
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
 	@metrics path /metrics /metrics/*
 	respond @metrics 404
 
