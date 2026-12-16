@@ -16,3 +16,10 @@ loadtest
 **/node_modules
 **/dist
 *.tsbuildinfo
+docs
+monitoring
+ops
+caddy-sites
+*.md
+docker-compose*.yml
+Caddyfile

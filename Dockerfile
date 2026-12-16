@@ -1,11 +1,11 @@
-FROM node:24-alpine AS dashboard
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS dashboard
 WORKDIR /ui
 COPY admin-ui/package.json admin-ui/package-lock.json ./
 RUN npm ci
 COPY admin-ui/ ./
 RUN npm run build
 
-FROM python:3.13-slim AS base
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS base
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
   && useradd --create-home --uid 10001 app
@@ -24,6 +24,9 @@ COPY app ./app
 COPY scripts ./scripts
 COPY providers.yaml providers.prod.yaml ./
 COPY --from=dashboard /ui/dist ./admin-ui/dist
+# The short commit sha, set by CI. /v1/status and the build_info metric report it.
+ARG GIT_SHA=dev
+ENV GIT_SHA=$GIT_SHA
 USER app
 EXPOSE 8100
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
