@@ -98,7 +98,7 @@ Deploying, the HTTPS proxy, the dashboard login on a public host, backups, rollb
 
     scripts/deploy.sh <commit sha>
 
-It builds the image as `gateway-local:<short sha>`, starts the stack with the prod file (and the monitoring file when `GRAFANA_ADMIN_PASSWORD` is set), waits for the gateway to be healthy, runs the smoke test, and starts the previous image again if anything fails. GitHub Actions runs the same command over ssh after CI passes on `main`. The workflow, `scripts/vm-setup.sh` and the real certificate have not run yet; only the script against a local clone has.
+It builds the image as `gateway-local:<short sha>`, starts the stack with the prod file (and the monitoring file when `GRAFANA_ADMIN_PASSWORD` is set), waits for the gateway to be healthy, runs the smoke test, and starts the previous image again if anything fails. GitHub Actions runs the same command over ssh after CI passes on `main`. The workflow has not run yet (`DEPLOY_ENABLED` is not set); I ran the script by hand on the VM over ssh, and `scripts/vm-setup.sh` was used to set the VM up.
 
 ## When something breaks
 

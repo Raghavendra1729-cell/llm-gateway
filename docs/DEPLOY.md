@@ -2,7 +2,7 @@
 
 One document for putting the gateway on a public host and watching it. Running it on a laptop, connecting it to the other two projects, and fixing things are in [`RUNBOOK.md`](RUNBOOK.md).
 
-Nothing is deployed. The target is one Ubuntu ARM VM (Oracle Cloud) running these Compose files, with Caddy in front for HTTPS. What has been run locally: the Dockerfile, the Compose files, and `scripts/deploy.sh` against a throwaway clone with `SITE_ADDRESS=localhost` (a first deploy, a second deploy, and a deliberately broken commit that rolled back). What has not run, because the repo has not been pushed and there is no VM yet: the GitHub Actions workflows (`ci.yml`, `deploy.yml`), `scripts/vm-setup.sh`, and a real certificate from Let's Encrypt.
+The gateway is live at https://gateway-raghav.duckdns.org on one Oracle Cloud Always Free ARM VM (Ubuntu 24.04), with a real Let's Encrypt certificate, and Diablo runs next to it through the same Caddy. I deployed it by running `scripts/deploy.sh` on the VM over ssh, and I used `scripts/vm-setup.sh` to set the VM up. The deploy workflow (`deploy.yml`) has not run yet: the repository variable `DEPLOY_ENABLED` is not set, so every deploy run is skipped. The `ci` workflow has run and passes. Before the VM I ran the Dockerfile, the Compose files, and `scripts/deploy.sh` against a throwaway clone with `SITE_ADDRESS=localhost` (a first deploy, a second deploy, and a deliberately broken commit that rolled back).
 
 ## 1. Before you deploy
 
@@ -151,7 +151,7 @@ The deploy is `scripts/deploy.sh <commit>` on the VM. GitHub Actions runs it ove
 **One-time, VM.**
 
 1. Create the Oracle VM (Ubuntu 24.04, ARM). I want to do this with Terraform; not written yet. In the Oracle console allow ingress on 80 and 443 in the subnet's security list, and 22 from my IP only. Point a name at the VM; the free `<ip>.sslip.io` works, and the name has to resolve before the first start or the certificate fails.
-2. Run `scripts/vm-setup.sh` over ssh as the normal user: `REPO_URL=https://github.com/<owner>/<repo>.git bash vm-setup.sh` (copy the file over first, or paste it, since the repo is not on the VM yet). It installs Docker Engine and the compose plugin from Docker's apt repository, adds the user to the `docker` group, opens 80 and 443 in the iptables rules the Oracle image ships with and saves them, creates a 2 GB swap file, creates `/srv/gateway` and clones the repo there. Running it twice does nothing the second time. Log out and in again afterwards so the docker group applies. I have not run it on a VM.
+2. Run `scripts/vm-setup.sh` over ssh as the normal user: `REPO_URL=https://github.com/<owner>/<repo>.git bash vm-setup.sh` (copy the file over first, or paste it, since the repo is not on the VM yet). It installs Docker Engine and the compose plugin from Docker's apt repository, adds the user to the `docker` group, opens 80 and 443 in the iptables rules the Oracle image ships with and saves them, creates a 2 GB swap file, creates `/srv/gateway` and clones the repo there. Running it twice does nothing the second time. Log out and in again afterwards so the docker group applies. I used it to set up the VM.
 3. `vm-setup.sh` also creates the Docker networks `edge` and `monitor` (shared with Diablo, see sections 1 and 4). `deploy.sh` creates them too if they are missing, so running either one first is fine.
 4. Create `/srv/gateway/.env` from `.env.example` and `chmod 600` it. Values the prod setup needs:
 
@@ -196,7 +196,7 @@ What `deploy.sh` does, in order:
 6. Smoke test from inside the gateway container (the prod file publishes no gateway port): `/health`, `/ready` and `/v1/status` must answer 200, and the startup log must say `admin API on` with `trust_x_forwarded_for` true.
 7. If any step from 4 on fails, it checks out the previous commit, starts the previous image tag with `--no-build`, waits for it and runs the smoke test again, then exits non-zero either way.
 
-The local dry run used a throwaway clone with `SITE_ADDRESS=localhost` and Caddy on ports 18080 and 18443. The first deploy passed. A second commit changed `Caddyfile`, and Caddy was recreated. A third commit made the gateway container exit; the script reported the failure, started the second image again, and `/health` answered 200 and `/metrics` 404 through Caddy afterwards. Prometheus and Grafana were also started once through the `GRAFANA_ADMIN_PASSWORD` switch. A real certificate, the ssh step and the Oracle firewall were not tested.
+The local dry run used a throwaway clone with `SITE_ADDRESS=localhost` and Caddy on ports 18080 and 18443. The first deploy passed. A second commit changed `Caddyfile`, and Caddy was recreated. A third commit made the gateway container exit; the script reported the failure, started the second image again, and `/health` answered 200 and `/metrics` 404 through Caddy afterwards. Prometheus and Grafana were also started once through the `GRAFANA_ADMIN_PASSWORD` switch. The dry run did not cover a real certificate, the ssh step or the Oracle firewall; the VM has a real certificate and was deployed over ssh since.
 
 To check the Compose files without starting anything: `docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q` (it fails when a password or `SITE_ADDRESS` is missing from `.env`).
 
@@ -254,9 +254,9 @@ Postgres holds keys and usage rows. The data is in the `pgdata` volume. Dump it 
 
     docker compose exec -T postgres pg_restore -U gateway -d gateway --clean --if-exists < gateway-2026-12-15.dump
 
-A scheduled dump is not in the repo yet. The line for the VM's crontab, from the repo folder:
+A scheduled dump is not in the repo yet. The deploy user cannot write to `/var/backups`, so use a folder it owns; create it once with `sudo mkdir -p /srv/backups && sudo chown ubuntu: /srv/backups`. The line for the VM's crontab, from the repo folder:
 
-    15 3 * * * cd /srv/gateway && docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T postgres pg_dump -U gateway -d gateway --format=custom > /var/backups/gateway-$(date +\%F).dump
+    15 3 * * * cd /srv/gateway && docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T postgres pg_dump -U gateway -d gateway --format=custom > /srv/backups/gateway-$(date +\%F).dump
 
 I have not tested a restore yet. Do that once before relying on it.
 
@@ -275,13 +275,13 @@ The prod override sets the `json-file` driver with `max-size: 10m` and `max-file
 
 ### What is not built yet
 
-- The VM and its Terraform.
+- Terraform for the VM.
 - Alertmanager, so nothing sends an alert out.
 - A Trivy scan of the mock image, and any scan of the Compose files, the Caddyfile and the workflows: Trivy's config scanner only reads the Dockerfile here.
 - A registry: images are built on the VM, so a VM that is lost takes its old tags with it.
 - A scheduled Postgres dump and a tested restore.
 - A log collector.
-- A CI run of any of it: the repo is not pushed.
+- A run of the deploy workflow: `DEPLOY_ENABLED` is not set, so it is skipped.
 
 ## 7. Deployment strategy
 

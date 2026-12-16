@@ -74,7 +74,7 @@ Checked by hand on 2026-12-15: a request with `response_format` to `small` skips
 
 ## Not tested
 
-- The CI workflow has not run, because the repo has never been pushed. I ran Trivy locally instead (above).
+- The deploy workflow has not run, because `DEPLOY_ENABLED` is not set. The `ci` workflow has run on GitHub and passes; I also ran Trivy locally (above).
 - The dashboard has unit tests and a build check. There is no automated browser test; the screenshots in the README are from the running dashboard.
 - The automated tests use stand-ins for Sasta Ollama and Hugging Face. I sent a few requests to the real Sasta by hand through the gateway (`load-test.md`, shutdown section). No test reaches Hugging Face; the only record of real answers from it is the requests screenshot in the README (2026-12-15, with my own token in `.env`).
-- Nothing has been deployed, so the deploy steps in the runbook are unchecked.
+- I deployed to the VM by running `scripts/deploy.sh` over ssh, not through the deploy workflow, so the workflow path in the runbook is unchecked.

@@ -6,6 +6,8 @@ Every model call in my projects goes through this one service. It takes OpenAI-s
 
 The screenshots in this README are from the running dashboard on my laptop on 2026-12-15. There is no automated browser test.
 
+The gateway is live at https://gateway-raghav.duckdns.org on one Oracle Cloud VM. It has no public page except `/health`, `/ready` and `/v1/status` (the status page is https://gateway-raghav.duckdns.org/v1/status); the API needs a gateway key.
+
 ## Run it
 
     cp .env.example .env      # then put a random string of 32+ characters after ADMIN_KEY=
@@ -211,7 +213,7 @@ The integration tests start the gateway and mock providers inside the test proce
 
 ## Not done yet
 
-- It has never been deployed. The Dockerfile, Compose files, Caddyfile, `scripts/deploy.sh` and the CI and deploy workflows are written. The deploy script has run against a local clone, including a rollback; the workflows have never run, and there is no server yet.
+- It is live at https://gateway-raghav.duckdns.org, but I deployed it by hand: I ran `scripts/deploy.sh` on the VM over ssh. The deploy workflow has not run yet, because the repository variable `DEPLOY_ENABLED` is not set, so every deploy run is skipped. The `ci` workflow runs on GitHub and passes. The deploy script has also run against a local clone, including a rollback.
 - No automated test calls the real Hugging Face router. The tests use a local stand-in; the only record of real answers is the requests screenshot above.
 - Health and breaker state live in each gateway process, so several copies would each keep their own.
 - No limit on how many streams one key can keep open at once.
