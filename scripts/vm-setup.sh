@@ -89,18 +89,41 @@ create_shared_networks() {
   done
 }
 
+# State and backup folders shared by both apps (Diablo's vm-setup.sh makes the same ones):
+# /srv/deploy holds the deploy lock, the state files and deploys.log, /srv/backups the database dumps.
+make_deploy_dirs() {
+  local dir
+  for dir in /srv/deploy /srv/backups; do
+    sudo mkdir -p "$dir"
+    sudo chown "$USER":"$USER" "$dir"
+    sudo chmod 750 "$dir"
+    echo "$dir is there (owner $USER, mode 750)"
+  done
+}
+
 install_docker
 add_to_docker_group
 open_web_ports
 make_swap
 clone_repo
 create_shared_networks
+make_deploy_dirs
 
 cat <<MSG
 
 Done. Still to do by hand:
   1. cp $APP_DIR/.env.example $APP_DIR/.env, fill it in, chmod 600 $APP_DIR/.env
-     (docs/DEPLOY.md lists the values the prod setup needs)
+     (docs/DEPLOY.md lists the values the prod setup needs). Also add the COMPOSE_FILE line from
+     .env.example, so a plain "docker compose" in $APP_DIR uses the prod files and not the dev stack.
   2. In the Oracle console, allow ingress on 80 and 443 in the subnet security list
-  3. cd $APP_DIR && scripts/deploy.sh <commit sha>
+  3. Install the deploy command (a root-owned copy, so the deploy keys cannot change what they run):
+       sudo install -m 0755 -o root -g root $APP_DIR/ops/vm-deploy /usr/local/bin/vm-deploy
+     Do it again whenever ops/vm-deploy changes in the repo.
+  4. Make one deploy key per repo (on my laptop: ssh-keygen -t ed25519 -f <name> -N ""), put the public
+     key on this VM in ~/.ssh/authorized_keys, one line per app, and the private key in that repo's
+     GitHub secrets. The forced command fixes the app, so a key can only deploy its own repo:
+       restrict,command="/usr/local/bin/vm-deploy gateway" <PUBLIC KEY OF THE GATEWAY DEPLOY KEY> gh-deploy-gateway
+       restrict,command="/usr/local/bin/vm-deploy diablo" <PUBLIC KEY OF THE DIABLO DEPLOY KEY> gh-deploy-diablo
+  5. Deploys now come from CI (the deploy job). By hand, with an image CI has pushed:
+       cd $APP_DIR && scripts/deploy.sh <full commit sha> --image ghcr.io/raghavendra1729-cell/llm-gateway@sha256:<digest>
 MSG
