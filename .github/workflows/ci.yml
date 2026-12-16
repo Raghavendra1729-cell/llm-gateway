@@ -99,6 +99,8 @@ jobs:
   # Builds the image once, on a native arm64 runner (the VM is arm64), scans exactly that image
   # and, on main, pushes it. The VM only pulls the digest this job prints.
   image:
+    # Only a commit whose tests, checks and scans passed gets an image pushed to ghcr.io.
+    needs: [test, ui, checks, trivy-repo]
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read

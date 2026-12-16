@@ -39,7 +39,7 @@ jobs:
     # The caller already checks DEPLOY_ENABLED; this keeps a manual run off as well.
     if: vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     environment:
       name: production
       url: ${{ vars.PUBLIC_URL }}
