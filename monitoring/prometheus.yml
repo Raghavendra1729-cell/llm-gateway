@@ -4,6 +4,8 @@ global:
 
 rule_files:
   - /etc/prometheus/alerts.yml
+  # Empty locally. The prod overlay mounts Diablo's rules here.
+  - /etc/prometheus/rules.d/*.yml
 
 scrape_configs:
   # The token file is empty when METRICS_TOKEN is empty (local default); the gateway then

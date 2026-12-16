@@ -3,12 +3,20 @@
 # it; deploy.sh creates it). It can then scrape Diablo as diablo:8200. Prometheus has no login, so it
 # is deliberately not on `edge`. The diablo job reads that target from monitoring/diablo_targets.prod.yml,
 # and the sasta job gets an empty list (monitoring/sasta_targets.prod.yml) because Sasta does not run here.
+# It also loads Diablo's alert rules and its Grafana dashboard from DIABLO_DIR (default /srv/diablo).
 services:
   prometheus:
     networks: [default, monitor]
     volumes:
       - ./monitoring/diablo_targets.prod.yml:/etc/prometheus/diablo_targets.yml:ro
       - ./monitoring/sasta_targets.prod.yml:/etc/prometheus/sasta_targets.yml:ro
+      - ${DIABLO_DIR:-/srv/diablo}/monitoring/alerts.yml:/etc/prometheus/rules.d/diablo.yml:ro
+
+  grafana:
+    volumes:
+      # The folder below must already exist in ./monitoring/grafana/dashboards (diablo/.gitkeep), so the
+      # read-only mount point is there. The dashboard provider reads subfolders.
+      - ${DIABLO_DIR:-/srv/diablo}/monitoring/grafana/dashboards:/etc/grafana/dashboards/diablo:ro
 
 networks:
   monitor:
