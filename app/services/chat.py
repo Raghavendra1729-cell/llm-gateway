@@ -165,6 +165,7 @@ async def handle(call: Call, body: ChatRequest) -> Reply:
         call.slot = state.usage.reserve()
     except GatewayError as exc:
         state.refusals.count(key.id, exc.code)
+        state.metrics.refused.labels(exc.code).inc()
         raise
     call.admitting = asyncio.create_task(state.limiter.admit(key, body.user, estimate))
     try:
@@ -174,6 +175,7 @@ async def handle(call: Call, body: ChatRequest) -> Reply:
     except BaseException as exc:
         if isinstance(exc, GatewayError):
             state.refusals.count(key.id, exc.code)
+            state.metrics.refused.labels(exc.code).inc()
             if exc.status == 429:
                 state.metrics.rate_limited.labels(exc.code).inc()
         raise

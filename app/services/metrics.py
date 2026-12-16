@@ -28,6 +28,12 @@ class Metrics:
             ["kind"],
             registry=self.registry,
         )
+        self.refused = Counter(
+            "gateway_refused_total",
+            "Requests refused before a provider was called, 429 and 503, by reason",
+            ["reason"],
+            registry=self.registry,
+        )
         self.failovers = Counter(
             "gateway_failovers_total",
             "Requests moved from one provider to another",

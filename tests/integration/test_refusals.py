@@ -45,6 +45,9 @@ async def test_rate_limit_refusal_is_counted_per_minute_and_listed(gw):
     assert (await post(gw, created["key"])).status_code == 429
     summary = await refused_summary(gw, "rate_limited", 1)
     assert summary["refused"] == dict.fromkeys(STATUSES, 0) | {"rate_limited": 1}
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        text = (await client.get(f"{gw.url}/metrics")).text
+    assert 'gateway_refused_total{reason="rate_limit_exceeded"} 1.0' in text
     (entry,) = summary["refused_per_minute"]
     assert (entry["status"], entry["count"]) == ("rate_limited", 1)
     listed = await admin_get(gw, "/admin/refusals", key_id=created["id"])
