@@ -95,6 +95,7 @@ The docs:
 - [`docs/API.md`](docs/API.md): endpoints and error codes
 - [`docs/RUNBOOK.md`](docs/RUNBOOK.md): running, connecting, fixing
 - [`docs/DEPLOY.md`](docs/DEPLOY.md): deploying to a public host, rollback, Trivy, Prometheus, Grafana, backups
+- [`docs/DEPLOY.md#7-deployment-strategy`](docs/DEPLOY.md#7-deployment-strategy): how a commit reaches the VM, how it rolls back, and what that does not give me
 - [`docs/TESTING.md`](docs/TESTING.md) and [`docs/load-test.md`](docs/load-test.md): how I checked it
 - [`docs/incidents.md`](docs/incidents.md): bugs I found and how I fixed them
 

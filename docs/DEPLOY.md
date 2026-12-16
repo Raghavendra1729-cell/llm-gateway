@@ -31,14 +31,21 @@ The gateway is not on `edge`. The prod file forces `TRUST_X_FORWARDED_FOR=true`,
 
 ## 2. Image scan with Trivy
 
-What CI does. The `image` job in `.github/workflows/ci.yml` runs `docker build -t gateway:ci .` and then the Trivy action (pinned by commit, v0.28.0) on `gateway:ci`. It uses severity `HIGH,CRITICAL`, `exit-code: "1"` and `ignore-unfixed: true`. So the job fails on a high or critical finding that has a fix available; findings without a fix are not reported. It scans the gateway image only: not the mock image, not the repo files, not the Compose file. There is no `.trivyignore` in the repo yet. CI has not run, because the repo is not pushed.
+What CI does. Two jobs in `.github/workflows/ci.yml` use the Trivy action, pinned by commit (v0.36.0), with severity `HIGH,CRITICAL`, `exit-code: "1"` and `ignore-unfixed: true`:
 
-Run the same scan locally (install Trivy first; it is not a Python dependency):
+- `image` runs `docker build -t gateway:ci .` and scans `gateway:ci`.
+- `trivy-repo` scans the checkout (`scan-type: fs`, `scanners: vuln,secret,misconfig`): the dependency lockfiles (`requirements.txt`, `admin-ui/package-lock.json`), any secret committed in a file, and the Dockerfile.
+
+So a job fails on a high or critical finding that has a fix available; findings without a fix are not reported. The misconfiguration scanner only reads the Dockerfile here. It does not read the Compose files, the Caddyfile or the workflow files, so those are not covered by any scan. Nothing scans the mock image. There is no `.trivyignore` in the repo because nothing needs one yet.
+
+New CVEs appear without any commit, so `.github/workflows/security-scan.yml` runs both scans again every Monday (and on demand from the Actions tab) on `main`. A failed scheduled run emails whoever last changed the cron line.
+
+Run the same scans locally. The image scan needs Trivy installed (it is not a Python dependency); the repo scan can use Trivy's Docker image. Run the repo scan in a fresh clone, because it also reads an `.env` or `.venv` in the folder you run it from:
 
     docker compose build gateway
     trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 gateway-local   # the name the compose file builds
-    trivy fs .          # dependencies: requirements.txt, admin-ui/package-lock.json
-    trivy config .      # Dockerfile and the Compose files
+    docker run --rm -v "$PWD":/repo aquasec/trivy:latest fs --scanners vuln,secret,misconfig \
+      --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /repo
 
 `trivy image gateway-local` without flags shows every severity, including findings without a fix. Use that to see what is coming.
 
@@ -46,7 +53,7 @@ What to do with a finding:
 
 1. If it is in the base image (`python:3.13-slim`, `node:24-alpine`, `postgres:16-alpine`, `redis:7-alpine`), rebuild with `--pull` to get the newest tag, or bump the tag.
 2. If it is a Python or npm dependency, bump it in `requirements.txt` or `admin-ui/package.json`, run the tests, and rebuild.
-3. If it cannot be fixed and does not apply to how I use the package, record an accepted risk. `.trivyignore` is not in the repo yet. Create it in the repo root, one id per line, with a reason and a date:
+3. If it cannot be fixed and does not apply to how I use the package, record an accepted risk. Create `.trivyignore` in the repo root (it does not exist yet), one id per line, with a reason and a date:
 
        # 2026-12-15: reachable only through X, we do not use it. Review by 2027-03-15.
        CVE-2026-00000
@@ -270,8 +277,36 @@ The prod override sets the `json-file` driver with `max-size: 10m` and `max-file
 
 - The VM and its Terraform.
 - Alertmanager, so nothing sends an alert out.
-- `.trivyignore`; a Trivy scan of the mock image, the files and the Compose file in CI. `trivy config` (0.75, run locally) finds nothing in the repo; it only reads the Dockerfile, so I left the CI scan as it is.
+- A Trivy scan of the mock image, and any scan of the Compose files, the Caddyfile and the workflows: Trivy's config scanner only reads the Dockerfile here.
 - A registry: images are built on the VM, so a VM that is lost takes its old tags with it.
 - A scheduled Postgres dump and a tested restore.
 - A log collector.
 - A CI run of any of it: the repo is not pushed.
+
+## 7. Deployment strategy
+
+How a commit gets onto the VM and what protects it on the way. This describes `scripts/deploy.sh` and `.github/workflows/deploy.yml` as they are written.
+
+1. **What can start a deploy.** `deploy.yml` runs when `ci` finishes successfully for a push to `main` in this repo, or by hand from `main`. A pull request or another branch never deploys. CI includes the tests, the image scan and the repo scan, so a commit that fails one of them is not deployed. The whole job is skipped until the repository variable `DEPLOY_ENABLED` is `true`.
+2. **Secrets.** The job runs in the `production` environment, and the ssh key, host, user and pinned host key are secrets of that environment; the workflow token is read-only and the ssh connection uses `StrictHostKeyChecking=yes`. On the VM the application secrets live only in `/srv/gateway/.env`; `deploy.sh` refuses to run unless that file has mode 600, and it never prints a value from it. Rules on the environment itself (only `main`, a required reviewer) are settings in GitHub, not something the repo can enforce.
+3. **One deploy at a time.** The `deploy` concurrency group has `cancel-in-progress: false`, so a second deploy waits for the first instead of cutting it off. The group is per repository, so a gateway deploy and a Diablo deploy can overlap on the VM.
+4. **Build from the exact commit, on the VM.** The workflow passes the full commit sha of the CI run, not "latest main". `deploy.sh` fetches, checks that commit out and builds the image as `gateway-local:<short sha>`. The tag is how the running version is told apart from the previous one.
+5. **Replace the container.** `docker compose up -d` recreates the gateway container with the new tag. Postgres and Redis keep running, and Caddy is recreated only if the `Caddyfile` changed. The build is finished before this step, so the gap is the container swap plus its start-up.
+6. **Health gate.** The script waits up to 120 seconds (`WAIT_SECONDS`) for the container's health check to pass, and stops waiting early if the container exits or keeps restarting.
+7. **Smoke test on the VM.** From inside the container: `/health`, `/ready` and `/v1/status` must answer 200 (each retried five times), and if the startup log has an `admin API on` line it must say `trust_x_forwarded_for` is true (the check is skipped when the admin API is off).
+8. **Automatic rollback.** If the build, the start, the health gate or the smoke test fails, the script checks out the commit of the tag that was running before, starts that tag with `--no-build`, waits for health, runs the smoke test again and exits non-zero either way, so the workflow run is red. On a first deploy nothing was running, so there is nothing to roll back to.
+9. **Public check.** When the script succeeds, the workflow calls the public URL: `/health` with retries, `/ready`, and `/metrics` must answer 404. This check goes through Caddy and TLS, which the checks in step 7 do not. If it fails the run is red, but it does not roll back; only the script rolls back.
+10. **Scans.** The image and the repo files are scanned on every push in CI and again every week (section 2).
+
+### What this is not
+
+- It is not zero downtime and not blue/green. There is one VM and one gateway container. While the old container is stopped and the new one is not healthy yet, requests through Caddy fail. I have not measured how long that is; it is the start-up time of the app.
+- There is no registry. Images are built on the VM, so a rollback only works while the previous `gateway-local:<sha>` is still on the disk. Nothing removes old tags, but if I delete one or lose the VM, the way back is to check out the old commit and rebuild by hand. The build also uses the VM's CPU and memory while the gateway is serving.
+- There is no canary. Every request goes to the new version as soon as it is up.
+- Rollback is for code. A schema change is not undone (section 6, Rollback).
+
+### What I would change with more than one machine
+
+- Build the image once in CI and push it to a registry, then deploy it by digest. Every machine runs the same bytes, and a rollback means deploying the previous digest, not hoping an old tag is still on a disk.
+- Put the machines behind a load balancer and bring the new version up next to the old one: blue/green (switch all traffic after the new set passes its checks, keep the old set for a quick switch back) or canary (send a small share, compare error rate and latency from `/metrics`, then widen).
+- Write database migrations so the old code still works on the new schema (add first, remove later), because during a rollout both versions run against the same database and a code rollback cannot undo a migration.
