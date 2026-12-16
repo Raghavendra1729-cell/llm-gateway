@@ -63,7 +63,7 @@ No test calls Hugging Face or starts Sasta Ollama. Both are replaced by stand-in
 | `npx vitest run` | passed |
 | Concurrency, 50 runs of each test | last full pass: 100 passed, saved in `loadtest/results/concurrency-20261214-175829.txt` (run on 2026-12-14, not repeated) |
 | Load, failure and shutdown runs | `load-test.md`, with a result file next to every number |
-| Image scan | I ran `trivy image --severity HIGH,CRITICAL` on the gateway image once on 2026-12-14 and did not keep the output |
+| Image scan | CI now scans the exact image it pushes (see `.github/workflows/ci.yml`); locally I ran `trivy image --severity HIGH,CRITICAL` on the gateway image once on 2026-12-14 and did not keep the output |
 
 Checked by hand on 2026-12-15: a request with `response_format` to `small` skips `sasta` because of its capability flag and gets 503 `no_provider_available` when no other provider can serve it; a plain request to `small` reaches `sasta`; 429s show in `/admin/refusals` while a 401 and the 503s `no_provider_available`, `auth_unavailable` and `budget_unavailable` are not counted (only `limiter_unavailable` and `usage_backlog_full` are, see `BY_CODE` in `app/services/refusals.py`). The shutdown check is in `loadtest/results/shutdown-20261215-055528.txt`.
 
@@ -74,7 +74,23 @@ Checked by hand on 2026-12-15: a request with `response_format` to `small` skips
 
 ## Not tested
 
-- The deploy workflow has not run, because `DEPLOY_ENABLED` is not set. The `ci` workflow has run on GitHub and passes; I also ran Trivy locally (above).
+- No automated test covers `scripts/deploy.sh`, `ops/vm-deploy`, `scripts/backup.sh` or `scripts/restore-test.sh`. What I did instead is under "Deployment tests" below.
 - The dashboard has unit tests and a build check. There is no automated browser test; the screenshots in the README are from the running dashboard.
 - The automated tests use stand-ins for Sasta Ollama and Hugging Face. I sent a few requests to the real Sasta by hand through the gateway (`load-test.md`, shutdown section). No test reaches Hugging Face; the only record of real answers from it is the requests screenshot in the README (2026-12-15, with my own token in `.env`).
-- I deployed to the VM by running `scripts/deploy.sh` over ssh, not through the deploy workflow, so the workflow path in the runbook is unchecked.
+- A failed public check that triggers the workflow's own `Roll back` step. In the failure drill the script on the VM rolled back first, so that step was skipped.
+- A certificate renewal, and a deploy that changes a migration (the pre-deploy dump).
+
+## Deployment tests
+
+The deploy scripts (`scripts/deploy.sh`, `scripts/backup.sh`, `scripts/restore-test.sh`) and the ssh dispatcher (`ops/vm-deploy`) are not covered by pytest, and the repo has no automated test for them. CI runs shellcheck on `scripts/*.sh` and `ops/vm-deploy`, `docker compose config -q` on the four Compose files, `promtool check config` and `check rules`, and `caddy validate` on the `Caddyfile`. `tests/unit/test_metrics.py` covers `gateway_build_info`, and `tests/integration/test_routing.py` checks that `/v1/status` has the keys `version` and `providers`. What else I did, and what it showed:
+
+- **Fake `docker`.** I ran `deploy.sh` against a stand-in `docker` command to check its decisions without a real daemon. Those runs passed. The harness is a set of throwaway scripts of mine and is not committed in this repo.
+- **Real runs on the VM, 2026-12-16.** The first pull-by-digest deploy of the gateway took 24 s (about 6 s of that were failed health checks while Caddy, Postgres and Redis were recreated because their image tags were pinned that day). Later forward deploys took 6 to 20 s. A commit older than the running one was refused with exit 3, for both apps. A Diablo deploy printed "waiting for the deploy lock" and continued.
+- **A bug only the real run found.** The fake-`docker` tests had passed, but on the VM the dispatcher checked out the old commit before a rollback, so that commit's older `deploy.sh` ran and did not know `--image`. Rollback and refused older commits now run the `deploy.sh` that is on the host.
+- **Review findings, fixed:** `RepoDigests[0]` on a runner can be the local name instead of the ghcr one; a rollback to an old image failed the version check (it is now only checked for new images); an ssh disconnect could kill a deploy halfway (HUP is ignored and output goes through `tee`); the local `sha-` tag was applied before the `GIT_SHA` check.
+- **Rollback drill with old images.** On the VM I rolled both apps back to the images I had built on the VM before (`gateway-local:<sha>`, `diablo-app:<sha>`). The site stayed healthy, and going forward again worked. `/srv/deploy/deploys.log` has the lines.
+- **Failure drill through the real pipeline.** I pushed a commit that passes CI but cannot start in production (the prod providers file pointed at a file that does not exist). CI went green and the deploy job ran. `deploy.sh` saw "gateway container is restarting", rolled back to the previous image and logged `rolled-back` after 21 s; the deploy job ended red and the public site was back on the old version. Then I reverted the commit with a normal push: CI green, the deploy job succeeded by itself, `deploys.log` shows `ok` in 14 s, and `/v1/status` showed the new version. About 4 minutes from `git push` to live.
+- **The deploy workflow.** A manual `workflow_dispatch` deploy ran green end to end (settings check, ssh, verify; the rollback steps were skipped), and the push-to-deploy run above went through the same workflow.
+- **The deploy key.** From my Mac with the gateway key's forced command: `status` worked; `id` and `ls /; id` were refused; an ssh port forward was refused ("administratively prohibited"); asking the Diablo key to deploy the gateway image was refused; wrong input exited 2.
+- **Restore drill.** `scripts/restore-test.sh` on the VM restored the newest dump into a throwaway Postgres and the counts fit: `api_keys` 1, `usage_records` 13. I did not restore into the live database.
+- **No record of a run for:** a failed public check that triggers the workflow's `Roll back` step, a certificate renewal, a deploy that changes a migration, a scheduled run of `uptime.yml`, and a rebuild of the VM from nothing.

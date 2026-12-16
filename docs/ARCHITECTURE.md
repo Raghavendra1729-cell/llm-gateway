@@ -1,4 +1,6 @@
-# Design
+# Architecture
+
+How the gateway works inside, and where it runs. How a commit gets onto the VM is in [DEPLOYMENT.md](DEPLOYMENT.md). Running it day to day (metrics, backups, logs, failures) is in [OPERATIONS.md](OPERATIONS.md).
 
 ## High level
 
@@ -167,4 +169,37 @@ Before admit, a request reserves a slot (`UsageWriter.reserve`). If unwritten ro
 
 ### Observability
 
-One JSON log line per output line, with the request id. One access line per chat request. No prompt or answer text, and only the key prefix, is logged. Metrics have no key or user labels. `/metrics` needs `METRICS_TOKEN` as a bearer when set. The public `/v1/status` shows only name, health and last seen. The client's `X-Request-Id` (checked against `^[A-Za-z0-9._:-]{1,64}$`, else replaced) goes to the provider and onto every log line.
+One JSON log line per output line, with the request id. One access line per chat request. No prompt or answer text, and only the key prefix, is logged. Metrics have no key or user labels. `/metrics` needs `METRICS_TOKEN` as a bearer when set. The public `/v1/status` shows the running version (the commit's first 7 characters, from `GIT_SHA`) and, per provider, only name, health and last seen. `gateway_build_info{version}` on `/metrics` carries the same version. The client's `X-Request-Id` (checked against `^[A-Za-z0-9._:-]{1,64}$`, else replaced) goes to the provider and onto every log line.
+
+## Where it runs
+
+One Oracle Cloud Always Free VM (VM.Standard.A1.Flex, arm64, Ubuntu 24.04) runs both of my services with Docker Compose, as two Compose projects. The gateway project (`/srv/gateway`) has the gateway, its Postgres and Redis, Caddy, Prometheus and Grafana. The Diablo project (`/srv/diablo`) has the Diablo app, its Postgres and Qdrant. One Caddy, from the gateway project, serves both public host names with Let's Encrypt certificates: https://gateway-raghav.duckdns.org and https://diablo-raghav.duckdns.org.
+
+```mermaid
+flowchart LR
+  U[Visitors] -->|HTTPS 443| C
+  subgraph VM[Oracle Cloud VM, arm64, Docker Compose]
+    C[Caddy, gateway project]
+    subgraph G[gateway project]
+      GW[gateway] --> PG1[(Postgres)]
+      GW --> R[(Redis)]
+      P[Prometheus] --> GF[Grafana]
+    end
+    subgraph D[diablo project]
+      DB[diablo app] --> PG2[(Postgres)]
+      DB --> Q[(Qdrant)]
+    end
+    C -->|gateway host| GW
+    C -->|diablo host| DB
+    DB -->|caddy:8081| C
+    P -.->|scrape| GW
+    P -.->|monitor network| DB
+  end
+  GW -->|HTTPS| HF[Hugging Face router]
+```
+
+- **Request path.** Visitor, then Caddy, then the Diablo app, then `caddy:8081`, then the gateway, then the Hugging Face router. Diablo does not call the gateway directly. The gateway is not on the `edge` network; Diablo reaches it through a second Caddy listener, `caddy:8081` (see the end of the `Caddyfile`), which publishes no host port. That way the gateway only sees Caddy's address and the `X-Forwarded-For` header that Caddy writes (`TRUST_X_FORWARDED_FOR` is forced on in `docker-compose.prod.yml`), not one a container made up. `/metrics` answers 404 on both Caddy listeners.
+- **Networks.** `edge` has Caddy and the Diablo app only. `monitor` has Prometheus and the Diablo app only, so Prometheus can scrape `diablo:8200`. Each project also has its own default network. Postgres, Redis and the gateway are on the gateway project's default network only.
+- **Ports.** Only 22, 80 and 443 answer from outside. From outside I checked that 3001, 9090, 5432, 6379, 6333, 8100 and 8200 are closed. Prometheus and Grafana are bound to 127.0.0.1.
+- **Models.** Only the Hugging Face router is a provider on the VM (`providers.prod.yaml`). Sasta Ollama runs only on my Mac and is not deployed. Diablo's own Hugging Face fallback is off on the VM, so if the gateway is down the chat answers `model_unavailable`.
+- **The same picture in Diablo's repo:** [ARCHITECTURE.md](https://github.com/Raghavendra1729-cell/Diablo/blob/main/docs/ARCHITECTURE.md#where-it-runs).

@@ -6,7 +6,10 @@ Every model call in my projects goes through this one service. It takes OpenAI-s
 
 The screenshots in this README are from the running dashboard on my laptop on 2026-12-15. There is no automated browser test.
 
-The gateway is live at https://gateway-raghav.duckdns.org on one Oracle Cloud VM. It has no public page except `/health`, `/ready` and `/v1/status` (the status page is https://gateway-raghav.duckdns.org/v1/status); the API needs a gateway key.
+I wrote it because my other two projects both call a model, the credit I have is small and shared, and nothing else in front of them counted what each one spent.
+
+- Live: https://gateway-raghav.duckdns.org on one Oracle Cloud VM, behind Caddy with a Let's Encrypt certificate. `/health`, `/ready` and `/v1/status` (https://gateway-raghav.duckdns.org/v1/status, with the running version) are open; the API needs a gateway key, the dashboard at `/dashboard` needs the admin key, and `/metrics` answers 404 from outside.
+- Diablo, the chat agent that calls it, runs on the same VM: https://diablo-raghav.duckdns.org (code: https://github.com/Raghavendra1729-cell/Diablo).
 
 ## Run it
 
@@ -21,9 +24,19 @@ All five containers (gateway, postgres, redis, mock, mock-b) should say `healthy
 
 The dashboard is at http://localhost:8100/dashboard and asks for the `ADMIN_KEY`. Without a `.env`, or with `ADMIN_KEY` left empty, the stack still starts but every `/admin` call gets 503 `admin_disabled`, so the dashboard cannot log in.
 
-It needs Docker with Compose and nothing else. The tests need Python 3.13 and Node 20 or newer, the load tests need k6, and `main` and `small` only give real answers when Sasta Ollama runs on port 8000 (its own repo) or `HF_TOKEN` is set.
+It needs Docker with Compose and nothing else. The tests need Python 3.13 and Node 24 (what CI and the Dockerfile use), the load tests need k6, and `main` and `small` only give real answers when Sasta Ollama runs on port 8000 (its own repo) or `HF_TOKEN` is set.
 
-Ports: gateway 8100, Postgres 5433, Redis 6380, mocks 9100 and 9101. If one is taken, `GATEWAY_PORT`, `POSTGRES_PORT`, `REDIS_PORT`, `MOCK_PORT` and `MOCK_B_PORT` change the host ports. All of them listen on 127.0.0.1 only; `GATEWAY_BIND=0.0.0.0` in `.env` opens the gateway port to other machines. `POSTGRES_PASSWORD` and `REDIS_PASSWORD` can stay empty on a laptop: Postgres then uses the password `gateway` and Redis has none. For a public host there is `docker-compose.prod.yml`, which refuses to start without both passwords and `SITE_ADDRESS`, adds Caddy for HTTPS and publishes nothing else; [`docs/DEPLOY.md`](docs/DEPLOY.md) has the steps.
+Ports: gateway 8100, Postgres 5433, Redis 6380, mocks 9100 and 9101. If one is taken, `GATEWAY_PORT`, `POSTGRES_PORT`, `REDIS_PORT`, `MOCK_PORT` and `MOCK_B_PORT` change the host ports. All of them listen on 127.0.0.1 only; `GATEWAY_BIND=0.0.0.0` in `.env` opens the gateway port to other machines. `POSTGRES_PASSWORD` and `REDIS_PASSWORD` can stay empty on a laptop: Postgres then uses the password `gateway` and Redis has none. For a public host there is `docker-compose.prod.yml`, which refuses to start without both passwords and `SITE_ADDRESS`, adds Caddy for HTTPS and publishes nothing else; [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) has the steps.
+
+## How it ships
+
+1. I push to `main`. CI runs the tests, the dashboard checks, shellcheck, `docker compose config`, `promtool`, `caddy validate` and a Trivy scan of the repo.
+2. If everything passes, one job builds the image once on an arm64 runner (the VM is arm64), scans that exact image with Trivy and pushes it to ghcr.io.
+3. A deploy job (only when the repository variable `DEPLOY_ENABLED` is `true`) connects to the VM over ssh with a key that can run one forced command, which pulls the image by digest and replaces the gateway container.
+4. The VM checks health and the running version (`/v1/status` has a `version` field), and rolls back to the previous image by itself if that fails. The workflow then checks the public URL and rolls back if that fails.
+5. The VM is one machine, so every deploy restarts the gateway for a few seconds: there is no blue/green and no staging.
+
+I ran a commit that passes CI but cannot start in production through this pipeline: the VM rolled back by itself after 21 s, and a revert pushed the same way was live about 4 minutes after `git push`. The details, the failure paths and everything I ran are in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 ## Measured results
 
@@ -48,7 +61,7 @@ My other two projects both call a model: Diablo (a chat agent over my GitHub rep
 
 Diablo sends the alias `main` for its chat turns and `small` for one short email-cleanup call.
 
-Hugging Face is set up as the provider `hf` but is switched off while `HF_TOKEN` is empty. `main` is hf first, then sasta; `small` is sasta first, then hf. Without a token both reach `sasta`. A request with `response_format` to `small` skips `sasta` because it is flagged as not supporting it, and gets 503 `no_provider_available` when no other provider can serve it. [`docs/RUNBOOK.md`](docs/RUNBOOK.md) has the connect steps.
+Hugging Face is set up as the provider `hf` but is switched off while `HF_TOKEN` is empty. `main` is hf first, then sasta; `small` is sasta first, then hf. Without a token both reach `sasta`. A request with `response_format` to `small` skips `sasta` because it is flagged as not supporting it, and gets 503 `no_provider_available` when no other provider can serve it. [`docs/OPERATIONS.md`](docs/OPERATIONS.md) has the connect steps for running all three on a laptop. On the VM, Diablo reaches the gateway through Caddy's internal listener and only the Hugging Face router is a provider; [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#where-it-runs) has the picture.
 
 ### Switching on Hugging Face
 
@@ -92,20 +105,19 @@ In the code a request goes route (`app/api/chat.py`) to service (`app/services/c
 The docs:
 
 - [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md): what it must do and the targets
-- [`docs/DESIGN.md`](docs/DESIGN.md): how it works
-- [`docs/DECISIONS.md`](docs/DECISIONS.md): the choices I made and what I gave up
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): how it works inside, and where it runs (the VM, networks, request path)
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md): the environment, the pipeline from `git push` to live, credentials, settings, deploying and rolling back by hand, and what I ran
+- [`docs/OPERATIONS.md`](docs/OPERATIONS.md): monitoring and alerts, scans, backups and restore, logs, TLS, and what to do when something fails
+- [`docs/DECISIONS.md`](docs/DECISIONS.md): the choices I made and what I gave up, including the deployment ones
 - [`docs/API.md`](docs/API.md): endpoints and error codes
-- [`docs/RUNBOOK.md`](docs/RUNBOOK.md): running, connecting, fixing
-- [`docs/DEPLOY.md`](docs/DEPLOY.md): deploying to a public host, rollback, Trivy, Prometheus, Grafana, backups
-- [`docs/DEPLOY.md#7-deployment-strategy`](docs/DEPLOY.md#7-deployment-strategy): how a commit reaches the VM, how it rolls back, and what that does not give me
-- [`docs/TESTING.md`](docs/TESTING.md) and [`docs/load-test.md`](docs/load-test.md): how I checked it
+- [`docs/TESTING.md`](docs/TESTING.md) and [`docs/load-test.md`](docs/load-test.md): how I checked it, including the deployment tests
 - [`docs/incidents.md`](docs/incidents.md): bugs I found and how I fixed them
 
 ## Monitoring
 
-Prometheus and Grafana are in `docker-compose.monitoring.yml` with a provisioned dashboard. After creating `monitoring/metrics_token` (see [`docs/DEPLOY.md`](docs/DEPLOY.md)), run `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana`. Prometheus is at http://localhost:9090 and Grafana at http://localhost:3001 (user `admin`, password from `GRAFANA_ADMIN_PASSWORD` in `.env`). Both are published on 127.0.0.1 only.
+Prometheus and Grafana are in `docker-compose.monitoring.yml`, with a provisioned data source and two provisioned dashboards, "LLM gateway" and (on the VM) "Diablo". After creating `monitoring/metrics_token` (see [`docs/OPERATIONS.md`](docs/OPERATIONS.md#running-prometheus-and-grafana-on-a-laptop)), run `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana`. Prometheus is at http://localhost:9090 and Grafana at http://localhost:3001 (user `admin`, password from `GRAFANA_ADMIN_PASSWORD` in `.env`). Both are published on 127.0.0.1 only; on the VM I reach them with an ssh tunnel.
 
-![Grafana dashboard](docs/images/grafana.png)
+The "LLM gateway" dashboard shows requests per second by status, the latency the gateway adds, time to first token by provider, tokens per second, refused requests, failovers, which providers are up, which breakers are open, the usage queue, Redis errors and a "Running version" panel, with a marker on the graphs when the version changes. Seven alert rules are in `monitoring/alerts.yml`; there is no Alertmanager, so they only show on the Prometheus page. [`docs/OPERATIONS.md`](docs/OPERATIONS.md#monitoring) has the metric list and the alerts.
 
 ## The dashboard
 
@@ -211,12 +223,18 @@ Then open http://localhost:8100/dashboard, log in with `ADMIN_KEY`, and the requ
 
 The integration tests start the gateway and mock providers inside the test process and use their own database, so run one pytest session at a time. Both suites passed on 2026-12-15. [`docs/TESTING.md`](docs/TESTING.md) lists what each kind of test proves and how to run the slow ones.
 
-## Not done yet
+## Limits
 
-- It is live at https://gateway-raghav.duckdns.org, but I deployed it by hand: I ran `scripts/deploy.sh` on the VM over ssh. The deploy workflow has not run yet, because the repository variable `DEPLOY_ENABLED` is not set, so every deploy run is skipped. The `ci` workflow runs on GitHub and passes. The deploy script has also run against a local clone, including a rollback.
-- No automated test calls the real Hugging Face router. The tests use a local stand-in; the only record of real answers is the requests screenshot above.
+- One VM: every deploy restarts the gateway container, so requests fail for a few seconds. No blue/green, no canary, no staging environment.
+- Pull requests and branch protection are not enforced. I push to `main` on a solo repo; CI still gates the image and the deploy.
+- No Alertmanager: alerts show on the Prometheus page only. Database backups are on the same VM unless I copy them off by hand.
+- The container images on ghcr.io are public. Whether Oracle reclaims an almost idle instance on a Pay As You Go account is not verified.
+- Sasta Ollama runs only on my Mac and is not deployed; on the VM the Hugging Face router is the only provider.
+- Diablo's gateway key has no per-visitor limit yet on the VM.
+- No automated test calls the real Hugging Face router. The tests use a local stand-in; the only record of real answers is the requests screenshot above and one question through the live site.
 - Health and breaker state live in each gateway process, so several copies would each keep their own.
 - No limit on how many streams one key can keep open at once.
 - Token counts are estimated from characters when a provider does not report usage.
 - Usage rows still in memory are lost if the process is killed.
 - There is no automated browser test of the dashboard. It has unit tests and a build check only.
+- Nothing in the repo tests `scripts/deploy.sh` or `ops/vm-deploy` automatically; I checked them with shellcheck, bad-input tests and real runs on the VM ([`docs/TESTING.md`](docs/TESTING.md#deployment-tests)).

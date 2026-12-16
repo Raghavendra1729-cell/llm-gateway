@@ -114,10 +114,10 @@ Each entry: what I chose, the main alternative I rejected, and why. Limits I acc
 - **Why:** Diablo visitors type free text; I do not want it in a second system.
 
 ## D21. Public endpoints
-- **Choice:** `/v1/status` is open and shows only provider name, usable and last seen. `/metrics` needs `Authorization: Bearer <METRICS_TOKEN>` (scheme in any case) when it is set and is open when it is empty, with a warning at startup.
+- **Choice:** `/v1/status` is open and shows the running version and, per provider, only name, usable and last seen. `/metrics` needs `Authorization: Bearer <METRICS_TOKEN>` (scheme in any case) when it is set and is open when it is empty, with a warning at startup.
 - **Rejected:** Full admin view on public status. Closing `/metrics` when the token is empty: on a laptop Prometheus and the tests scrape it without one, and closing it would need a second setting to open it again.
 - **Why:** Public endpoints show nothing per key. Metrics have no key or user labels either.
-- **Limit:** A deploy that forgets `METRICS_TOKEN` publishes traffic and error counts. The Caddyfile in the runbook does not pass `/metrics` through, so this needs two mistakes.
+- **Limit:** A deploy that forgets `METRICS_TOKEN` publishes traffic and error counts. The `Caddyfile` in the repo does not pass `/metrics` through, so this needs two mistakes.
 
 ## D22. Stack
 - **Choice:** Python 3.13 and FastAPI, asyncpg with hand-written SQL and numbered migrations, one VM with Compose (nothing hosted yet), a real mock provider with runtime controls, k6 for load.
@@ -154,6 +154,29 @@ Each entry: what I chose, the main alternative I rejected, and why. Limits I acc
 - **Why:** A mis-click on a production key stops a caller at once. A reload logs me out (D26); filters in the query string are still there after it.
 - **Limit:** The key search runs in the browser over the whole list, which is fine for tens of keys.
 
+## Deployment
+
+How a commit reaches the VM is in [DEPLOYMENT.md](DEPLOYMENT.md). These are the choices behind it.
+
+- **Build once in CI, pull by digest on the VM.**
+  - *Choice:* CI builds the image once on a native arm64 runner, scans that exact image with Trivy, and pushes it to ghcr.io. The VM only pulls it by digest and starts it. `deploy.sh` also refuses an image whose baked-in `GIT_SHA` is not the commit.
+  - *Rejected:* Building on the VM, which is what I did first (`gateway-local:<sha>`). It used the VM's CPU and memory while the site was serving, the bytes that ran were not the bytes that were scanned, and a rollback only worked while an old image was still on the disk. The image job runs on a native arm64 runner, not under emulation, so the image that is scanned is the arm64 image that runs.
+  - *Cost:* The images are public, so there is no registry login on the VM. There is nothing secret in them, but anyone can pull them.
+- **Push over ssh with a forced-command key, not a pull agent or Kubernetes.**
+  - *Choice:* GitHub Actions runs ssh with a key that can only run `vm-deploy gateway`, which accepts `deploy <sha> <image>`, `rollback` and `status`. Each repo has its own key, and the app name comes from the `authorized_keys` line, so the gateway key cannot deploy Diablo.
+  - *Rejected:* A pull agent on the VM that polls for new images (one more thing to run and secure, and the deploy result would not show in the workflow run). Kubernetes (far more machinery than one 12 GB VM with two small stacks needs). A personal ssh key in GitHub (it can do anything).
+  - *Why:* The workflow run shows the result of the deploy, the verify and the rollback in one place, and a leaked key can deploy only an image from my own registry path that is on `origin/main`.
+- **One host-wide lock.** `deploy.sh` of both apps takes the same `flock` and waits up to 900 s. The two apps share one VM, one Caddy and one Docker daemon, and a gateway deploy can recreate Caddy, so two deploys at once could leave either of them half done. Waiting is simpler than reasoning about every overlap.
+- **Deploys never go backwards by accident.** A commit older than the running one is refused (exit 3) unless I say `--allow-older`. Two pushes in quick succession, or a re-run of an old workflow, cannot replace a newer version.
+- **The running version is part of the check.** `/v1/status` reports `GIT_SHA`, so the smoke test on the VM and the public check in the workflow can tell the new version from the old one answering. A deploy that "succeeds" while the old container still serves would otherwise look green.
+- **No blue/green or canary on one VM.** There is one machine and one gateway container, so a second copy would have to share the same ports and database, and it would use RAM and CPU I want to leave free. What I have instead is a health gate, a smoke test that checks the version, and an automatic rollback. The price is seconds of failed requests on every deploy ([DEPLOYMENT.md](DEPLOYMENT.md#what-this-is-not)).
+- **Backups on the VM, plus a manual pull.** The dump runs from cron and before a deploy that changes the migrations, and I copy dumps to my Mac by hand with rsync. A real off-site copy would need a bucket and its credentials, which I did not set up. A restore test runs against a throwaway Postgres with no network.
+- **Free tier only, and DuckDNS.** The VM is an Always Free shape. The account is on Pay As You Go only to avoid capacity errors, and a quota policy caps it at the free amounts and a budget alert watches it. DuckDNS gives free host names that Let's Encrypt can issue certificates for. The cost is that I do not own the domain and that Oracle's treatment of an idle Pay As You Go instance is something I have not verified.
+- **No Alertmanager.** Alert rules are loaded and shown on the Prometheus page, but nothing sends them anywhere. Alertmanager needs somewhere to send to (email or chat) and its own secrets, and for a demo on one VM I chose a scheduled outside check in GitHub (`uptime.yml`), which emails me on a failed run. This is a limit.
+- **Solo pull request flow.** I push straight to `main`. Pull requests and branch protection are not enforced, because there is one person. CI still has to pass before the image is pushed and before the deploy job runs, so the gate is on the artifact, not on the branch.
+- **Deploy only from a push to this repo's `main`.** The deploy job is in `ci.yml` and needs every other job. It runs only for a push event on `main`, and only when the repository variable `DEPLOY_ENABLED` is `true`. `deploy.yml` is called by it, or started by hand from `main` (`workflow_dispatch`); it uses the `production` environment, and every workflow sets `permissions` to the minimum. Every action is pinned to a commit. I do not use a `workflow_run` trigger: it also matches a pull request from a fork whose branch is named `main`, and CI passing on such a PR would deploy the fork's code to my VM over ssh. (The first version of this deploy did use it, which is why I changed it.)
+- **The gateway owns Caddy and the monitoring stack.** One Caddy serves both host names, so the gateway project holds it, and Diablo adds its site block through the `caddy-sites/` folder. Diablo calls the gateway through Caddy's internal listener, not directly, so the gateway only sees an address Caddy wrote (D26). The cost is that a gateway deploy can recreate Caddy, and Diablo's site is briefly down with it.
+
 ## Limits I accept
 - Up to 2x the limit in the first minute (D1).
 - Mostly fail-closed on Redis trouble; pool timeout can give 5 s of 503 (D3).
@@ -166,3 +189,4 @@ Each entry: what I chose, the main alternative I rejected, and why. Limits I acc
 - No cap on open streams per key.
 - No automated test reaches the real Hugging Face service (D18).
 - Anyone sharing my address can lock me out of the dashboard for up to 10 minutes (D26).
+- One VM: every deploy restarts the gateway container; no blue/green, no canary, no staging. No Alertmanager. Backups are on the same VM unless I copy them. The images on ghcr.io are public (Deployment).

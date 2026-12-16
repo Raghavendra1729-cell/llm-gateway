@@ -72,12 +72,12 @@ When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 20
 |---|---|---|
 | GET | `/health` | the process is alive |
 | GET | `/ready` | 200 when Redis and Postgres answer, else 503 with `failed` |
-| GET | `/v1/status` | public provider list for Diablo's status page |
+| GET | `/v1/status` | public version and provider list for Diablo's status page |
 | GET | `/metrics` | Prometheus text; needs `Authorization: Bearer <METRICS_TOKEN>` when that is set |
 
 `/docs`, `/redoc` and `/openapi.json` are off unless `API_DOCS=true`.
 
-`/v1/status` returns `{"providers": [{"name": "mock", "healthy": true, "last_seen": "2026-12-14T08:49:10Z"}]}`. `last_seen` is the last successful check or request, `null` if never.
+`/v1/status` returns `{"version": "0d5a0dd", "providers": [{"name": "mock", "healthy": true, "last_seen": "2026-12-14T08:49:10Z"}]}`. `version` is the first 7 characters of the commit the image was built from (`GIT_SHA`), or `dev` for a local build; `deploy.sh` and the deploy workflow compare it with the commit they deployed. `last_seen` is the last successful check or request, `null` if never.
 
 `healthy` is not live. A provider is marked down after two failed pings in a row, one every `HEALTH_INTERVAL_S` (5 s by default, `.env.example`) with a 2 s ping timeout. After a provider dies it can still show `healthy: true` for about 10 s when connections are refused, and up to about 14 s when it hangs instead. A failed chat request does not change `healthy` by itself; it only counts toward the breaker, which makes `healthy` false after 5 failures in 30 s. Compare `last_seen` with the current time to see how old the last good sign is.
 
@@ -90,12 +90,14 @@ When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 20
 | `gateway_ttft_seconds{provider}` | histogram | time to the first chunk with output (content, tool calls or reasoning); for non-streaming, until the whole answer arrived |
 | `gateway_tokens_total{direction}` | counter | prompt and completion tokens |
 | `gateway_rate_limited_total{kind}` | counter | 429s by `error.code` |
+| `gateway_refused_total{reason}` | counter | every refusal by `error.code`, the 429s above plus the 503s `limiter_unavailable` and `usage_backlog_full` |
 | `gateway_failovers_total{from_provider,to_provider}` | counter | moves to the next provider |
 | `gateway_provider_up{provider}` | gauge | 1 when the provider can take traffic |
 | `gateway_breaker_open{provider}` | gauge | 1 when its breaker is open |
 | `gateway_usage_slots_held` | gauge | requests in flight holding a usage slot; 0 when idle |
 | `gateway_usage_rows_unwritten` | gauge | usage rows queued or being written |
 | `gateway_redis_errors_total` | counter | failed Redis calls |
+| `gateway_build_info{version}` | gauge | always 1; the label is the running version (same value as `/v1/status`) |
 
 ## Admin (header `X-Admin-Key`)
 
@@ -124,6 +126,6 @@ Refused requests:
     {"data": [{"minute": "2026-12-15T09:41:00Z", "key_id": "…", "status": "rate_limited", "count": 14},
               {"minute": "2026-12-15T09:40:00Z", "key_id": "…", "status": "rate_limited", "count": 3}]}
 
-`status` is one of `rate_limited`, `user_rate_limited`, `budget_exceeded`, `limiter_unavailable`, `usage_backlog_full`. These are counters per minute, key and reason, not rows (why: see DESIGN.md, Tables).
+`status` is one of `rate_limited`, `user_rate_limited`, `budget_exceeded`, `limiter_unavailable`, `usage_backlog_full`. These are counters per minute, key and reason, not rows (why: see ARCHITECTURE.md, Tables).
 
 Usage row `status` values: `ok`, `upstream_error`, `upstream_timeout`, `upstream_rejected`, `no_provider_available` (after admission, every target was skipped), `stream_error`, `client_cancelled`. Requests refused at admission (401, 400, 429, the 503s above) write no usage row; the five refusal reasons are counted instead.

@@ -1,0 +1,224 @@
+# Operations
+
+What I look at to know the gateway is fine, how its data is backed up, and what I do when something is wrong. How a version gets onto the VM is in [DEPLOYMENT.md](DEPLOYMENT.md). On the VM every command below runs in `/srv/gateway`, and `.env` there has `COMPOSE_FILE` set to the four production files (see the settings table in DEPLOYMENT.md), so a plain `docker compose` means the production stack. Never run the plain dev `docker-compose.yml` on the VM. Running it on a laptop is at the end of this page and in the README.
+
+## Monitoring
+
+Prometheus (15 days of data, bound to 127.0.0.1) and Grafana (127.0.0.1) run in this project, from `docker-compose.monitoring.yml` and, on the VM, `docker-compose.monitoring.prod.yml`. `scripts/deploy.sh` turns them on when `GRAFANA_ADMIN_PASSWORD` is set in `.env`. Prometheus scrapes the gateway at `gateway:8100/metrics` every 15 s and Diablo at `diablo:8200/metrics`, each with a bearer token read from a file (`monitoring/metrics_token`, `monitoring/diablo_token`, both in `.gitignore`). `deploy.sh` writes `metrics_token` from `METRICS_TOKEN`, changes the owner of both files to the user the Prometheus image runs as (65534, mode stays 600), and restarts Prometheus so it reads them. Diablo's token only opens Diablo's `/metrics`; the admin key is never given to Prometheus.
+
+The prod file also joins Prometheus to the `monitor` network (only Prometheus and Diablo's app are on it), and mounts Diablo's `monitoring/alerts.yml` and `monitoring/grafana/dashboards/` from `/srv/diablo` (`DIABLO_DIR`). So a change to either file in Diablo reaches the VM with Diablo's next deploy and a restart of Prometheus and Grafana; there is no manual copy. The empty `monitoring/grafana/dashboards/diablo/` folder in this repo is only the mount point. A `sasta` scrape job exists for my laptop; on the VM its target list is empty.
+
+I do not keep Prometheus or Grafana on a public port. Prometheus has no login. To open them from my Mac, tunnel to them:
+
+```
+ssh -L 9090:127.0.0.1:9090 -L 3001:127.0.0.1:3001 <my login>@gateway-raghav.duckdns.org
+```
+
+and open http://localhost:3001 (Grafana, user `admin`, password `GRAFANA_ADMIN_PASSWORD`; Grafana only reads that variable on its first start, later changes need `docker compose exec grafana grafana cli admin reset-admin-password ...`) or http://localhost:9090 (Prometheus). If I ever want Grafana reachable from anywhere, it goes behind Caddy with its own login, never as a published port.
+
+### The dashboards
+
+Two dashboards are provisioned from files, so there is nothing to click together, and Grafana shows them read-only. To change one, edit the JSON and restart Grafana, or edit in the UI and export it back.
+
+"LLM gateway" (`monitoring/grafana/dashboards/llm-gateway.json`, refresh 15 s) has panels for: requests per second by status, gateway added latency p50 and p99, time to first token p50 and p99 by provider, tokens per second, refused per second (429 rate limits only, and all reasons including the 503s), failovers per second, provider up, breaker open, usage slots held and unwritten rows, Redis errors per second, and a "Running version" panel that reads `gateway_build_info`. A "Deploys" annotation marks the moment the version label changes (the query is `gateway_build_info unless gateway_build_info offset 5m`). A collapsed row at the bottom has optional panels for Sasta Ollama and Diablo; they are empty when those targets are down. The second dashboard, "Diablo", comes from Diablo's repo and has its own running-version panel and deploy annotations.
+
+### Alerts
+
+`monitoring/alerts.yml` has seven rules. Together with Diablo's nine, 16 rules are loaded on the VM and none is firing. Every metric name in them exists in the table below. I checked the file with `promtool check rules` (CI does too). The thresholds are starting points I would tune after seeing real traffic.
+
+| Alert | Fires when |
+|---|---|
+| `GatewayDown` | the scrape of the gateway fails for 1 minute |
+| `ProviderDown` | `gateway_provider_up` is 0 for 2 minutes |
+| `BreakerOpen` | `gateway_breaker_open` is 1 for 1 minute |
+| `ErrorRate` | more than 5% of finished requests end in an error status for 5 minutes |
+| `RefusalRate` | more than 1 refusal per second for 10 minutes (`gateway_refused_total`) |
+| `RedisErrors` | any Redis error rate for 2 minutes |
+| `UsageBacklog` | unwritten usage rows above 800 for 2 minutes (the default `USAGE_BUFFER_MAX` is 1000; change 800 if it changes) |
+
+There is no Alertmanager, so an alert shows on the Prometheus page (Alerts) and goes nowhere else. That is a limit, and it is why I also have the outside check below. There is no direct Postgres metric. A Postgres outage shows up as `UsageBacklog`, and `GET /ready` names it too.
+
+### Outside check
+
+`.github/workflows/uptime.yml` runs every 30 minutes on GitHub. It asks `/health` and `/ready` of both public host names (five tries, 15 s apart) and warns when a certificate expires within 14 days. It needs no secrets and no checkout. GitHub emails me when a run fails. It is committed, but I have not seen a scheduled run, and GitHub pauses scheduled workflows after 60 days without activity in a repository.
+
+### Metrics
+
+`GET /metrics` is Prometheus text. These are all the series, from `app/services/metrics.py`. Labels carry alias, provider, status, limit kind and version only, never a key or a user id.
+
+| Name | Type | Labels | What it tells you |
+|---|---|---|---|
+| `gateway_requests_total` | counter | `alias`, `provider`, `status` | every chat request that ended. `status` is the usage status: `ok`, `upstream_error`, `upstream_timeout`, `upstream_rejected`, `no_provider_available`, `stream_error`, `client_cancelled`. `provider` is `none` when no provider answered |
+| `gateway_added_latency_seconds` | histogram | none | time the gateway itself added to a request |
+| `gateway_ttft_seconds` | histogram | `provider` | time to the first chunk with output; for non-streaming, until the whole answer arrived |
+| `gateway_tokens_total` | counter | `direction` (`prompt`, `completion`) | tokens served |
+| `gateway_rate_limited_total` | counter | `kind` | 429s by `error.code`: `rate_limit_exceeded`, `user_rate_limit_exceeded`, `budget_exceeded`. It does not count the two 503 refusals |
+| `gateway_refused_total` | counter | `reason` | every refusal by `error.code`: the three above plus the 503s `limiter_unavailable` and `usage_backlog_full` |
+| `gateway_failovers_total` | counter | `from_provider`, `to_provider` | requests moved to the next provider |
+| `gateway_provider_up` | gauge | `provider` | 1 when the provider can take traffic |
+| `gateway_breaker_open` | gauge | `provider` | 1 when its breaker is open |
+| `gateway_usage_slots_held` | gauge | none | requests in flight holding a place for their usage row; 0 when idle |
+| `gateway_usage_rows_unwritten` | gauge | none | usage rows queued or being written, not yet in Postgres |
+| `gateway_redis_errors_total` | counter | none | Redis calls that failed |
+| `gateway_build_info` | gauge | `version` | always 1; the label is the running version (the commit's first 7 characters, from `GIT_SHA`; `dev` for a local build). It is set when `/metrics` is read |
+
+There is no total-latency histogram and no Postgres metric. `gateway_rate_limited_total` counts only 429s; the 503 refusals are in `gateway_refused_total`, which I added later, so it has no history before that. They are also on the dashboard's refused page and `/admin/refusals`. The gateway uses its own registry, so there are no Python process metrics.
+
+### Who may read `/metrics`
+
+When `METRICS_TOKEN` is set, the request needs `Authorization: Bearer <token>`; the check is a constant-time compare, and a missing or wrong token gets 401 `invalid_api_key`. When it is empty, `/metrics` answers anyone, and the gateway logs a warning at startup. On the public host name Caddy answers 404 for `/metrics` and anything under it whatever the token, and so does the internal listener `caddy:8081`. So only Prometheus, over the Compose network at `gateway:8100`, reaches it. To check by hand from the VM:
+
+```
+docker compose exec gateway python -c "import urllib.request as u; print(u.urlopen('http://localhost:8100/health').status)"
+curl -s -o /dev/null -w '%{http_code}\n' https://gateway-raghav.duckdns.org/metrics      # 404
+```
+
+Diablo's app shares the `monitor` network with Prometheus, so Diablo (or anyone who gets code running inside it) can open Prometheus's web API at `prometheus:9090`, which has no login. I accepted that. Prometheus holds metrics only, with labels that are alias, provider, status, token direction, refusal reason and error code names (gateway) and tool, result, outcome, reply kind and the build version (Diablo). I read the metric definitions in both repos and none has a key, token, prompt, address or visitor id as a label. The bearer token files are mounted into Prometheus, but its API only shows the file path, not the contents. Prometheus is not started with `--web.enable-lifecycle` or `--web.enable-admin-api` in any Compose file here, so the API is read-only. The other way would have been a proxy in front of Prometheus, or a published host port, which is more to run and more to get wrong than a read-only metrics API on a network with one other container.
+
+### Health and status endpoints
+
+| Endpoint | Auth | For |
+|---|---|---|
+| `GET /health` | none | The process is up. The Dockerfile and Compose health checks use it. It checks nothing else |
+| `GET /ready` | none | 200 only when Redis and Postgres both answer, else 503 with `failed` |
+| `GET /v1/status` | none | `version` (the deployed commit's first 7 characters) and the providers with `healthy` and `last_seen` |
+
+### Running Prometheus and Grafana on a laptop
+
+Create the token files first (no trailing newline, mode 600; with `METRICS_TOKEN` empty the file is empty and the gateway ignores the header), then start them:
+
+```
+grep '^METRICS_TOKEN=' .env | cut -d= -f2- | tr -d '\n' > monitoring/metrics_token
+chmod 600 monitoring/metrics_token
+touch monitoring/diablo_token
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana
+```
+
+Prometheus is at http://localhost:9090 (`/targets` should show `gateway` UP) and Grafana at http://localhost:3001 (user `admin`; if `GRAFANA_ADMIN_PASSWORD` is empty the password is `admin-local`, acceptable only because the port is bound to 127.0.0.1). A job whose project is not running shows DOWN; nothing else depends on it.
+
+## Security scans
+
+Two jobs in `.github/workflows/ci.yml` use the Trivy action (pinned by commit, severity `HIGH,CRITICAL`, `exit-code: "1"`, `ignore-unfixed: true`): `image` scans the exact arm64 image that is about to be pushed, and `trivy-repo` scans the checkout (`scanners: vuln,secret,misconfig`: dependency lockfiles, committed secrets, the Dockerfile). A job fails on a high or critical finding that has a fix; findings without a fix are not reported. The misconfiguration scanner only reads the Dockerfile here, not the Compose files, the Caddyfile or the workflows, so those are not covered by a scan. Nothing scans the mock image.
+
+New CVEs appear without any commit, so `.github/workflows/security-scan.yml` runs every Monday (and on demand from the Actions tab): Trivy on the pushed `ghcr.io/raghavendra1729-cell/llm-gateway:main` image and on the repo, and a report-only scan of the pinned third-party images read from the Compose files (Postgres, Redis, Caddy, Prometheus, Grafana). Those only write a summary, because I cannot fix a CVE in Postgres myself, only see it and bump the pinned tag. A failed scheduled run emails whoever last changed the cron line.
+
+To run the same scans locally (the image scan needs Trivy installed; run the repo scan in a fresh clone, because it also reads an `.env` or `.venv` in the folder):
+
+```
+docker compose build gateway
+trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 gateway-local
+docker run --rm -v "$PWD":/repo aquasec/trivy:latest fs --scanners vuln,secret,misconfig \
+  --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /repo
+```
+
+What to do with a finding: if it is in a base image (`python:3.13-slim`, `node:24-alpine`), rebuild or bump the tag; if it is a Python or npm dependency, bump it in `requirements.txt` or `admin-ui/package.json`, run the tests and push; if it cannot be fixed and does not apply to how I use the package, put its id in a `.trivyignore` in the repo root with a reason and a date to review (there is none now because nothing needs one).
+
+## Backups and restore
+
+- **What.** `scripts/backup.sh` dumps the gateway's Postgres with `pg_dump -Fc`, checks the file with `pg_restore --list`, and writes it with mode 600 to `/srv/backups/gateway/gateway-<UTC time>.dump`. Postgres holds the keys, usage rows, refusal counters and provider events. Redis is not backed up: it holds only what can be rebuilt (rate-limit buckets, the key cache, revocation markers, admin login counters). Budgets rebuild from the usage rows on the next request, and a revoked key stays revoked after a Redis loss because `active` is false in Postgres.
+- **When.** Cron on the VM at 03:15 for the gateway (03:30 for Diablo); the lines are in `ops/crontab.example`, installed with `crontab ops/crontab.example`. `deploy.sh` also takes a dump tagged `pre-deploy` before a deploy that changes `app/db/migrations`.
+- **How long.** Daily dumps are kept 14 days, `pre-deploy` dumps 30. Every run adds a line (UTC time, app, file, OK or FAILED, size or error) to `/srv/backups/backups.log`, and cron's own output goes to `/srv/backups/cron.log`. Cron mails nothing, so I check those files.
+- **Where.** On the same VM. If the VM is lost, so are the dumps, unless I have copied them. Copying is manual: from my Mac, `rsync -av <my login>@gateway-raghav.duckdns.org:/srv/backups/ ~/vm-backups/`. This is a limit.
+- **Restore test.** `scripts/restore-test.sh` restores the newest dump into a throwaway Postgres container of the same image with no network, compares row counts of `api_keys`, `usage_records`, `provider_events` and `refused_requests` with the live database, removes the container, and exits non-zero if something is wrong. A restored table may have fewer rows than live (rows added since the dump) but not more, and must not be empty when live has rows. I ran it on the VM on 2026-12-16 and it passed: `api_keys` 1, `usage_records` 13. The crontab file suggests running it once a month by hand.
+- **Restore for real.** Stop the gateway (`docker compose stop gateway`), then `docker compose exec -T postgres pg_restore -U gateway -d gateway --clean --if-exists < /srv/backups/gateway/<file>.dump`, then start it. Try it first on a throwaway database. I have run the restore test, not this full restore into the live database.
+
+## Logs
+
+Every log line is one JSON object on stdout (`docker compose logs gateway`). Fields: `ts` (UTC, milliseconds), `level`, `logger`, `msg`, `request_id`, plus any extra fields of that line. The access log of uvicorn is off; the gateway writes its own line instead.
+
+- **Request id.** The `request_id` field. It is the client's `X-Request-Id` when that is valid, otherwise `req_` plus 12 hex characters. The response carries it back in `X-Request-Id`. Diablo sends its own id to the gateway, so one request can be followed through both services:
+
+  ```
+  cd /srv/diablo && docker compose logs diablo | grep <request id>
+  cd /srv/gateway && docker compose logs gateway | grep <request id>
+  ```
+
+  `GET /admin/requests?client_request_id=<id>` finds the usage row.
+- **Chat request line.** `"msg": "chat request"`, logger `gateway.access`, with `gateway_request_id`, `key_prefix`, `alias`, `provider`, `status`, `prompt_tokens`, `completion_tokens`, `failovers`, `ttft_ms`, `total_ms`, `gateway_ms`. Never the key, never the prompt.
+- **Admin action line.** `"msg": "admin action"` with `action`, `target` and `client` (the address, see `TRUST_X_FORWARDED_FOR`). Find them with `docker compose logs gateway | grep "admin action"`.
+- **Level.** `LOG_LEVEL` (default `INFO`).
+
+The prod file sets the `json-file` driver with `max-size: 10m` and `max-file: 5` on every service (the monitoring file does the same for Prometheus and Grafana), so each container keeps at most about 50 MB of logs and older lines are gone. There is no log collector. The local Compose file alone has no limit.
+
+## TLS
+
+Caddy gets and renews the Let's Encrypt certificates for both host names and keeps them in the `caddydata` volume. They are valid until 2027-03-16 and Caddy renews about 30 days before that. I have not seen a renewal. The outside check above warns 14 days before expiry. If a certificate is not issued, read `docker compose logs caddy`: the name in `SITE_ADDRESS` must resolve to the VM and ports 80 and 443 must be open both in the Oracle security list and in the VM's iptables.
+
+## Disk and pruning
+
+`deploy.sh` keeps the newest three images of the gateway repository plus the ones a rollback would use, then prunes dangling layers. Dumps are pruned by `backup.sh`. Container logs are capped as above. Usage rows are about 200 bytes each. When the disk fills anyway: `df -h`, `docker system df`, `docker images`, and remove what is old. The last check showed 12 GB used of 48 GB.
+
+## Admin dashboard
+
+The dashboard is a React app in `admin-ui/`, served by the gateway at `/dashboard`. It asks for the `ADMIN_KEY` on the login screen and keeps it in memory only, so a reload logs you out. What to look at when something seems wrong:
+
+- The dot in the top bar. "Reconnecting" means the dashboard cannot reach `/admin`; the numbers on screen are from the time it shows, and they dim after 15 seconds.
+- The provider lanes on the overview. A provider shows "Down" when its health check fails, "Breaker open" after repeated errors, and "Probing" while the breaker lets a test request through. Hugging Face has no health URL, so its state comes from traffic: "No traffic yet" before its first answer, "Up" while it answered in the last 10 minutes, "No recent traffic" after that. The providers page has the same state with a list of events and their times.
+- A request id from a client's `X-Request-Id` can be pasted into the filter on the requests page. Each request also has its own link, `/dashboard/requests/<gateway request id>`.
+
+The image holds a built copy of the dashboard, so after changing `admin-ui/` the image has to be rebuilt before `/dashboard` shows the change. For development, with the gateway running on 8100: `cd admin-ui && npm ci && npm run dev`, then open http://localhost:5174/dashboard/ (Vite forwards `/admin` and `/v1` to port 8100).
+
+## When something is wrong
+
+| Symptom | Check | Fix |
+|---|---|---|
+| Site does not load | `curl -I https://gateway-raghav.duckdns.org/health`; `docker compose ps`; `docker compose logs --tail 100 gateway` | If the gateway is restarting, read the log. If Caddy is down, `docker compose logs caddy` |
+| A deploy run is red | The run's log; `ssh ... status`; `/srv/deploy/deploys.log` | Exit 1 means it already rolled back. Fix the cause and push again. Exit 3 means refused with nothing touched: read the message (pull failed, wrong image, older commit). Exit 2: see "If a rollback fails" in [DEPLOYMENT.md](DEPLOYMENT.md#deploy-and-roll-back-by-hand) |
+| The new version passed the checks but is wrong | `/v1/status` version, the dashboards | `ssh ... rollback`, or run **deploy** with `action` = `rollback` from the Actions tab. Code only: if the last deploy changed the database, restore the pre-deploy dump as well |
+| `/ready` says redis | `docker compose logs redis` | If Redis is stopped (connection refused), requests still work at up to `FALLBACK_RPM` (10) per key per process and the key's tpm still applies; the daily budget is not checked in this mode. If Redis is up but not answering, requests get 503 `limiter_unavailable` until it answers again. `docker compose restart redis`. Budgets rebuild from Postgres usage rows on the next request |
+| `/ready` says postgres | `docker compose logs postgres` | Requests are still served while the usage queue has room (`USAGE_BUFFER_MAX`); rows are written when Postgres returns. When the queue is full new requests get 503 `usage_backlog_full`. Keys that are not in the Redis key cache cannot be checked while Postgres is down. `docker compose restart postgres` |
+| A provider is down | `/v1/status`, `GET /admin/providers` | Nothing to do: the health check skips it. To take one out by hand: `POST /admin/providers/<name>/disable` |
+| Every provider for an alias is down | `/admin/providers` and the provider itself | Clients get 503 `no_provider_available` with `Retry-After`. On the VM that means the Hugging Face router or the token. Diablo's chat then answers `model_unavailable` |
+| HF answers 401, 402 or 403 | `docker compose logs gateway \| grep "rejected our credentials"` | The token is wrong or the account is out of credit. Requests fail over (there is no other provider on the VM, so clients get an error) and `hf` stays down until I enable it again, because a good health ping does not bring it back. Fix the token or the credit, then `POST /admin/providers/hf/enable` or restart the gateway |
+| HF budget used up | The key's `tokens_used_today` | Clients of that key get 429 `budget_exceeded` until UTC midnight. Raise the key's `daily_tokens` with `PATCH /admin/keys/<id>` only if the spend is expected |
+| 503 `usage_backlog_full` with Postgres up | `gateway_usage_slots_held` in `/metrics` | The gateway is overloaded, or a slot leaked. It should drop to 0 when no requests are running; if it stays above 0, restart the gateway and write down what happened |
+| A gateway key leaked | | `PATCH /admin/keys/<id>` with `{"active": false}`. It stops working at once |
+| Admin key leaked | | Change `ADMIN_KEY` in `.env` and `docker compose up -d gateway`. The old one stops working on restart |
+| HF token leaked | | Revoke it on Hugging Face, put the new one in `.env`, `docker compose up -d gateway` |
+| Dashboard says too many attempts | `docker compose logs gateway \| grep "admin action"` shows what was changed and from where | 10 wrong admin keys came from this address. Wait the time it shows, or `docker compose exec redis redis-cli -a <REDIS_PASSWORD> del rl:admin:<address>`. If nobody here typed a wrong key, someone at this address is guessing |
+| Certificate not issued | `docker compose logs caddy` | See "TLS" |
+| Prometheus shows the gateway target down | Prometheus page, Status, Targets; `monitoring/metrics_token` | The file must match `METRICS_TOKEN` and be readable by user 65534. Run a deploy (it rewrites it), or fix the owner and restart Prometheus |
+| Prometheus shows the Diablo target down | `/srv/gateway/monitoring/diablo_token` | The token file is written by Diablo's deploy and must match its `METRICS_TOKEN`. Run a Diablo deploy, or fix the file's owner and restart Prometheus |
+| `docker compose up` started the wrong stack | `docker compose ps` shows the mock containers, or no Caddy | `COMPOSE_FILE` must be in `/srv/gateway/.env`. Stop the wrong stack |
+| Disk full | `df -h`, `docker system df` | See "Disk and pruning" |
+
+## Rebuilding the VM from scratch
+
+1. Create the VM and point both host names at it, then follow "Set up the VM from nothing" in [DEPLOYMENT.md](DEPLOYMENT.md#set-up-the-vm-from-nothing). The gateway comes first because it owns Caddy and the shared networks; then Diablo's own `scripts/vm-setup.sh`.
+2. Put `.env` back. The secrets are not in git; the file on the old VM is the only copy unless I saved it elsewhere. Install `vm-deploy` and the deploy keys.
+3. Deploy by hand with an image from ghcr.io.
+4. If I have a copy of a dump, restore it into the new Postgres (the restore command above). Without a copy, the gateway starts with an empty database and I have to create new keys with `scripts/seed_key.py` and give Diablo its new key.
+5. Install the cron lines, then check `/health`, `/ready` and `/v1/status` on the public host name.
+
+I have not rebuilt the VM from nothing as a drill; this is what the scripts do, in order.
+
+## Running it on a laptop, and connected to the other projects
+
+The README has the quick start. A few more things I use when developing.
+
+**Without Docker for the gateway itself.** Keep Postgres, Redis and the mocks in Compose and run the app from a virtualenv:
+
+```
+docker compose up -d postgres redis mock mock-b
+python3.13 -m venv .venv && source .venv/bin/activate && pip install -r requirements-dev.txt
+uvicorn app.main:create_app --factory --port 8100
+```
+
+Outside Docker, set `SASTA_URL=http://localhost:8000` in `.env`, because `host.docker.internal` only works from inside a container. Stopping the Compose stack: Compose waits up to 30 s for the gateway; open streams are cut after 10 s, their rows are written and the usage queue is flushed before it exits. Rows still in memory are lost if the process is killed. Postgres data lives in the `pgdata` volume; `docker compose down -v` deletes it.
+
+**All three projects on the laptop.** The wiring is config only.
+
+| Piece | Address |
+|---|---|
+| Gateway | `http://localhost:8100/v1` |
+| Sasta Ollama | `http://localhost:8000/v1` on the Mac, `http://host.docker.internal:8000` from inside Compose |
+| Alias `small` | Sasta when its health check passes, else Hugging Face if `HF_TOKEN` is set, else 503 |
+| Alias `main` | Hugging Face if `HF_TOKEN` is set, else Sasta when its health check passes, else 503 |
+
+1. Start Sasta Ollama on the Mac (its own repo). Its health URL is `http://localhost:8000/health`.
+2. In the gateway's `.env`, leave `SASTA_URL` empty when the gateway runs in Compose (the default is `host.docker.internal:8000`). If Sasta checks a shared secret, put the same value in `SASTA_SHARED_SECRET`; the gateway sends it as `X-Shared-Secret` on requests and health checks.
+3. `docker compose up -d`. Within a few seconds `curl localhost:8100/v1/status` shows `sasta` with `"healthy": true`.
+4. Create Diablo's key, with a per-visitor limit: `docker compose exec gateway python -m scripts.seed_key --name diablo-local --rpm 60 --tpm 20000 --daily 300000 --user-rpm 10`.
+5. In Diablo's config set the base URL to `http://localhost:8100/v1` and the API key to the printed key. Diablo's chat turns use `main`, so with `HF_TOKEN` set every one of them tries Hugging Face first and spends credit. It sends the OpenAI `user` field with a hashed visitor id and an `X-Request-Id`.
+
+What Diablo sees when a limit is hit: HTTP 429 with `Retry-After` and one of `rate_limit_exceeded` (the key's requests or tokens per minute), `user_rate_limit_exceeded` (this visitor's requests per minute inside the key) or `budget_exceeded` (the key's daily token budget).
