@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: mirror.gcr.io/library/postgres:16-alpine
         env:
           POSTGRES_DB: gateway
           POSTGRES_USER: gateway
@@ -23,7 +23,7 @@ jobs:
           --health-cmd "pg_isready -U gateway" --health-interval 3s
           --health-timeout 3s --health-retries 20
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine
         ports: ["6380:6379"]
         options: >-
           --health-cmd "redis-cli ping" --health-interval 3s
@@ -83,6 +83,8 @@ jobs:
           mkdir "$d/rules.d"
           chmod -R a+rX "$d"
           image=$(docker compose -f docker-compose.monitoring.yml config --images | grep '^prom/prometheus:')
+          # Same tag from Prometheus' own registry: anonymous Docker Hub pulls from shared runners get refused.
+          image="quay.io/prometheus/prometheus:${image#*:}"
           docker run --rm -v "$d:/etc/prometheus:ro" --entrypoint promtool "$image" \
             check config /etc/prometheus/prometheus.yml
           docker run --rm -v "$d:/etc/prometheus:ro" --entrypoint promtool "$image" \
@@ -92,6 +94,7 @@ jobs:
         run: |
           sites=$(mktemp -d)
           image=$(docker compose -f docker-compose.yml -f docker-compose.prod.yml config --images | grep '^caddy:')
+          image="mirror.gcr.io/library/${image}"
           docker run --rm -e SITE_ADDRESS=example.com \
             -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$sites:/etc/caddy/sites:ro" \
             "$image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
