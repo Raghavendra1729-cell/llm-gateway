@@ -1,11 +1,11 @@
-FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS dashboard
+FROM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4 AS dashboard
 WORKDIR /ui
 COPY admin-ui/package.json admin-ui/package-lock.json ./
 RUN npm ci
 COPY admin-ui/ ./
 RUN npm run build
 
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS base
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS base
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
   && useradd --create-home --uid 10001 app
