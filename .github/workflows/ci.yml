@@ -146,7 +146,10 @@ jobs:
           docker tag gateway:ci "$repo:main"
           docker push "$repo:sha-$GITHUB_SHA"
           docker push "$repo:main"
-          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$repo:sha-$GITHUB_SHA")
+          # With the containerd image store the first RepoDigest can be the local name (gateway@sha256:...),
+          # so pick the one of the repo that was just pushed.
+          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$repo:sha-$GITHUB_SHA" \
+            | grep -m1 "^$repo@sha256:" || true)
           [[ "$digest" =~ ^ghcr\.io/raghavendra1729-cell/llm-gateway@sha256:[0-9a-f]{64}$ ]] \
             || { echo "unexpected digest reference: $digest"; exit 1; }
           echo "image=$digest" >> "$GITHUB_OUTPUT"
