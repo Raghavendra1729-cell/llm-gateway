@@ -1,0 +1,77 @@
+name: uptime
+
+# An outside check of the two public hosts, every 30 minutes. It needs no secrets and no checkout:
+# it only calls public URLs and reads the TLS certificates.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Health and readiness
+        run: |
+          fail=0
+          {
+            echo "### Uptime check"
+            echo
+            echo "| URL | Result |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for host in gateway-raghav.duckdns.org diablo-raghav.duckdns.org; do
+            for path in /health /ready; do
+              url="https://$host$path"
+              code=000
+              for _ in 1 2 3 4 5; do
+                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$url" || true)
+                if [ "$code" = 200 ]; then break; fi
+                sleep 15
+              done
+              echo "$url -> $code"
+              if [ "$code" = 200 ]; then
+                echo "| $url | 200 |" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "| $url | **$code** |" >> "$GITHUB_STEP_SUMMARY"
+                echo "::error::$url answered $code after 5 tries"
+                fail=1
+              fi
+            done
+          done
+          exit "$fail"
+
+      # Runs even when the step above failed, so a dead app and an old certificate both show up.
+      - name: Certificate expiry
+        if: ${{ !cancelled() }}
+        run: |
+          fail=0
+          {
+            echo
+            echo "| Certificate | Result |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for host in gateway-raghav.duckdns.org diablo-raghav.duckdns.org; do
+            cert=$(mktemp)
+            if ! echo | openssl s_client -connect "$host:443" -servername "$host" 2>/dev/null \
+                | openssl x509 -outform PEM > "$cert" || [ ! -s "$cert" ]; then
+              echo "::error::could not read the certificate of $host"
+              echo "| $host | **could not read it** |" >> "$GITHUB_STEP_SUMMARY"
+              fail=1
+              continue
+            fi
+            end=$(openssl x509 -in "$cert" -noout -enddate | cut -d= -f2)
+            # 1209600 seconds = 14 days
+            if openssl x509 -in "$cert" -noout -checkend 1209600 > /dev/null; then
+              echo "$host certificate ok, expires $end"
+              echo "| $host | expires $end |" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::certificate of $host expires within 14 days ($end)"
+              echo "| $host | **expires $end** |" >> "$GITHUB_STEP_SUMMARY"
+              fail=1
+            fi
+          done
+          exit "$fail"
