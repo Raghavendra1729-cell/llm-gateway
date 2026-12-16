@@ -1,0 +1,6 @@
+{$SITE_ADDRESS} {
+	@metrics path /metrics /metrics/*
+	respond @metrics 404
+
+	reverse_proxy gateway:8100
+}
