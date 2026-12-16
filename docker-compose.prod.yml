@@ -8,14 +8,18 @@
 # is NOT on `edge`: Diablo reaches it through Caddy's internal listener caddy:8081, so the gateway
 # only ever sees Caddy's address and the X-Forwarded-For that Caddy writes.
 # Postgres and Redis restart with unless-stopped too, so the whole stack comes back after a reboot.
-# The gateway image is tagged gateway-local:${GATEWAY_TAG}; scripts/deploy.sh sets the tag to the
-# commit, so the previous image stays on the host for a rollback.
+# The VM does not build. CI builds the gateway image once, scans it and pushes it to GHCR;
+# scripts/deploy.sh pulls it by digest and starts it with GATEWAY_IMAGE=<that reference> (default
+# gateway:current, which deploy.sh tags after a good deploy). pull_policy is never because deploy.sh
+# does the pulling, so a failed pull stops the deploy before anything running is touched.
+# Postgres, Redis and Caddy are pinned to exact versions so a deploy never moves them by surprise.
 x-logging: &logging
   driver: json-file
   options: {max-size: "10m", max-file: "5"}
 
 services:
   postgres:
+    image: postgres:16.16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -23,6 +27,7 @@ services:
     logging: *logging
 
   redis:
+    image: redis:7.4.12-alpine
     restart: unless-stopped
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
@@ -40,7 +45,12 @@ services:
     logging: *logging
 
   gateway:
-    image: gateway-local:${GATEWAY_TAG:-local}
+    image: ${GATEWAY_IMAGE:-gateway:current}
+    build: !reset null
+    pull_policy: never
+    # The image runs as the user app (uid 10001) and listens on 8100, so it needs no capability.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     environment:
       # Caddy is always in front here, so this beats whatever .env says.
       TRUST_X_FORWARDED_FOR: "true"
@@ -54,7 +64,7 @@ services:
     logging: *logging
 
   caddy:
-    image: caddy:2
+    image: caddy:2.11.9
     restart: unless-stopped
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
