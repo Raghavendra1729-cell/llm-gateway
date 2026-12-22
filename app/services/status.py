@@ -1,15 +1,19 @@
 import logging
+import os
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from app.config import ProvidersConfig, Target
+from app.config import ProviderConfig, ProvidersConfig, Target
 from app.services.breaker import Breaker
 from app.services.health import Health
 from app.services.metrics import Metrics
-from app.services.router import is_unconfigured
 
 log = logging.getLogger(__name__)
+
+
+def is_unconfigured(provider: ProviderConfig) -> bool:
+    return bool(provider.api_key_env) and not os.environ.get(provider.api_key_env or "")
 
 
 class ProviderStatus:

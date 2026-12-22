@@ -1,11 +1,11 @@
 import asyncio
-import hmac
 import logging
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST
 
+from app.api.deps import same_secret
 from app.errors import GatewayError
 from app.services.auth import bearer_token
 
@@ -66,7 +66,7 @@ async def metrics(request: Request) -> Response:
     token = settings.metrics_token
     if token:
         sent = bearer_token(request.headers.get("authorization")) or ""
-        if not hmac.compare_digest(sent.encode(), token.encode()):
+        if not same_secret(sent, token):
             raise GatewayError(401, "invalid_api_key", "metrics token required")
     request.app.state.metrics.set_build_info(settings.git_sha)
     return Response(request.app.state.metrics.render(), media_type=CONTENT_TYPE_LATEST)

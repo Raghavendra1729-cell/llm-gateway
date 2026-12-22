@@ -1,15 +1,6 @@
-import os
-from typing import TYPE_CHECKING
-
-from app.config import ProviderConfig, ProvidersConfig, Target
+from app.config import ProvidersConfig, Target
 from app.errors import GatewayError
-
-if TYPE_CHECKING:
-    from app.services.status import ProviderStatus
-
-
-def is_unconfigured(provider: ProviderConfig) -> bool:
-    return bool(provider.api_key_env) and not os.environ.get(provider.api_key_env or "")
+from app.services.status import ProviderStatus
 
 
 def no_provider_available() -> GatewayError:
@@ -32,7 +23,7 @@ def capabilities_used(body: dict) -> set[str]:
 
 
 def targets_for(
-    config: ProvidersConfig, alias: str, status: "ProviderStatus", used: set[str] = frozenset()
+    config: ProvidersConfig, alias: str, status: ProviderStatus, used: set[str] = frozenset()
 ) -> list[Target]:
     if alias not in config.aliases:
         raise GatewayError(400, "invalid_request", f"unknown model alias: {alias}")
