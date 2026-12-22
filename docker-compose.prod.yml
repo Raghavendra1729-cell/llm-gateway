@@ -13,6 +13,9 @@
 # gateway:current, which deploy.sh tags after a good deploy). pull_policy is never because deploy.sh
 # does the pulling, so a failed pull stops the deploy before anything running is touched.
 # Postgres, Redis and Caddy are pinned to exact versions so a deploy never moves them by surprise.
+# Every service has a memory limit of about ten times what it used on the VM (2026-12-22: gateway
+# 55 MiB, Postgres 32 MiB, Redis 5 MiB, Caddy 19 MiB), so one runaway container is killed and
+# restarted instead of taking the memory of everything else on the machine.
 x-logging: &logging
   driver: json-file
   options: {max-size: "10m", max-file: "5"}
@@ -24,6 +27,7 @@ services:
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     ports: !reset []
+    mem_limit: 1g
     logging: *logging
 
   redis:
@@ -32,6 +36,7 @@ services:
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
     ports: !reset []
+    mem_limit: 256m
     logging: *logging
 
   mock:
@@ -51,6 +56,7 @@ services:
     # The image runs as the user app (uid 10001) and listens on 8100, so it needs no capability.
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
     environment:
       # Caddy is always in front here, so this beats whatever .env says.
       TRUST_X_FORWARDED_FOR: "true"
@@ -78,6 +84,7 @@ services:
       - caddyconfig:/config
     networks: [default, edge]
     depends_on: [gateway]
+    mem_limit: 256m
     logging: *logging
 
 networks:

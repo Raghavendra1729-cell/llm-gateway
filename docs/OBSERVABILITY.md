@@ -35,7 +35,7 @@ blackbox_exporter --+
 
 Nothing in the monitoring stack is published to the internet. The exporters publish no host ports and only talk to Prometheus over the Compose networks. Prometheus (9090), Grafana (3001), and Alertmanager (9093) bind to `127.0.0.1` only, and Caddy answers 404 to `/metrics` on both public sites and on its internal `caddy:8081` listener.
 
-Every monitoring container has a memory limit (Prometheus 1 GB, Grafana 512 MB, cAdvisor 256 MB, Alertmanager and the other exporters 128 MB each). The exporters run with a read-only filesystem, all Linux capabilities dropped (`cap_drop: [ALL]`), and `no-new-privileges` (except cAdvisor, which keeps `SYSLOG` to read `/dev/kmsg` for out-of-memory kills). Prometheus scrapes every 15 seconds and keeps 15 days or 4 GB of data, whichever comes first, so monitoring cannot fill the disk or starve the apps on a small VM.
+The app containers have memory limits in `docker-compose.prod.yml` (see [OPERATIONS.md](OPERATIONS.md#memory-limits)). Every monitoring container has one too (Prometheus 1 GB, Grafana 512 MB, cAdvisor 256 MB, Alertmanager and the other exporters 128 MB each). The exporters run with a read-only filesystem, all Linux capabilities dropped (`cap_drop: [ALL]`), and `no-new-privileges` (except cAdvisor, which keeps `SYSLOG` to read `/dev/kmsg` for out-of-memory kills). Prometheus scrapes every 15 seconds and keeps 15 days or 4 GB of data, whichever comes first, so monitoring cannot fill the disk or starve the apps on a small VM.
 
 `monitoring/targets/` holds the laptop scrape targets: the local gateway probe, Diablo and Sasta on `host.docker.internal`, and empty files for the Linux host exporters and Caddy. On the VM, `docker-compose.monitoring.prod.yml` mounts `monitoring/targets.prod/` in its place to scrape `node-exporter`, `cadvisor`, `caddy:9180`, `diablo:8200` over the `monitor` network, and the two public HTTPS `/ready` URLs, with `sasta.yml` empty.
 
@@ -66,7 +66,7 @@ Rules live in `monitoring/rules/gateway.yml` (app) and `monitoring/rules/infrast
 | `PostgresDown` | `postgres_exporter` cannot log in to the gateway's Postgres | `1m` | `critical` |
 | `PostgresConnectionsHigh` | More than 80% of Postgres `max_connections` are in use | `5m` | `warning` |
 | `RedisDown` | `redis_exporter` cannot reach Redis | `1m` | `critical` |
-| `RedisMemoryHigh` | Redis uses more than 256 MB | `10m` | `warning` |
+| `RedisMemoryHigh` | Redis uses more than 128 MB, half its container limit | `10m` | `warning` |
 | `SiteDown` | A public `/ready` probe does not answer HTTP 200 | `2m` | `critical` |
 | `SiteSlow` | Average `/ready` probe duration over 5 minutes is above 2 s | `10m` | `warning` |
 | `CertificateExpiring` | A TLS certificate expires in less than 14 days | `1h` | `warning` |

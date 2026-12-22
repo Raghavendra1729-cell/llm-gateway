@@ -108,9 +108,10 @@ groups:
           summary: "The exporter cannot reach Redis."
           action: "docker compose ps redis and its logs. The gateway falls back to its in-process limit until Redis is back."
 
-      # Redis has no maxmemory here and only holds limiter counters and cached keys, a few MB.
+      # Redis has no maxmemory here and only holds limiter counters and cached keys, a few MB. Its
+      # container is killed at 256 MB (docker-compose.prod.yml), so this warns at half of that.
       - alert: RedisMemoryHigh
-        expr: redis_memory_used_bytes > 256 * 1024 * 1024
+        expr: redis_memory_used_bytes > 128 * 1024 * 1024
         for: 10m
         labels: {severity: warning}
         annotations:

@@ -134,6 +134,10 @@ The prod file sets the `json-file` driver with `max-size: 10m` and `max-file: 5`
 
 Caddy gets and renews the Let's Encrypt certificates for both host names and keeps them in the `caddydata` volume. They are valid until 2027-03-16 and Caddy renews about 30 days before that. I have not seen a renewal. The outside check above warns 14 days before expiry. If a certificate is not issued, read `docker compose logs caddy`: the name in `SITE_ADDRESS` must resolve to the VM and ports 80 and 443 must be open both in the Oracle security list and in the VM's iptables.
 
+## Memory limits
+
+Every container of this project has a memory limit in the compose files. For the monitoring containers they are in `docker-compose.monitoring*.yml`. For the app side they are in `docker-compose.prod.yml`: gateway 768 MB, Postgres 1 GB, Redis 256 MB, Caddy 256 MB, about ten times what each used on the VM on 2026-12-22 (55, 32, 5 and 19 MiB). The VM has 12 GB and two apps on it, and without a limit one container with a leak takes memory from all the others before the kernel picks something to kill. With a limit only that container is killed, `restart: unless-stopped` starts it again, and `ContainerOutOfMemory` fires. `ContainerMemoryNearLimit` warns at 90% before that. Redis has no `maxmemory`, so `RedisMemoryHigh` warns at 128 MB, half its limit.
+
 ## Disk and pruning
 
 `deploy.sh` keeps the newest three images of the gateway repository plus the ones a rollback would use, then prunes dangling layers. Dumps are pruned by `backup.sh`. Container logs are capped as above. Usage rows are about 200 bytes each. When the disk fills anyway: `df -h`, `docker system df`, `docker images`, and remove what is old. The last check showed 12 GB used of 48 GB.
