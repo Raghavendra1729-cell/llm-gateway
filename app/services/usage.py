@@ -5,9 +5,11 @@ from dataclasses import dataclass, field
 
 import asyncpg
 
+from app.clients.db import DB_ERRORS
 from app.errors import GatewayError
 from app.repositories import usage as usage_repo
 from app.repositories.usage import UsageRow
+from app.services.metrics import Metrics
 
 log = logging.getLogger(__name__)
 
@@ -79,9 +81,10 @@ class Slot:
 
 
 class UsageWriter:
-    def __init__(self, pool: asyncpg.Pool, max_size: int):
+    def __init__(self, pool: asyncpg.Pool, max_size: int, metrics: Metrics | None = None):
         self.pool = pool
         self.max_size = max_size
+        self.metrics = metrics
         self.queue: asyncio.Queue[UsageRow] = asyncio.Queue()
         self.reserved = 0
         self.task: asyncio.Task | None = None
@@ -126,16 +129,31 @@ class UsageWriter:
                 self.queue.task_done()
 
     async def _write(self, batch: list[UsageRow]) -> None:
+        # _insert only gives up on an error that waiting cannot fix. One row is the cause, so the
+        # rows go in one by one and only that one is dropped.
         try:
             await self._insert(batch)
-        except DATA_ERRORS:
+        except Exception:
             for row in batch:
                 try:
                     await self._insert([row])
-                except DATA_ERRORS:
-                    log.error("bad usage row dropped", extra={"gateway_request_id": row.request_id})
+                except Exception as exc:
+                    self._drop(row, exc)
+
+    def _drop(self, row: UsageRow, exc: Exception) -> None:
+        log.error(
+            "bad usage row dropped",
+            extra={"gateway_request_id": row.request_id, "reason": type(exc).__name__},
+        )
+        if self.metrics:
+            self.metrics.usage_rows_dropped.inc()
 
     async def _insert(self, rows: list[UsageRow]) -> None:
+        """Retries for as long as the database is the problem; the queue limit bounds the wait.
+
+        A row Postgres rejects, or an error that is not a database error at all, is raised at
+        once: retrying it would block every row behind it for ever.
+        """
         delay = 0.5
         while True:
             try:
@@ -143,7 +161,7 @@ class UsageWriter:
                 return
             except DATA_ERRORS:
                 raise
-            except Exception as exc:
+            except DB_ERRORS as exc:
                 log.warning("usage write failed, retrying", extra={"reason": type(exc).__name__})
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 5)

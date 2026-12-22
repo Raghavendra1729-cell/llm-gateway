@@ -5,6 +5,7 @@ from app.errors import GatewayError
 from app.repositories import usage as usage_repo
 from app.repositories.usage import UsageRow
 from app.services import usage
+from app.services.metrics import Metrics
 from app.services.usage import UsageWriter
 
 
@@ -26,7 +27,7 @@ async def test_transient_errors_are_retried_until_the_batch_is_written(monkeypat
     async def insert(pool, rows):
         attempts.append(1)
         if len(attempts) < 3:
-            raise RuntimeError("connection lost")
+            raise ConnectionError("connection lost")
         written.extend(row.request_id for row in rows)
 
     monkeypatch.setattr(usage_repo, "insert_rows", insert)
@@ -45,6 +46,35 @@ async def test_data_error_drops_only_the_bad_row(monkeypatch):
     monkeypatch.setattr(usage_repo, "insert_rows", insert)
     await UsageWriter(None, 10)._write([a_row("a"), a_row("bad"), a_row("b")])
     assert written == ["a", "b"]
+
+
+async def test_error_that_waiting_cannot_fix_is_not_retried_and_drops_only_that_row(monkeypatch):
+    written, metrics = [], Metrics()
+
+    async def insert(pool, rows):
+        if any(row.request_id == "bad" for row in rows):
+            raise TypeError("cannot encode this row")
+        written.extend(row.request_id for row in rows)
+
+    async def no_retry(delay):
+        raise AssertionError("retried an error that is not a database error")
+
+    monkeypatch.setattr(usage_repo, "insert_rows", insert)
+    monkeypatch.setattr(usage.asyncio, "sleep", no_retry)
+    await UsageWriter(None, 10, metrics)._write([a_row("a"), a_row("bad"), a_row("b")])
+    assert written == ["a", "b"]
+    assert metrics.usage_rows_dropped._value.get() == 1
+
+
+async def test_dropped_data_error_rows_are_counted(monkeypatch):
+    metrics = Metrics()
+
+    async def insert(pool, rows):
+        raise asyncpg.DataError("bad value")
+
+    monkeypatch.setattr(usage_repo, "insert_rows", insert)
+    await UsageWriter(None, 10, metrics)._write([a_row("a"), a_row("b")])
+    assert metrics.usage_rows_dropped._value.get() == 2
 
 
 async def test_writer_keeps_running_after_a_batch_fails_for_good(monkeypatch):

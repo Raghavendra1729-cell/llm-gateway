@@ -60,6 +60,11 @@ class Metrics:
         self.usage_rows_unwritten = Gauge(
             "gateway_usage_rows_unwritten", "Usage rows not yet in Postgres", registry=self.registry
         )
+        self.usage_rows_dropped = Counter(
+            "gateway_usage_rows_dropped_total",
+            "Usage rows given up on because they could not be written",
+            registry=self.registry,
+        )
         self.redis_errors = Counter(
             "gateway_redis_errors_total", "Redis calls that failed", registry=self.registry
         )

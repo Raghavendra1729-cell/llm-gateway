@@ -125,7 +125,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 metrics=app.state.metrics,
             )
             app.state.public_cache = TTLCache()
-            app.state.usage = UsageWriter(app.state.db, settings.usage_buffer_max)
+            app.state.usage = UsageWriter(
+                app.state.db, settings.usage_buffer_max, app.state.metrics
+            )
             app.state.usage.start()
             app.state.metrics.usage_slots_held.set_function(lambda: app.state.usage.reserved)
             app.state.metrics.usage_rows_unwritten.set_function(app.state.usage.unwritten)

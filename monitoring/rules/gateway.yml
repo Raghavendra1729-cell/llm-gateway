@@ -44,6 +44,12 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: Redis calls are failing. Limits run in fallback mode or requests get 503 limiter_unavailable.
+      - alert: UsageRowsDropped
+        expr: increase(gateway_usage_rows_dropped_total[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: A usage row could not be written and was dropped, so that request is missing from the usage records. The gateway log line "bad usage row dropped" has the request id and the error.
+
       - alert: UsageBacklog
         expr: gateway_usage_rows_unwritten > 0.8 * 1000
         for: 2m
