@@ -8,14 +8,17 @@
 # is changed. The throwaway container is always removed.
 #
 # The dump is older than the live data, so the restored count may be lower than the live one
-# (new requests since the dump). It must never be higher, and a table that has rows live
-# must not be empty after the restore.
+# (new requests since the dump). It must never be higher, except in the two tables the public
+# demo deletes its own rows from, and a table that has rows live must not be empty after the restore.
 set -euo pipefail
 umask 077
 
 APP=gateway
 BACKUP_DIR="${BACKUP_DIR:-/srv/backups}"
 TABLES=(api_keys usage_records provider_events refused_requests)
+# The public demo deletes its own rows after 30 minutes, so these two can be smaller now than they
+# were in the dump. The other tables only grow.
+SHRINKING=" usage_records refused_requests "
 
 DUMP="${1:-}"
 if [ -z "$DUMP" ]; then
@@ -69,6 +72,8 @@ for t in "${TABLES[@]}"; do
   note=""
   if ! [[ "$restored" =~ ^[0-9]+$ ]]; then
     note="MISSING TABLE"; status=1
+  elif [ "$restored" -gt "$live" ] && [[ "$SHRINKING" == *" $t "* ]]; then
+    note="ahead of live by $((restored - live)) (demo rows deleted after the dump)"
   elif [ "$restored" -gt "$live" ]; then
     note="MORE THAN LIVE"; status=1
   elif [ "$restored" -eq 0 ] && [ "$live" -gt 0 ]; then
