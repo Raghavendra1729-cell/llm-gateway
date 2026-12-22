@@ -23,7 +23,8 @@ FROM base AS gateway
 COPY app ./app
 # The simulated provider behind /sim (the public demo) is the same code as the mock.
 COPY mock_provider ./mock_provider
-COPY scripts ./scripts
+# Only the key seeding command runs in the container. The shell scripts are for the VM.
+COPY scripts/__init__.py scripts/seed_key.py ./scripts/
 COPY providers.yaml providers.prod.yaml ./
 COPY --from=dashboard /ui/dist ./admin-ui/dist
 # The short commit sha, set by CI. /v1/status and the build_info metric report it.
