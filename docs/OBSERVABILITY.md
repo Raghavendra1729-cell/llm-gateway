@@ -126,3 +126,19 @@ A rule unit test feeds made-up time series (such as a root disk sitting at 10% f
 - No tracing; one request id (`X-Request-Id`) links the gateway and Diablo logs.
 - `postgres_exporter` logs in with the gateway's own database user instead of a read-only monitoring role.
 - The backup metric covers the gateway's dump only.
+
+## What I checked on the VM
+
+On 2026-12-22, after the deploy that added this stack (through the normal pipeline, 36 s on the VM):
+
+- Every Prometheus target was up: gateway, diablo, node, cadvisor, postgres, redis, caddy, both probes, prometheus and alertmanager.
+- Every rule group loaded with health `ok`, Diablo's included, and no alert was pending or firing.
+- Prometheus listed Alertmanager as active, and Grafana had the three dashboards plus Diablo's.
+- Both probes returned 1 and reported about 84 days left on each certificate.
+- cAdvisor named every container of both apps, and its log said it was watching for out-of-memory kills.
+- I ran `scripts/backup.sh` by hand, and 20 seconds later Prometheus had `backup_last_success_timestamp_seconds`.
+- Memory in use: Prometheus 39 MB, Grafana 62 MB, cAdvisor 35 MB, each of the others under 15 MB.
+- From my laptop, ports 9090, 9093, 3001, 9180, 9100 and 8080 on the VM did not answer, and `/metrics` was 404 on both sites.
+- `deploy.sh` saw that the `Caddyfile` had changed and recreated Caddy by itself.
+
+I have not seen any of the new alerts fire on the VM. The rule unit tests are the only proof that they do.
