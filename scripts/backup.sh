@@ -6,6 +6,8 @@
 # File name: gateway-YYYYmmddTHHMMSSZ.dump, or gateway-YYYYmmddTHHMMSSZ-<tag>.dump with --tag.
 # Daily dumps (no tag) are kept 14 days, "-pre-deploy" dumps 30 days. Redis is not backed up:
 # everything in it can be rebuilt from Postgres.
+# After a good dump it also writes $BACKUP_DIR/metrics/backup_gateway.prom, which node_exporter
+# hands to Prometheus, so an alert can tell when the nightly dump stops working.
 # Exits non-zero on any failure, so cron and deploy.sh can tell.
 set -euo pipefail
 umask 077
@@ -14,6 +16,7 @@ APP=gateway
 BACKUP_DIR="${BACKUP_DIR:-/srv/backups}"
 OUT_DIR="$BACKUP_DIR/$APP"
 LOG="$BACKUP_DIR/backups.log"
+METRICS_DIR="$BACKUP_DIR/metrics"
 TAG=""
 
 while [ $# -gt 0 ]; do
@@ -45,6 +48,24 @@ FINAL="$OUT_DIR/$NAME"
 
 log_line() { # result, detail
   printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$APP" "$NAME" "$1" "$2" >>"$LOG" || true
+}
+
+# The time and size of this dump, in the text format node_exporter reads. Written to a temp file and
+# renamed, so a scrape never sees half a file. The dump itself is already safe, so a problem here
+# only warns.
+write_metrics() { # size in bytes
+  local tmp="$METRICS_DIR/.backup_$APP.prom.tmp"
+  mkdir -p "$METRICS_DIR" && chmod 755 "$METRICS_DIR" || return 1
+  {
+    echo "# HELP backup_last_success_timestamp_seconds When the last good database dump finished."
+    echo "# TYPE backup_last_success_timestamp_seconds gauge"
+    echo "backup_last_success_timestamp_seconds{app=\"$APP\"} $(date +%s)"
+    echo "# HELP backup_last_size_bytes Size of the last good database dump."
+    echo "# TYPE backup_last_size_bytes gauge"
+    echo "backup_last_size_bytes{app=\"$APP\"} $1"
+  } >"$tmp" || return 1
+  # The dumps stay private (umask 077); these two numbers are for the exporter, which is another user.
+  chmod 644 "$tmp" && mv -f "$tmp" "$METRICS_DIR/backup_$APP.prom"
 }
 
 fail() {
@@ -80,4 +101,5 @@ find "$OUT_DIR" -maxdepth 1 -type f -name "$APP-*.dump" ! -name '*-pre-deploy.du
 find "$OUT_DIR" -maxdepth 1 -type f -name ".$APP-*.tmp" -mtime +1 -delete
 
 log_line OK "$SIZE bytes"
+write_metrics "$SIZE" || echo "backup: could not write the metrics file in $METRICS_DIR" >&2
 echo "backup: wrote $FINAL ($SIZE bytes)"
