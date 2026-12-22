@@ -42,7 +42,7 @@ Ports: gateway 8100, Postgres 5433, Redis 6380, mocks 9100 and 9101. If one is t
 
 ## How it ships
 
-1. I push to `main`. CI runs the tests, the dashboard checks, shellcheck, `docker compose config`, `promtool`, `caddy validate` and a Trivy scan of the repo.
+1. I push to `main`. CI runs the tests, the dashboard checks, shellcheck, `docker compose config`, `promtool`, `amtool`, `caddy validate` and a Trivy scan of the repo.
 2. If everything passes, one job builds the image once on an arm64 runner (the VM is arm64), scans that exact image with Trivy and pushes it to ghcr.io.
 3. A deploy job (only when the repository variable `DEPLOY_ENABLED` is `true`) connects to the VM over ssh with a key that can run one forced command, which pulls the image by digest and replaces the gateway container.
 4. The VM checks health and the running version (`/v1/status` has a `version` field), and rolls back to the previous image by itself if that fails. The workflow then checks the public URL and rolls back if that fails.
@@ -119,7 +119,8 @@ The docs:
 - [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md): what it must do and the targets
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): how it works inside, and where it runs (the VM, networks, request path)
 - [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md): the environment, the pipeline from `git push` to live, credentials, settings, deploying and rolling back by hand, and what I ran
-- [`docs/OPERATIONS.md`](docs/OPERATIONS.md): monitoring and alerts, scans, backups and restore, logs, TLS, and what to do when something fails
+- [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md): metrics, exporters, dashboards, alerts, Alertmanager and limits
+- [`docs/OPERATIONS.md`](docs/OPERATIONS.md): scans, backups and restore, logs, TLS, and what to do when something fails
 - [`docs/DECISIONS.md`](docs/DECISIONS.md): the choices I made and what I gave up, including the deployment ones
 - [`docs/API.md`](docs/API.md): endpoints and error codes
 - [`docs/TESTING.md`](docs/TESTING.md) and [`docs/load-test.md`](docs/load-test.md): how I checked it, including the deployment tests
@@ -127,9 +128,7 @@ The docs:
 
 ## Monitoring
 
-Prometheus and Grafana are in `docker-compose.monitoring.yml`, with a provisioned data source and two provisioned dashboards, "LLM gateway" and (on the VM) "Diablo". After creating `monitoring/metrics_token` (see [`docs/OPERATIONS.md`](docs/OPERATIONS.md#running-prometheus-and-grafana-on-a-laptop)), run `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana`. Prometheus is at http://localhost:9090 and Grafana at http://localhost:3001 (user `admin`, password from `GRAFANA_ADMIN_PASSWORD` in `.env`). Both are published on 127.0.0.1 only; on the VM I reach them with an ssh tunnel.
-
-The "LLM gateway" dashboard shows requests per second by status, the latency the gateway adds, time to first token by provider, tokens per second, refused requests, failovers, which providers are up, which breakers are open, the usage queue, Redis errors and a "Running version" panel, with a marker on the graphs when the version changes. Seven alert rules are in `monitoring/alerts.yml`; there is no Alertmanager, so they only show on the Prometheus page. [`docs/OPERATIONS.md`](docs/OPERATIONS.md#monitoring) has the metric list and the alerts.
+Prometheus, Grafana, Alertmanager and the exporters (`blackbox_exporter`, `postgres_exporter`, `redis_exporter`, plus `node_exporter` and cAdvisor on the VM) live in `docker-compose.monitoring.yml` and `docker-compose.monitoring.prod.yml`, with three provisioned dashboards here plus Diablo's on the VM. To run the stack on a laptop, create both token files first (`touch monitoring/metrics_token monitoring/diablo_token`; on Linux Prometheus runs as uid 65534 and must be able to read them), then run `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d`. Grafana (3001), Prometheus (9090) and Alertmanager (9093) listen on `127.0.0.1` only, and Alertmanager's receiver is `none` so no alert leaves the VM. See [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md) for what is measured, the alert rules, the dashboards and the SSH tunnel.
 
 ## The admin pages
 
@@ -257,7 +256,7 @@ The integration tests start the gateway and mock providers inside the test proce
 
 - One VM: every deploy restarts the gateway container, so requests fail for a few seconds. No blue/green, no canary, no staging environment.
 - Pull requests and branch protection are not enforced. I push to `main` on a solo repo; CI still gates the image and the deploy.
-- No Alertmanager: alerts show on the Prometheus page only. Database backups are on the same VM unless I copy them off by hand.
+- Alertmanager runs with receiver `none`, so alerts show on the Alertmanager and Prometheus pages only and nothing is sent outside the VM. Database backups are on the same VM unless I copy them off by hand.
 - The container images on ghcr.io are public. Whether Oracle reclaims an almost idle instance on a Pay As You Go account is not verified.
 - Sasta Ollama runs only on my Mac and is not deployed; on the VM the Hugging Face router is the only provider.
 - Diablo's gateway key has no per-visitor limit yet on the VM.

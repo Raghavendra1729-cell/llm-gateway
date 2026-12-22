@@ -1,8 +1,8 @@
 # Deployment
 
-How a commit of this repo gets onto the VM, how it comes back off, and what I did and did not test. The app itself is in [ARCHITECTURE.md](ARCHITECTURE.md), day-to-day running (metrics, backups, logs, failures) is in [OPERATIONS.md](OPERATIONS.md), and why I chose this way is in [DECISIONS.md](DECISIONS.md#deployment).
+How a commit of this repo gets onto the VM, how it comes back off, and what I did and did not test. The app itself is in [ARCHITECTURE.md](ARCHITECTURE.md), monitoring is in [OBSERVABILITY.md](OBSERVABILITY.md), day-to-day running (backups, logs, failures) is in [OPERATIONS.md](OPERATIONS.md), and why I chose this way is in [DECISIONS.md](DECISIONS.md#deployment).
 
-This repo owns the shared half of the VM: Caddy, the Prometheus and Grafana stack, `scripts/vm-setup.sh` and `ops/vm-deploy`, the script that both apps' deploy keys run. Diablo's side (its own pipeline, image, settings and backups) is in its repo: [DEPLOYMENT.md](https://github.com/Raghavendra1729-cell/Diablo/blob/main/docs/DEPLOYMENT.md).
+This repo owns the shared half of the VM: Caddy, the monitoring stack (Prometheus, Grafana, Alertmanager and exporters), `scripts/vm-setup.sh` and `ops/vm-deploy`, the script that both apps' deploy keys run. Diablo's side (its own pipeline, image, settings and backups) is in its repo: [DEPLOYMENT.md](https://github.com/Raghavendra1729-cell/Diablo/blob/main/docs/DEPLOYMENT.md).
 
 ## Links
 
@@ -23,7 +23,7 @@ One Oracle Cloud Always Free VM in the Hyderabad region: VM.Standard.A1.Flex, 2 
 | TLS | One Caddy (2.11.9, pinned in `docker-compose.prod.yml`) serves both names with Let's Encrypt certificates. They are stored in a Docker volume and Caddy renews them about 30 days before expiry. The current ones are valid until 2027-03-16; I have not seen a renewal. HTTP redirects to HTTPS. Headers: HSTS for one year, `nosniff`, a referrer policy, no `Server` header |
 | Open ports | 22, 80, 443. From outside I checked that 3001, 9090, 5432, 6379, 6333, 8100, 8200 are closed. `/metrics` answers 404 on both public host names |
 | Folders | `/srv/gateway` (this repo), `/srv/diablo` (Diablo), `/srv/deploy` (state files, deploy lock, `deploys.log`), `/srv/backups` (database dumps) |
-| Compose project | `gateway`: gateway, Postgres 16.16, Redis 7.4.12, Caddy, Prometheus, Grafana. Files: `docker-compose.yml`, `docker-compose.prod.yml`, `docker-compose.monitoring.yml`, `docker-compose.monitoring.prod.yml` |
+| Compose project | `gateway`: gateway, Postgres 16.16, Redis 7.4.12, Caddy, Prometheus, Grafana, Alertmanager, `blackbox-exporter`, `postgres-exporter`, `redis-exporter`, `node-exporter`, `cadvisor`. Files: `docker-compose.yml`, `docker-compose.prod.yml`, `docker-compose.monitoring.yml`, `docker-compose.monitoring.prod.yml` |
 | Networks | `edge` (Caddy and Diablo only), `monitor` (Prometheus and Diablo only), and the project's own default network. The gateway is only on the default one |
 | Image | `ghcr.io/raghavendra1729-cell/llm-gateway`, tags `sha-<commit>` and `main`. The package is public: an anonymous pull of `:main` worked |
 | Providers | `providers.prod.yaml`: only the Hugging Face router. Sasta Ollama runs on my Mac and is not deployed |
@@ -54,7 +54,7 @@ flowchart TD
 ```
 
 1. **Push.** `git push` to `main`. `.github/workflows/ci.yml` also runs on pull requests, but only a push to `main` pushes an image or starts a deploy.
-2. **Checks.** These run in parallel. `test`: ruff, `ruff format --check` and pytest with Postgres and Redis services. `ui`: lint, typecheck, vitest and the build of `admin-ui`. `checks`: shellcheck on `scripts/*.sh` and `ops/vm-deploy`, `docker compose config -q` on all four Compose files with dummy values, `promtool check config` and `check rules`, and `caddy validate` on the `Caddyfile`. `trivy-repo`: Trivy on the repository (dependencies, secrets, Dockerfile misconfiguration). If any of them fails, nothing is pushed.
+2. **Checks.** These run in parallel. `test`: ruff, `ruff format --check` and pytest with Postgres and Redis services. `ui`: lint, typecheck, vitest and the build of `admin-ui`. `checks`: shellcheck on `scripts/*.sh` and `ops/vm-deploy`, `docker compose config -q` on all four Compose files with dummy values, `promtool check config` (with both local and VM targets), `promtool test rules`, `amtool check-config`, and `caddy validate` on the `Caddyfile`. `trivy-repo`: Trivy on the repository (dependencies, secrets, Dockerfile misconfiguration). If any of them fails, nothing is pushed.
 3. **Build once.** The `image` job waits for all four. It builds the image on a native arm64 GitHub runner (`ubuntu-24.04-arm`), because the VM is arm64, with `GIT_SHA` baked in. Then Trivy scans that exact image for fixed HIGH and CRITICAL findings.
 4. **Push.** On a push to `main` it logs in to ghcr.io with the workflow token, pushes `sha-<commit>` and `main`, and outputs the image digest.
 5. **Deploy job.** `ci.yml` calls `.github/workflows/deploy.yml` with the commit and the digest, but only on a push to `main` and only when the repository variable `DEPLOY_ENABLED` is `true`. `deploy.yml` can also be started by hand (see "Deploy and roll back by hand").
@@ -64,9 +64,9 @@ flowchart TD
    1. Takes a host-wide lock (`/srv/deploy/deploy.lock`, waits up to 900 s), so a gateway deploy and a Diablo deploy never overlap. It ignores HUP, so a dropped ssh session cannot kill it halfway.
    2. Refuses a commit older than the running one (exit 3) unless `--allow-older`.
    3. Pulls the image before it touches anything. If the pull fails, or the image's baked-in `GIT_SHA` is not the commit, it refuses (exit 3) and production is untouched. Only after that check does it tag a digest pull as `sha-<commit>`.
-   4. Pulls the pinned third-party images (Postgres, Redis, Caddy, and Prometheus and Grafana when monitoring is on), because the stack starts with `--pull never`. If that fails it refuses.
+   4. Pulls every third-party image of the active compose files (every service except `gateway`) before touching anything running, because the stack starts with `--pull never`. If that fails it refuses.
    5. If `app/db/migrations` differs between the running commit and the new one, it takes a database dump first (`scripts/backup.sh --tag pre-deploy`) and refuses if that fails.
-   6. Replaces the containers with `docker compose up -d --no-build --pull never --remove-orphans`, and recreates Caddy if the `Caddyfile` changed (a checkout replaces the file and the container would keep the old one).
+   6. When `GRAFANA_ADMIN_PASSWORD` is set, writes `monitoring/metrics_token` and `monitoring/alertmanager/webhook_url` from `.env`, makes sure `monitoring/diablo_token` exists, sets their owner to `65534:65534` (mode 600), and creates `${BACKUP_DIR}/metrics`. Then replaces the containers with `docker compose up -d --no-build --pull never --remove-orphans`, and recreates Caddy when the `Caddyfile` in the tree differs from the one the running container sees (comparing their SHA-256 hashes, because a checkout replaces the file and the container would keep reading the old one).
    7. Waits up to 120 s (`WAIT_SECONDS`) for the gateway's health check; a container that is exited or restarting fails at once. Then a smoke test from inside the container: `/health`, `/ready`, `/v1/status`, the startup log line `admin API on` with `trust_x_forwarded_for` true, and the `version` in `/v1/status` must equal the commit's first 7 characters.
    8. If any of that fails it rolls back to what was running (the `current` line of its state file before this deploy), runs the smoke test again without the version check, and exits 1. If the rollback fails too, or nothing was running before, it exits 2.
    9. On success it writes `/srv/deploy/gateway.state` (`current` and `previous`), adds a line to `/srv/deploy/deploys.log`, restarts Prometheus so it re-reads the token files (monitoring on), tags the running image `gateway:current`, and keeps the newest three images of the repository plus the ones a rollback would use.
@@ -95,7 +95,7 @@ Two steps after a good deploy only warn and do not undo it: restarting Prometheu
 - **On the VM, `~/.ssh/authorized_keys`:** the public half of that key, pinned to a forced command: `restrict,command="/usr/local/bin/vm-deploy gateway" ssh-ed25519 ... gh-deploy-gateway`. `restrict` turns off port forwarding, a terminal and agent forwarding. Diablo has its own key and its own line (`vm-deploy diablo`). The app comes from that line, not from what the client sends, so one key cannot deploy the other app.
 - **`/usr/local/bin/vm-deploy`** is a root-owned copy of `ops/vm-deploy`, so a deploy key cannot change what it runs. I install it again whenever `ops/vm-deploy` changes: `sudo install -m 0755 -o root -g root /srv/gateway/ops/vm-deploy /usr/local/bin/vm-deploy`.
 - **On the VM, `/srv/gateway/.env`, mode 600:** every application secret. `deploy.sh` stops if the mode is not 600 and never prints a value. It is not in git. The GHCR image holds no secret.
-- **No secret in the repo.** `.env.example` has empty values only, `monitoring/metrics_token` and `monitoring/diablo_token` are in `.gitignore`, and Trivy scans the repository for secrets on every push.
+- **No secret in the repo.** `.env.example` has empty values only, `monitoring/metrics_token`, `monitoring/diablo_token` and `monitoring/alertmanager/webhook_url` are in `.gitignore`, and Trivy scans the repository for secrets on every push.
 - **Workflow token:** every workflow sets `permissions` to the minimum, and every action is pinned to a commit.
 
 ## Settings
@@ -112,13 +112,14 @@ Everything the VM needs is in `/srv/gateway/.env`. Copy `.env.example`, fill it 
 | `HF_TOKEN` | Switches the `hf` provider on. Without it `hf` is unconfigured and skipped | huggingface.co settings |
 | `DEMO_KEY`, `DEMO_BASE_URL` | `DEMO_KEY` is a gateway key of its own (I named it `demo`), found by its hash. Its presence mounts the simulated provider at `/sim`, and `POST /public/demo` uses it to send 45 test requests to `DEMO_BASE_URL` (default `http://127.0.0.1:8100`, the gateway itself). The requests go to the `demo-*` aliases and a simulated provider answers, so they cost no real tokens, but the key still needs enough `rpm_limit`, `tpm_limit` and `daily_tokens` for them. Empty `DEMO_KEY` switches the demo off | `POST /admin/keys`, then copy the `gw_` key |
 | `GRAFANA_ADMIN_PASSWORD` | Setting it turns the monitoring files on in `deploy.sh`. Grafana reads it only on its first start | same command |
+| `ALERT_WEBHOOK_URL` | Optional webhook URL for Alertmanager; `deploy.sh` writes it to `monitoring/alertmanager/webhook_url`. Unused while the root receiver in `monitoring/alertmanager/alertmanager.yml` is `none` | webhook provider |
 | `COMPOSE_FILE` | On the VM: `docker-compose.yml:docker-compose.prod.yml:docker-compose.monitoring.yml:docker-compose.monitoring.prod.yml`. With it a plain `docker compose` in `/srv/gateway` means the production files and can never start the dev stack by mistake. The line is in `.env.example`, commented out | copy it from `.env.example` |
 | `GATEWAY_IMAGE` | Which image the gateway service runs. `deploy.sh` sets it for every deploy (a ghcr.io digest reference), so leave it unset. Unset, it is `gateway:current`, the image of the last good deploy | |
 | `GIT_SHA` | The version `/v1/status` and `gateway_build_info` report: the commit's first 7 characters. It is baked into the image at build time (`ARG GIT_SHA` in the `Dockerfile`, filled by the CI `image` job from the first 7 characters of the commit) and is `dev` for a local build. It is not set in `.env` | |
 | `TRUST_X_FORWARDED_FOR` | Forced to `true` by the prod file, because Caddy is always in front there. See "Dashboard login on a public host" | |
 | `PROVIDERS_FILE` | `providers.prod.yaml` in the prod file. To demo failover on the VM, set it to `providers.yaml` and start the mocks with `--profile mocks`; set it back afterwards | |
 | `EDGE_NETWORK`, `MONITOR_NETWORK`, `CADDY_SITES_DIR`, `CADDY_HTTP_PORT`, `CADDY_HTTPS_PORT`, `DIABLO_DIR` | Only to move things (defaults: `edge`, `monitor`, `./caddy-sites`, 80, 443, `/srv/diablo`) | |
-| `PROMETHEUS_PORT`, `GRAFANA_PORT` | Host ports on 127.0.0.1 (defaults 9090 and 3001) | |
+| `PROMETHEUS_PORT`, `GRAFANA_PORT`, `ALERTMANAGER_PORT` | Host ports on 127.0.0.1 (defaults 9090, 3001 and 9093) | |
 
 All the settings the app itself reads are in `app/config.py`; `.env.example` lists them with their defaults.
 
@@ -196,7 +197,7 @@ What the real run found that my tests with a fake `docker` did not: the dispatch
 - **Not a pull request flow.** I push straight to `main` on a solo repo. Pull requests and branch protection are not enforced. CI still gates the image and the deploy.
 - **Rollback is for code.** The Postgres volume is not rolled back.
 - **The images are public.** There is no secret in them, but anyone can pull them.
-- **No Alertmanager.** A failing deploy shows as a red run (GitHub emails me), not as a page.
+- **No alert notifications outside the VM.** Alertmanager runs with receiver `none`, so alerts stay on the VM. A failing deploy shows as a red run (GitHub emails me), not as a page.
 - **Not tested here:** the Oracle idle-reclaim question above, a certificate renewal, a deploy that changes a migration (the pre-deploy dump), and a failed public check that triggers the workflow's `Roll back` step. Nothing in the repo tests `deploy.sh` or `vm-deploy` with an automated test.
 
 ## What I would change with more than one machine
@@ -206,4 +207,4 @@ What the real run found that my tests with a fake `docker` did not: the dispatch
 - Write every migration so that the old code works on the new schema, and remove columns only one release later, because during a rollout both versions run against one database.
 - Add a staging environment that gets every commit first, with the same compose files and the same smoke test.
 - Health and breaker state live in each gateway process, so several copies would each keep their own; that would need thought before running more than one.
-- Pages from Alertmanager instead of looking at the Prometheus page.
+- Switch Alertmanager's receiver from `none` to a webhook or paging service instead of checking the Alertmanager and Prometheus pages by hand.

@@ -1,6 +1,6 @@
 # Architecture
 
-How the gateway works inside, and where it runs. How a commit gets onto the VM is in [DEPLOYMENT.md](DEPLOYMENT.md). Running it day to day (metrics, backups, logs, failures) is in [OPERATIONS.md](OPERATIONS.md).
+How the gateway works inside, and where it runs. How a commit gets onto the VM is in [DEPLOYMENT.md](DEPLOYMENT.md), monitoring is in [OBSERVABILITY.md](OBSERVABILITY.md), and running it day to day (backups, logs, failures) is in [OPERATIONS.md](OPERATIONS.md).
 
 ## High level
 
@@ -75,17 +75,61 @@ Requests refused at admission (rate limit, user limit, budget, limiter unavailab
 
 ```
 app/
-  config.py, main.py, errors.py, logging.py
+  config.py          settings and providers YAML loader
+  main.py            FastAPI app factory, lifespan, route and dashboard mounting
+  errors.py          OpenAI-shaped error responses and handlers
+  logging.py         JSON log formatter with request id
   middleware.py      request id, body size cap, JSON 500, per-request cleanup
-  api/               chat.py (chat, models, disconnect watcher), admin.py, system.py, deps.py
-  services/          auth, limiter (+ admit.lua, settle.lua), chat (Call, handle), proxy,
-                     router, status (ProviderStatus), health, breaker, usage, refusals,
-                     metrics, sse, tokens
-  clients/           provider (httpx), redis, db
-  repositories/      asyncpg queries: keys, usage, refusals, provider_events
-  schemas/           pydantic models at the edges (chat, admin)
-  db/migrate.py      applies numbered .sql files from db/migrations/
-mock_provider/  admin-ui/  scripts/seed_key.py  loadtest/
+  api/
+    chat.py          /v1/chat/completions, /v1/models, disconnect watcher
+    admin.py         /admin/* keys, usage, refusals, providers, session
+    public.py        /public/* read-only demo stats and demo runner endpoints
+    system.py        /health, /ready, /v1/status, /metrics
+    deps.py          gateway key auth, admin key auth with login limit, client address
+  services/
+    auth.py          key hashing, HMAC Redis cache, lookup and revoke tombstones
+    limiter.py       Redis rate/budget admission and settle, fallback buckets, login attempts
+    bucket.lua       shared Redis token-bucket helpers
+    admit.lua        atomic check and deduction of request, token, user and budget limits
+    settle.lua       post-call token and budget adjustment (or refund)
+    attempts.lua     per-address admin login attempt bucket
+    chat.py          Call lifecycle and request orchestration
+    proxy.py         provider failure classification, failover loop, response forwarding
+    router.py        alias to usable provider targets with capability filtering
+    status.py        per-process ProviderStatus (health, disable flags, breakers)
+    health.py        background provider health checker
+    breaker.py       per-provider count-based circuit breaker
+    usage.py         bounded usage queue, slot reservation, background batch writer
+    refusals.py      in-process refusal counters and periodic upsert flusher
+    metrics.py       Prometheus registry and metric definitions
+    sse.py           SSE chunk relay and usage extraction
+    tokens.py        character-based token estimation
+    demo.py          example traffic runner and Redis demo rate limits
+    sim.py           loopback-only simulated provider mounted at /sim
+    ttl_cache.py     in-memory TTL cache with per-key lock for public stats
+  clients/
+    provider.py      shared httpx client for upstream providers
+    redis.py         Redis client setup and connection-refused vs timeout guard
+    db.py            asyncpg pool setup and DB error types
+  repositories/
+    keys.py          api_keys queries
+    usage.py         usage_records inserts, summaries and paged queries
+    refusals.py      refused_requests upserts and queries
+    provider_events.py  provider_events inserts and queries
+    public_stats.py  demo-key-only read queries and demo row expiry/deletion
+  schemas/
+    chat.py          chat completion request validation
+    admin.py         admin key create and update models
+    public.py        body of POST /public/demo
+  db/
+    migrate.py       applies numbered .sql files from db/migrations/
+mock_provider/       fake OpenAI-compatible provider for tests, demos and load tests
+admin-ui/            React + TypeScript public and admin dashboard
+scripts/             seed_key.py, deploy.sh, backup.sh, restore-test.sh, vm-setup.sh
+ops/                 vm-deploy (ssh forced-command dispatcher), crontab.example
+monitoring/          prometheus.yml, blackbox.yml, rules/, targets/, targets.prod/, alertmanager/, grafana/
+caddy-sites/         extra Caddy site files written by other apps on the VM
+loadtest/            k6 scripts and saved results
 ```
 
 Routes parse the request, call a service and shape the response. Services hold the logic. Clients and repositories do the I/O. The chat route is not that thin: it also runs the disconnect watcher, because Starlette does not cancel a handler when the client leaves. It runs the work and a watcher as two tasks, cancels the work if the client goes, and returns 499.
@@ -108,7 +152,10 @@ Counters are held in process and written with one upsert every `REFUSALS_FLUSH_S
 | `rl:req:{key_id}` | request bucket |
 | `rl:tok:{key_id}` | token bucket |
 | `rl:user:{key_id}:{h}` | per-user request bucket |
+| `rl:admin:{address}` | failed admin login attempt bucket (10 attempts, refills 1 per minute) |
 | `budget:{key_id}:{yyyymmdd}` | tokens used today, expires after 48 hours |
+| `demo:ip:{address}` | per-address cooldown for `POST /public/demo` (1 run per minute, expires after 60 s) |
+| `demo:day:{yyyymmdd}` | UTC daily run counter for `POST /public/demo` (50 runs a day, expires after 24 hours) |
 
 The `key:` name is HMAC-SHA256 of the sha256 of the key, with the secret `KEY_CACHE_SECRET` (random per process when empty, so set it when several processes share Redis). Someone who writes a record into Redis cannot place it under a token they choose. Limit: with Redis write access they can still overwrite entries or delete budgets, so Redis is published on 127.0.0.1 only. Breaker and health state are not in Redis.
 
@@ -173,7 +220,7 @@ One JSON log line per output line, with the request id. One access line per chat
 
 ## Where it runs
 
-One Oracle Cloud Always Free VM (VM.Standard.A1.Flex, arm64, Ubuntu 24.04) runs both of my services with Docker Compose, as two Compose projects. The gateway project (`/srv/gateway`) has the gateway, its Postgres and Redis, Caddy, Prometheus and Grafana. The Diablo project (`/srv/diablo`) has the Diablo app, its Postgres and Qdrant. One Caddy, from the gateway project, serves both public host names with Let's Encrypt certificates: https://gateway-raghav.duckdns.org and https://diablo-raghav.duckdns.org.
+One Oracle Cloud Always Free VM (VM.Standard.A1.Flex, arm64, Ubuntu 24.04) runs both of my services with Docker Compose, as two Compose projects. The gateway project (`/srv/gateway`) has the gateway, its Postgres and Redis, Caddy, Prometheus, Grafana, Alertmanager and the monitoring exporters ([OBSERVABILITY.md](OBSERVABILITY.md)). The Diablo project (`/srv/diablo`) has the Diablo app, its Postgres and Qdrant. One Caddy, from the gateway project, serves both public host names with Let's Encrypt certificates: https://gateway-raghav.duckdns.org and https://diablo-raghav.duckdns.org.
 
 ```mermaid
 flowchart LR
@@ -184,6 +231,7 @@ flowchart LR
       GW[gateway] --> PG1[(Postgres)]
       GW --> R[(Redis)]
       P[Prometheus] --> GF[Grafana]
+      P --> AM[Alertmanager]
     end
     subgraph D[diablo project]
       DB[diablo app] --> PG2[(Postgres)]
@@ -200,6 +248,6 @@ flowchart LR
 
 - **Request path.** Visitor, then Caddy, then the Diablo app, then `caddy:8081`, then the gateway, then the Hugging Face router. Diablo does not call the gateway directly. The gateway is not on the `edge` network; Diablo reaches it through a second Caddy listener, `caddy:8081` (see the end of the `Caddyfile`), which publishes no host port. That way the gateway only sees Caddy's address and the `X-Forwarded-For` header that Caddy writes (`TRUST_X_FORWARDED_FOR` is forced on in `docker-compose.prod.yml`), not one a container made up. `/metrics` answers 404 on both Caddy listeners.
 - **Networks.** `edge` has Caddy and the Diablo app only. `monitor` has Prometheus and the Diablo app only, so Prometheus can scrape `diablo:8200`. Each project also has its own default network. Postgres, Redis and the gateway are on the gateway project's default network only.
-- **Ports.** Only 22, 80 and 443 answer from outside. From outside I checked that 3001, 9090, 5432, 6379, 6333, 8100 and 8200 are closed. Prometheus and Grafana are bound to 127.0.0.1.
+- **Ports.** Only 22, 80 and 443 answer from outside. From outside I checked that 3001, 9090, 5432, 6379, 6333, 8100 and 8200 are closed. Prometheus, Grafana and Alertmanager are bound to 127.0.0.1; the exporters publish no host ports.
 - **Models.** Only the Hugging Face router is a provider on the VM (`providers.prod.yaml`). Sasta Ollama runs only on my Mac and is not deployed. Diablo's own Hugging Face fallback is off on the VM, so if the gateway is down the chat answers `model_unavailable`.
 - **The same picture in Diablo's repo:** [ARCHITECTURE.md](https://github.com/Raghavendra1729-cell/Diablo/blob/main/docs/ARCHITECTURE.md#where-it-runs).

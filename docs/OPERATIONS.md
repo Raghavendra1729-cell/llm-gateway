@@ -1,42 +1,32 @@
 # Operations
 
-What I look at to know the gateway is fine, how its data is backed up, and what I do when something is wrong. How a version gets onto the VM is in [DEPLOYMENT.md](DEPLOYMENT.md). On the VM every command below runs in `/srv/gateway`, and `.env` there has `COMPOSE_FILE` set to the four production files (see the settings table in DEPLOYMENT.md), so a plain `docker compose` means the production stack. Never run the plain dev `docker-compose.yml` on the VM. Running it on a laptop is at the end of this page and in the README.
+What I look at to know the gateway is fine, how its data is backed up, and what I do when something is wrong. How a version gets onto the VM is in [DEPLOYMENT.md](DEPLOYMENT.md), and the full monitoring design (exporters, dashboards, alert rules and limits) is in [OBSERVABILITY.md](OBSERVABILITY.md). On the VM every command below runs in `/srv/gateway`, and `.env` there has `COMPOSE_FILE` set to the four production files (see the settings table in DEPLOYMENT.md), so a plain `docker compose` means the production stack. Never run the plain dev `docker-compose.yml` on the VM. Running it on a laptop is at the end of this page and in the README.
 
 ## Monitoring
 
-Prometheus (15 days of data, bound to 127.0.0.1) and Grafana (127.0.0.1) run in this project, from `docker-compose.monitoring.yml` and, on the VM, `docker-compose.monitoring.prod.yml`. `scripts/deploy.sh` turns them on when `GRAFANA_ADMIN_PASSWORD` is set in `.env`. Prometheus scrapes the gateway at `gateway:8100/metrics` every 15 s and Diablo at `diablo:8200/metrics`, each with a bearer token read from a file (`monitoring/metrics_token`, `monitoring/diablo_token`, both in `.gitignore`). `deploy.sh` writes `metrics_token` from `METRICS_TOKEN`, changes the owner of both files to the user the Prometheus image runs as (65534, mode stays 600), and restarts Prometheus so it reads them. Diablo's token only opens Diablo's `/metrics`; the admin key is never given to Prometheus.
+Prometheus (15 days or 4 GB of data, bound to 127.0.0.1), Grafana (127.0.0.1), Alertmanager (127.0.0.1) and the exporters (`blackbox-exporter`, `postgres-exporter`, `redis-exporter`, plus `node-exporter` and `cadvisor` on the VM) run in this project from `docker-compose.monitoring.yml` and, on the VM, `docker-compose.monitoring.prod.yml`. `scripts/deploy.sh` turns them on when `GRAFANA_ADMIN_PASSWORD` is set in `.env`. Prometheus scrapes the gateway at `gateway:8100/metrics` every 15 s, Diablo at `diablo:8200/metrics`, `postgres-exporter`, `redis-exporter`, `blackbox-exporter`, itself, Alertmanager, and on the VM `node-exporter`, `cadvisor` and Caddy (`caddy:9180`). The gateway and Diablo scrapes use bearer tokens read from files (`monitoring/metrics_token`, `monitoring/diablo_token`, both in `.gitignore`). `deploy.sh` writes `metrics_token` from `METRICS_TOKEN` and `monitoring/alertmanager/webhook_url` from `ALERT_WEBHOOK_URL`, makes sure `diablo_token` exists, changes the owner of all three files to uid 65534 (mode stays 600), creates `/srv/backups/metrics` for the backup metric, and restarts Prometheus so it reads them. Diablo's token only opens Diablo's `/metrics`; the admin key is never given to Prometheus.
 
-The prod file also joins Prometheus to the `monitor` network (only Prometheus and Diablo's app are on it), and mounts Diablo's `monitoring/alerts.yml` and `monitoring/grafana/dashboards/` from `/srv/diablo` (`DIABLO_DIR`). So a change to either file in Diablo reaches the VM with Diablo's next deploy and a restart of Prometheus and Grafana; there is no manual copy. The empty `monitoring/grafana/dashboards/diablo/` folder in this repo is only the mount point. A `sasta` scrape job exists for my laptop; on the VM its target list is empty.
+The prod file also joins Prometheus to the `monitor` network (only Prometheus and Diablo's app are on it), swaps `monitoring/targets/` for `monitoring/targets.prod/`, and mounts Diablo's `monitoring/alerts.yml` and `monitoring/grafana/dashboards/` from `/srv/diablo` (`DIABLO_DIR`). So a change to either file in Diablo reaches the VM with Diablo's next deploy and a restart of Prometheus and Grafana; there is no manual copy. The empty `monitoring/grafana/dashboards/diablo/` folder in this repo is only the mount point. A `sasta` scrape job exists for my laptop (`monitoring/targets/sasta.yml`); on the VM `monitoring/targets.prod/sasta.yml` is empty.
 
-I do not keep Prometheus or Grafana on a public port. Prometheus has no login. To open them from my Mac, tunnel to them:
+I do not keep Prometheus, Grafana or Alertmanager on a public port. Prometheus has no login. To open them from my Mac, tunnel to them:
 
 ```
-ssh -L 9090:127.0.0.1:9090 -L 3001:127.0.0.1:3001 <my login>@gateway-raghav.duckdns.org
+ssh -L 3001:localhost:3001 -L 9090:localhost:9090 -L 9093:localhost:9093 ubuntu@<vm-ip>
 ```
 
-and open http://localhost:3001 (Grafana, user `admin`, password `GRAFANA_ADMIN_PASSWORD`; Grafana only reads that variable on its first start, later changes need `docker compose exec grafana grafana cli admin reset-admin-password ...`) or http://localhost:9090 (Prometheus). If I ever want Grafana reachable from anywhere, it goes behind Caddy with its own login, never as a published port.
+and open http://localhost:3001 (Grafana, user `admin`, password `GRAFANA_ADMIN_PASSWORD`; Grafana only reads that variable on its first start, later changes need `docker compose exec grafana grafana cli admin reset-admin-password ...`), http://localhost:9090 (Prometheus) or http://localhost:9093 (Alertmanager). If I ever want Grafana reachable from anywhere, it goes behind Caddy with its own login, never as a published port.
 
 ### The dashboards
 
-Two dashboards are provisioned from files, so there is nothing to click together, and Grafana shows them read-only. To change one, edit the JSON and restart Grafana, or edit in the UI and export it back.
+Three dashboards are provisioned from files in `monitoring/grafana/dashboards/` ("LLM gateway", "Host and containers", and "Availability and latency (SLO)"), plus "Diablo" mounted from Diablo's repo on the VM. Grafana loads them with `allowUiUpdates: false`, so they cannot be edited in the UI; changes go through the JSON files in git and a Grafana restart.
 
-"LLM gateway" (`monitoring/grafana/dashboards/llm-gateway.json`, refresh 15 s) has panels for: requests per second by status, gateway added latency p50 and p99, time to first token p50 and p99 by provider, tokens per second, refused per second (429 rate limits only, and all reasons including the 503s), failovers per second, provider up, breaker open, usage slots held and unwritten rows, Redis errors per second, and a "Running version" panel that reads `gateway_build_info`. A "Deploys" annotation marks the moment the version label changes (the query is `gateway_build_info unless gateway_build_info offset 5m`). A collapsed row at the bottom has optional panels for Sasta Ollama and Diablo; they are empty when those targets are down. The second dashboard, "Diablo", comes from Diablo's repo and has its own running-version panel and deploy annotations.
+"LLM gateway" (`monitoring/grafana/dashboards/llm-gateway.json`, refresh 15 s) has panels for requests per second by status, alias and provider, errors by alias and provider, gateway added latency p50 and p99, time to first token p50 and p99 by provider, tokens per second, refused per second (429 rate limits only, and all reasons including the 503s), failovers per second, provider up, breaker open, usage slots held and unwritten rows, Redis errors per second, and a "Running version" panel that reads `gateway_build_info`. A "Deploys" annotation marks the moment the version label changes (the query is `gateway_build_info unless gateway_build_info offset 5m`). A collapsed row has optional panels for Sasta Ollama and Diablo; they are empty when those targets are down. [OBSERVABILITY.md](OBSERVABILITY.md#dashboards) describes "Host and containers" and "Availability and latency (SLO)".
 
 ### Alerts
 
-`monitoring/alerts.yml` has seven rules. Together with Diablo's nine, 16 rules are loaded on the VM and none is firing. Every metric name in them exists in the table below. I checked the file with `promtool check rules` (CI does too). The thresholds are starting points I would tune after seeing real traffic.
+Alert rules live in `monitoring/rules/gateway.yml` (gateway app metrics) and `monitoring/rules/infrastructure.yml` (targets, host, containers, Postgres, Redis, public probes and backups), plus Diablo's rules mounted on the VM. CI runs `promtool check config` (with both `monitoring/targets` and `monitoring/targets.prod`), `promtool test rules` on `monitoring/rules/tests/infrastructure_test.yml`, and `amtool check-config` on `monitoring/alertmanager/alertmanager.yml`. [OBSERVABILITY.md](OBSERVABILITY.md#alerts) has the full table of alerts, `for` windows, severities, and Alertmanager inhibit rules.
 
-| Alert | Fires when |
-|---|---|
-| `GatewayDown` | the scrape of the gateway fails for 1 minute |
-| `ProviderDown` | `gateway_provider_up` is 0 for 2 minutes |
-| `BreakerOpen` | `gateway_breaker_open` is 1 for 1 minute |
-| `ErrorRate` | more than 5% of finished requests end in an error status for 5 minutes |
-| `RefusalRate` | more than 1 refusal per second for 10 minutes (`gateway_refused_total`) |
-| `RedisErrors` | any Redis error rate for 2 minutes |
-| `UsageBacklog` | unwritten usage rows above 800 for 2 minutes (the default `USAGE_BUFFER_MAX` is 1000; change 800 if it changes) |
-
-There is no Alertmanager, so an alert shows on the Prometheus page (Alerts) and goes nowhere else. That is a limit, and it is why I also have the outside check below. There is no direct Postgres metric. A Postgres outage shows up as `UsageBacklog`, and `GET /ready` names it too.
+Alertmanager runs with grouping and inhibit rules, and its root receiver is `none`, so alerts show on the Alertmanager and Prometheus pages and nothing is sent outside the VM. To switch on notifications, set `ALERT_WEBHOOK_URL` in `.env` and change the root receiver to `webhook` in `monitoring/alertmanager/alertmanager.yml`. That is why I also keep the outside check below.
 
 ### Outside check
 
@@ -62,7 +52,7 @@ There is no Alertmanager, so an alert shows on the Prometheus page (Alerts) and 
 | `gateway_redis_errors_total` | counter | none | Redis calls that failed |
 | `gateway_build_info` | gauge | `version` | always 1; the label is the running version (the commit's first 7 characters, from `GIT_SHA`; `dev` for a local build). It is set when `/metrics` is read |
 
-There is no total-latency histogram and no Postgres metric. `gateway_rate_limited_total` counts only 429s; the 503 refusals are in `gateway_refused_total`, which I added later, so it has no history before that. They are also on the dashboard's refused page and `/admin/refusals`. The gateway uses its own registry, so there are no Python process metrics.
+There is no total-latency histogram in the gateway's `/metrics`; Postgres metrics come from `postgres_exporter`. `gateway_rate_limited_total` counts only 429s; the 503 refusals are in `gateway_refused_total`, which I added later, so it has no history before that. They are also on the dashboard's refused page and `/admin/refusals`. The gateway uses its own registry, so there are no Python process metrics.
 
 ### Who may read `/metrics`
 
@@ -86,16 +76,14 @@ Diablo's app shares the `monitor` network with Prometheus, so Diablo (or anyone 
 
 ### Running Prometheus and Grafana on a laptop
 
-Create the token files first (no trailing newline, mode 600; with `METRICS_TOKEN` empty the file is empty and the gateway ignores the header), then start them:
+Both `monitoring/metrics_token` and `monitoring/diablo_token` must exist first (for example `touch monitoring/metrics_token monitoring/diablo_token`; with `METRICS_TOKEN` empty the file can stay empty and the gateway ignores the header, otherwise write it with no trailing newline). On Linux, Prometheus runs as uid 65534 and must be able to read both files. Then start the stack:
 
 ```
-grep '^METRICS_TOKEN=' .env | cut -d= -f2- | tr -d '\n' > monitoring/metrics_token
-chmod 600 monitoring/metrics_token
-touch monitoring/diablo_token
-docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana
+touch monitoring/metrics_token monitoring/diablo_token
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
 ```
 
-Prometheus is at http://localhost:9090 (`/targets` should show `gateway` UP) and Grafana at http://localhost:3001 (user `admin`; if `GRAFANA_ADMIN_PASSWORD` is empty the password is `admin-local`, acceptable only because the port is bound to 127.0.0.1). A job whose project is not running shows DOWN; nothing else depends on it.
+If `METRICS_TOKEN` is set in `.env`, write it first (`grep '^METRICS_TOKEN=' .env | cut -d= -f2- | tr -d '\n' > monitoring/metrics_token`). Prometheus is at http://localhost:9090 (`/targets` shows `gateway`, `postgres`, `redis`, `probe`, `prometheus` and `alertmanager`), Grafana at http://localhost:3001 (user `admin`; if `GRAFANA_ADMIN_PASSWORD` is empty the password is `admin-local`, acceptable only because the port is bound to 127.0.0.1), and Alertmanager at http://localhost:9093. A job whose project is not running (`diablo` or `sasta`) shows DOWN; nothing else depends on it.
 
 ## Security scans
 
@@ -116,7 +104,7 @@ What to do with a finding: if it is in a base image (`python:3.13-slim`, `node:2
 
 ## Backups and restore
 
-- **What.** `scripts/backup.sh` dumps the gateway's Postgres with `pg_dump -Fc`, checks the file with `pg_restore --list`, and writes it with mode 600 to `/srv/backups/gateway/gateway-<UTC time>.dump`. Postgres holds the keys, usage rows, refusal counters and provider events. Redis is not backed up: it holds only what can be rebuilt (rate-limit buckets, the key cache, revocation markers, admin login counters). Budgets rebuild from the usage rows on the next request, and a revoked key stays revoked after a Redis loss because `active` is false in Postgres.
+- **What.** `scripts/backup.sh` dumps the gateway's Postgres with `pg_dump -Fc`, checks the file with `pg_restore --list`, and writes it with mode 600 to `/srv/backups/gateway/gateway-<UTC time>.dump`. After a good dump it also writes `/srv/backups/metrics/backup_gateway.prom` (mode 644, atomic rename) so `node_exporter`'s textfile collector exposes the last dump timestamp and size. Postgres holds the keys, usage rows, refusal counters and provider events. Redis is not backed up: it holds only what can be rebuilt (rate-limit buckets, the key cache, revocation markers, admin login counters). Budgets rebuild from the usage rows on the next request, and a revoked key stays revoked after a Redis loss because `active` is false in Postgres.
 - **When.** Cron on the VM at 03:15 for the gateway (03:30 for Diablo); the lines are in `ops/crontab.example`, installed with `crontab ops/crontab.example`. `deploy.sh` also takes a dump tagged `pre-deploy` before a deploy that changes `app/db/migrations`.
 - **How long.** Daily dumps are kept 14 days, `pre-deploy` dumps 30. Every run adds a line (UTC time, app, file, OK or FAILED, size or error) to `/srv/backups/backups.log`, and cron's own output goes to `/srv/backups/cron.log`. Cron mails nothing, so I check those files.
 - **Where.** On the same VM. If the VM is lost, so are the dumps, unless I have copied them. Copying is manual: from my Mac, `rsync -av <my login>@gateway-raghav.duckdns.org:/srv/backups/ ~/vm-backups/`. This is a limit.
@@ -139,7 +127,7 @@ Every log line is one JSON object on stdout (`docker compose logs gateway`). Fie
 - **Admin action line.** `"msg": "admin action"` with `action`, `target` and `client` (the address, see `TRUST_X_FORWARDED_FOR`). Find them with `docker compose logs gateway | grep "admin action"`.
 - **Level.** `LOG_LEVEL` (default `INFO`).
 
-The prod file sets the `json-file` driver with `max-size: 10m` and `max-file: 5` on every service (the monitoring file does the same for Prometheus and Grafana), so each container keeps at most about 50 MB of logs and older lines are gone. There is no log collector. The local Compose file alone has no limit.
+The prod file sets the `json-file` driver with `max-size: 10m` and `max-file: 5` on every service (the monitoring files do the same for Prometheus, Grafana, Alertmanager and the exporters), so each container keeps at most about 50 MB of logs and older lines are gone. There is no log collector. The local Compose file alone has no limit.
 
 ## TLS
 
