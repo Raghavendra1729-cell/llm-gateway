@@ -97,7 +97,7 @@ Checked by hand on 2026-12-15: a request with `response_format` to `small` skips
 
 ## Not tested
 
-- No automated test covers `scripts/deploy.sh`, `ops/vm-deploy`, `scripts/backup.sh` or `scripts/restore-test.sh`. What I did instead is under "Deployment tests" below.
+- No automated test covers `scripts/backup.sh`, `scripts/restore-test.sh` or `scripts/vm-setup.sh`; I ran the first two by hand on the VM. `scripts/deploy.sh` and `ops/vm-deploy` are tested against a fake `docker`, which is not the same as a real one. Both are under "Deployment tests" below.
 - The dashboard has unit tests and a build check. There is no automated browser test; the screenshots in the README are from the running dashboard.
 - The automated tests use stand-ins for Sasta Ollama and Hugging Face. I sent a few requests to the real Sasta by hand through the gateway (`load-test.md`, shutdown section). No test reaches Hugging Face; the only record of real answers from it is the requests screenshot in the README (2026-12-15, with my own token in `.env`).
 - A failed public check that triggers the workflow's own `Roll back` step. In the failure drill the script on the VM rolled back first, so that step was skipped.
@@ -105,11 +105,28 @@ Checked by hand on 2026-12-15: a request with `response_format` to `small` skips
 
 ## Deployment tests
 
-The deploy scripts (`scripts/deploy.sh`, `scripts/backup.sh`, `scripts/restore-test.sh`) and the ssh dispatcher (`ops/vm-deploy`) are not covered by pytest, and the repo has no automated test for them. CI runs shellcheck on `scripts/*.sh` and `ops/vm-deploy`, `docker compose config -q` on the four Compose files, `promtool check config` (with both local and VM targets), `promtool test rules`, `amtool check-config`, and `caddy validate` on the `Caddyfile`. `tests/unit/test_metrics.py` covers `gateway_build_info`, and `tests/integration/test_routing.py` checks that `/v1/status` has the keys `version` and `providers`. What else I did, and what it showed:
+`tests/deploy/run.sh` runs the real `scripts/deploy.sh` and `ops/vm-deploy` without a VM, and CI runs it in the `checks` job. Git is real: the test makes a throwaway repo with three commits and an origin, and a clone of it plays the VM. `flock`, the state file and `deploys.log` are real too. `docker` is fake: `tests/deploy/fake-bin/docker` is a shell script that keeps "which image runs" and "which Caddyfile Caddy has" in files and can be told that an image never becomes healthy. `sleep` is fake so the health loops do not wait.
 
-- **Fake `docker`.** I ran `deploy.sh` against a stand-in `docker` command to check its decisions without a real daemon. Those runs passed. The harness is a set of throwaway scripts of mine and is not committed in this repo.
+| Case | What must happen |
+|---|---|
+| Requests the deploy key must not be able to make (a `;`, a short sha, an image from another registry, a `sha-` tag of another commit, an unknown command, a sha that is not on `origin/main`) | `vm-deploy` exits 2 or 3 and docker is never called |
+| First deploy, then the next commit | exit 0, the state file has `current` and `previous`, `deploys.log` says `ok` |
+| A commit older than the running one | exit 3, nothing started, state unchanged, `deploys.log` says `refused` |
+| An image whose baked-in `GIT_SHA` is another commit, an image that cannot be pulled, third-party images that cannot be pulled, `.env` readable by others | exit 3, nothing started |
+| A new image that never becomes healthy | exit 1, the previous image runs again, the tree is back on its commit, `deploys.log` says `rolled-back` |
+| The same, and the previous image is unhealthy too | exit 2, `rollback-failed` |
+| A commit that changes the `Caddyfile`, and one that does not | Caddy is recreated only in the first case, and again on the way back |
+| `rollback` | the `previous` image runs, and `current` and `previous` swap |
+| Another deploy holds the host lock | it waits and then deploys; with a 1 s limit it exits 3 and starts nothing |
+
+To see that the cases can fail, I broke `deploy.sh` in five ways in a copy (never recreate Caddy, accept older commits, skip the `GIT_SHA` check, skip the rollback, ignore the lock), and each time the matching cases failed.
+
+What this does not show: that a real Docker does what it is told (a container that crashes on start, a pull that hangs, Compose recreating the right services), the monitoring half of `deploy.sh` (token files, `sudo chown`, the Prometheus restart, it is off in the test), the pre-deploy dump when a migration changes, the image tidy-up, and an ssh connection that drops halfway. The real runs on the VM below cover some of that.
+
+CI also runs shellcheck on `scripts/*.sh` and `ops/vm-deploy`, `docker compose config -q` on the four Compose files, `promtool check config` (with both local and VM targets), `promtool test rules`, `amtool check-config`, and `caddy validate` on the `Caddyfile`. `tests/unit/test_metrics.py` covers `gateway_build_info`, and `tests/integration/test_routing.py` checks that `/v1/status` has the keys `version` and `providers`. What else I did, and what it showed:
+
 - **Real runs on the VM, 2026-12-16.** The first pull-by-digest deploy of the gateway took 24 s (about 6 s of that were failed health checks while Caddy, Postgres and Redis were recreated because their image tags were pinned that day). Later forward deploys took 6 to 20 s. A commit older than the running one was refused with exit 3, for both apps. A Diablo deploy printed "waiting for the deploy lock" and continued.
-- **A bug only the real run found.** The fake-`docker` tests had passed, but on the VM the dispatcher checked out the old commit before a rollback, so that commit's older `deploy.sh` ran and did not know `--image`. Rollback and refused older commits now run the `deploy.sh` that is on the host.
+- **A bug only the real run found.** An earlier fake-`docker` harness of mine had passed, but on the VM the dispatcher checked out the old commit before a rollback, so that commit's older `deploy.sh` ran and did not know `--image`. Rollback and refused older commits now run the `deploy.sh` that is on the host.
 - **Review findings, fixed:** `RepoDigests[0]` on a runner can be the local name instead of the ghcr one; a rollback to an old image failed the version check (it is now only checked for new images); an ssh disconnect could kill a deploy halfway (HUP is ignored and output goes through `tee`); the local `sha-` tag was applied before the `GIT_SHA` check.
 - **Rollback drill with old images.** On the VM I rolled both apps back to the images I had built on the VM before (`gateway-local:<sha>`, `diablo-app:<sha>`). The site stayed healthy, and going forward again worked. `/srv/deploy/deploys.log` has the lines.
 - **Failure drill through the real pipeline.** I pushed a commit that passes CI but cannot start in production (the prod providers file pointed at a file that does not exist). CI went green and the deploy job ran. `deploy.sh` saw "gateway container is restarting", rolled back to the previous image and logged `rolled-back` after 21 s; the deploy job ended red and the public site was back on the old version. Then I reverted the commit with a normal push: CI green, the deploy job succeeded by itself, `deploys.log` shows `ok` in 14 s, and `/v1/status` showed the new version. About 4 minutes from `git push` to live.

@@ -53,6 +53,7 @@ Rules live in `monitoring/rules/gateway.yml` (app) and `monitoring/rules/infrast
 | `ErrorRate` | Over 5% of finished non-demo requests ended in an error status (excluding `client_cancelled`) | `5m` | `critical` |
 | `RefusalRate` | More than 1 refused request per second over 5 minutes (`gateway_refused_total`) | `10m` | `warning` |
 | `RedisErrors` | Any Redis calls failed over 5 minutes (`gateway_redis_errors_total`) | `2m` | `warning` |
+| `UsageRowsDropped` | A usage row could not be written and was dropped in the last 15 minutes | none | `warning` |
 | `UsageBacklog` | Unwritten usage rows are above 800 (80% of the default `USAGE_BUFFER_MAX` of 1000) | `2m` | `warning` |
 | `TargetDown` | Prometheus cannot scrape an exporter, Caddy, probe, or Alertmanager | `3m` | `warning` |
 | `HostDiskFilling` | Less than 15% of the root disk is free | `10m` | `warning` |

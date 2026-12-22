@@ -49,6 +49,7 @@ Alertmanager runs with grouping and inhibit rules, and its root receiver is `non
 | `gateway_breaker_open` | gauge | `provider` | 1 when its breaker is open |
 | `gateway_usage_slots_held` | gauge | none | requests in flight holding a place for their usage row; 0 when idle |
 | `gateway_usage_rows_unwritten` | gauge | none | usage rows queued or being written, not yet in Postgres |
+| `gateway_usage_rows_dropped_total` | counter | none | usage rows given up on: Postgres rejected the row, or the error was not a database error. A database that is down is retried and never counted here |
 | `gateway_redis_errors_total` | counter | none | Redis calls that failed |
 | `gateway_build_info` | gauge | `version` | always 1; the label is the running version (the commit's first 7 characters, from `GIT_SHA`; `dev` for a local build). It is set when `/metrics` is read |
 
