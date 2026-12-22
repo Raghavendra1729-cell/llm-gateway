@@ -1,0 +1,156 @@
+# Alerts about the machine and the things around the app: host, containers, Postgres, Redis, the
+# public URLs and backups. The gateway's own alerts are in gateway.yml.
+# severity critical: a visitor can notice it now. severity warning: it will become a problem if left.
+groups:
+  - name: targets
+    rules:
+      # The gateway and Diablo have their own "down" alerts, and Sasta is optional.
+      - alert: TargetDown
+        expr: up{job!~"gateway|diablo|sasta"} == 0
+        for: 3m
+        labels: {severity: warning}
+        annotations:
+          summary: "Prometheus cannot scrape {{ $labels.job }} ({{ $labels.instance }})."
+          action: "docker compose ps and docker compose logs for that service on the VM. Until it is back, the alerts that use its metrics are blind."
+
+  - name: host
+    rules:
+      - alert: HostDiskFilling
+        expr: |
+          node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}
+            / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 0.15
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Less than 15% of the root disk is free ({{ $value | humanizePercentage }})."
+          action: "df -h / and docker system df. Usual causes: old images (docker image prune), old dumps in /srv/backups, container logs."
+
+      - alert: HostDiskAlmostFull
+        expr: |
+          node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}
+            / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 0.05
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Less than 5% of the root disk is free. Postgres stops accepting writes when it reaches zero."
+          action: "Free space now: docker image prune -af, then look at /srv/backups and /var/lib/docker."
+
+      - alert: HostMemoryLow
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Less than 10% of the host memory is available."
+          action: "docker stats --no-stream shows which container grew. The kernel starts killing processes when it runs out."
+
+      - alert: HostHighLoad
+        expr: node_load5 / count without (cpu, mode) (node_cpu_seconds_total{mode="idle"}) > 2
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "The 5 minute load is more than twice the number of CPUs."
+          action: "top on the VM. Twice as many processes want a CPU as there are CPUs, so everything gets slower."
+
+  - name: containers
+    rules:
+      # A new container after a deploy is a new series, so a deploy does not fire this. The same
+      # container starting again and again does.
+      - alert: ContainerRestarting
+        expr: changes(container_start_time_seconds{name!=""}[15m]) >= 2
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.name }} restarted {{ $value }} times in 15 minutes."
+          action: "docker logs --tail 100 {{ $labels.name }}. A crash loop after a deploy means roll back."
+
+      - alert: ContainerOutOfMemory
+        expr: increase(container_oom_events_total{name!=""}[10m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.name }} was killed for using more memory than its limit."
+          action: "Compare its memory panel with its mem_limit in the compose file: raise the limit or find the leak."
+
+      - alert: ContainerMemoryNearLimit
+        expr: |
+          container_memory_working_set_bytes{name!=""}
+            / (container_spec_memory_limit_bytes{name!=""} > 0) > 0.9
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.name }} uses more than 90% of its memory limit."
+          action: "It gets killed at 100%. Raise mem_limit in the compose file if the use is expected."
+
+  - name: postgres
+    rules:
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "The exporter cannot log in to the gateway's Postgres."
+          action: "docker compose ps postgres and its logs. The gateway keeps answering but /ready fails and usage rows pile up in memory."
+
+      - alert: PostgresConnectionsHigh
+        expr: sum(pg_stat_activity_count) / max(pg_settings_max_connections) > 0.8
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "More than 80% of Postgres connections are in use."
+          action: "select state, count(*) from pg_stat_activity group by 1. New connections are refused at 100%."
+
+  - name: redis
+    rules:
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "The exporter cannot reach Redis."
+          action: "docker compose ps redis and its logs. The gateway falls back to its in-process limit until Redis is back."
+
+      # Redis has no maxmemory here and only holds limiter counters and cached keys, a few MB.
+      - alert: RedisMemoryHigh
+        expr: redis_memory_used_bytes > 256 * 1024 * 1024
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Redis uses {{ $value | humanize1024 }}B, far more than the few MB it normally needs."
+          action: "redis-cli --bigkeys. Something is writing keys without an expiry."
+
+  - name: probes
+    rules:
+      - alert: SiteDown
+        expr: probe_success == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.instance }} does not answer 200 over its public address."
+          action: "curl -v the URL. Then check Caddy (docker compose logs caddy), the app container, and that the DuckDNS name still points at the VM."
+
+      - alert: SiteSlow
+        expr: avg_over_time(probe_duration_seconds[5m]) > 2
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.instance }} takes more than 2 s to answer its readiness check."
+          action: "/ready checks Postgres and Redis, so look at those and at the host load."
+
+      - alert: CertificateExpiring
+        expr: probe_ssl_earliest_cert_expiry - time() < 14 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "The certificate of {{ $labels.instance }} expires in {{ $value | humanizeDuration }}."
+          action: "Caddy renews about 30 days early, so it is failing: docker compose logs caddy and look for acme errors. Ports 80 and 443 must be open."
+
+  - name: backups
+    rules:
+      # scripts/backup.sh writes this metric after every good dump. Cron runs it every night, so
+      # 26 hours without one means a night was missed.
+      - alert: BackupStale
+        expr: time() - backup_last_success_timestamp_seconds > 26 * 3600
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "The last good {{ $labels.app }} database dump is {{ $value | humanizeDuration }} old."
+          action: "Read /srv/backups/backups.log and cron.log, then run scripts/backup.sh by hand."

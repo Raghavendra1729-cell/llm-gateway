@@ -1,0 +1,2 @@
+# Caddy only runs with docker-compose.prod.yml, so there is nothing to scrape locally.
+[]

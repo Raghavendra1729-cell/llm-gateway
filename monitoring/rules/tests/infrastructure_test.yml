@@ -1,0 +1,79 @@
+# promtool test rules monitoring/rules/tests/infrastructure_test.yml
+# Made-up series go in, and the test says which alerts must fire at which minute.
+rule_files:
+  - ../infrastructure.yml
+
+evaluation_interval: 1m
+
+tests:
+  # 10% of the disk free: the warning fires after its 10 minutes, the critical one never does.
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{mountpoint="/",fstype="ext4"}'
+        values: "10+0x30"
+      - series: 'node_filesystem_size_bytes{mountpoint="/",fstype="ext4"}'
+        values: "100+0x30"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HostDiskFilling
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: HostDiskFilling
+        exp_alerts:
+          - exp_labels: {severity: warning, mountpoint: /, fstype: ext4}
+            exp_annotations:
+              summary: "Less than 15% of the root disk is free (10%)."
+              action: "df -h / and docker system df. Usual causes: old images (docker image prune), old dumps in /srv/backups, container logs."
+      - eval_time: 15m
+        alertname: HostDiskAlmostFull
+        exp_alerts: []
+
+  # A site that fails for one minute does not page. Three minutes does.
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="probe",instance="https://example.org/ready"}'
+        values: "1 1 0 1 1 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: SiteDown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: SiteDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: probe, instance: "https://example.org/ready"}
+            exp_annotations:
+              summary: "https://example.org/ready does not answer 200 over its public address."
+              action: "curl -v the URL. Then check Caddy (docker compose logs caddy), the app container, and that the DuckDNS name still points at the VM."
+
+  # The same container starting three times is a crash loop.
+  - interval: 1m
+    input_series:
+      - series: 'container_start_time_seconds{name="gateway-gateway-1"}'
+        values: "100 100 200 200 300 300 400 400 400 400"
+      - series: 'container_start_time_seconds{name="gateway-redis-1"}'
+        values: "100+0x10"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: critical, name: gateway-gateway-1}
+            exp_annotations:
+              summary: "gateway-gateway-1 restarted 3 times in 15 minutes."
+              action: "docker logs --tail 100 gateway-gateway-1. A crash loop after a deploy means roll back."
+
+  # No good dump for 27 hours.
+  - interval: 1m
+    input_series:
+      - series: 'backup_last_success_timestamp_seconds{app="gateway"}'
+        values: "0+0x1800"
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: BackupStale
+        exp_alerts: []
+      - eval_time: 28h
+        alertname: BackupStale
+        exp_alerts:
+          - exp_labels: {severity: warning, app: gateway}
+            exp_annotations:
+              summary: "The last good gateway database dump is 1d 4h 0m 0s old."
+              action: "Read /srv/backups/backups.log and cron.log, then run scripts/backup.sh by hand."

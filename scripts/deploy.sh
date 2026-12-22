@@ -23,7 +23,6 @@ REPO=ghcr.io/raghavendra1729-cell/llm-gateway
 BASE_FILES=(-f docker-compose.yml -f docker-compose.prod.yml)
 FILES=()
 COMPOSE_BIN=(docker compose)
-CADDY_HASH=""
 WAIT_SECONDS="${WAIT_SECONDS:-120}"
 STATE_DIR="${STATE_DIR:-/srv/deploy}"
 STATE_FILE=""
@@ -165,14 +164,15 @@ smoke_test() {
   fi
 }
 
-# A git checkout replaces Caddyfile with a new file, and the container keeps the old one
-# until it is recreated.
+# A git checkout replaces Caddyfile with a new file, and the container keeps reading the old one
+# until it is recreated. So compare the file in the tree with the one the container sees.
 recreate_caddy_if_changed() {
-  local now
-  now=$(file_hash Caddyfile)
-  if [ "$now" != "$CADDY_HASH" ]; then
+  local want have
+  want=$(file_hash Caddyfile)
+  have=$(compose exec -T caddy sha256sum /etc/caddy/Caddyfile 2>/dev/null | cut -d' ' -f1 || true)
+  if [ "$want" != "$have" ]; then
+    say "Caddyfile changed, recreating caddy"
     compose up -d --force-recreate --no-deps caddy || return 1
-    CADDY_HASH=$now
   fi
 }
 
@@ -182,21 +182,32 @@ ensure_network() {
   docker network inspect "$name" >/dev/null 2>&1 || docker network create "$name" >/dev/null
 }
 
+# Prometheus and Alertmanager read their secrets from files, not from .env: the metrics token, and
+# the address alerts are sent to (ALERT_WEBHOOK_URL, empty until a receiver is chosen).
 prepare_monitoring() {
-  # Prometheus reads the metrics token from a file, not from .env.
-  umask 077
-  rm -f monitoring/metrics_token
-  { grep '^METRICS_TOKEN=' .env || true; } | cut -d= -f2- | tr -d '\n' >monitoring/metrics_token
-  [ -e monitoring/diablo_token ] || touch monitoring/diablo_token
-  hand_tokens_to_prometheus
+  local metrics_dir=${BACKUP_DIR:-/srv/backups}/metrics
+  (
+    umask 077
+    rm -f monitoring/metrics_token monitoring/alertmanager/webhook_url
+    env_get METRICS_TOKEN | tr -d '\n' >monitoring/metrics_token
+    env_get ALERT_WEBHOOK_URL | tr -d '\n' >monitoring/alertmanager/webhook_url
+    [ -e monitoring/diablo_token ] || touch monitoring/diablo_token
+  )
+  hand_secret_files_to_monitoring
+  # node_exporter mounts this folder, and scripts/backup.sh writes the time of the last good dump
+  # into it. It has to exist before the container starts, or Docker creates it owned by root.
+  if ! { mkdir -p "$metrics_dir" && chmod 755 "$metrics_dir"; }; then
+    say "WARN could not create $metrics_dir, the backup metric will be missing"
+  fi
 }
 
-# The Prometheus image runs as the user nobody (65534), which cannot read a mode 600 file that belongs
-# to us. So the two token files change owner to 65534 and stay mode 600: nobody else can read them.
-# Needs sudo without a password, which the Oracle Ubuntu image gives the ubuntu user.
-hand_tokens_to_prometheus() {
-  sudo -n chown 65534:65534 monitoring/metrics_token monitoring/diablo_token 2>/dev/null ||
-    say "WARN could not change the owner of the token files (needs sudo without a password), Prometheus may not be able to read them"
+# The Prometheus and Alertmanager images run as the user nobody (65534), which cannot read a mode 600
+# file that belongs to us. So the files change owner to 65534 and stay mode 600: nobody else can read
+# them. Needs sudo without a password, which the Oracle Ubuntu image gives the ubuntu user.
+hand_secret_files_to_monitoring() {
+  sudo -n chown 65534:65534 monitoring/metrics_token monitoring/diablo_token \
+    monitoring/alertmanager/webhook_url 2>/dev/null ||
+    say "WARN could not change the owner of the secret files (needs sudo without a password), Prometheus may not be able to read them"
 }
 
 # Prometheus mounts the token files one by one, so it keeps reading the old copy when a file was
@@ -270,10 +281,12 @@ have_image() {
 }
 
 # Third-party images are pinned in the compose files. The stack starts with --pull never, so they
-# have to be on the host before anything is touched.
+# have to be on the host before anything is touched. Every service of the compose files in use is
+# pulled except the gateway itself, so a new service needs no change here.
 pull_other_images() {
-  local services=(postgres redis caddy)
-  if [ -n "$(env_get GRAFANA_ADMIN_PASSWORD)" ]; then services+=(prometheus grafana); fi
+  local services=()
+  mapfile -t services < <(compose config --services | grep -vx gateway)
+  [ "${#services[@]}" -gt 0 ] || return 1
   compose pull --quiet "${services[@]}"
 }
 
@@ -449,7 +462,6 @@ main() {
   ensure_network "$(env_get EDGE_NETWORK)" edge
   ensure_network "$(env_get MONITOR_NETWORK)" monitor
   git checkout --quiet --detach "$TARGET"
-  CADDY_HASH=$(file_hash Caddyfile)
   say "deploying ${TARGET:0:7}"
 
   if ! pull_other_images; then

@@ -1,7 +1,23 @@
-# Prometheus and Grafana on the same Compose network as the gateway:
-#   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana
-# In production add the prod file too. Both ports are published on 127.0.0.1 only; do not
-# change that. Before the first start: create monitoring/metrics_token (see docs/OPERATIONS.md, "Running Prometheus and Grafana on a laptop").
+# Monitoring on the same Compose network as the gateway:
+#   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
+# In production add the prod files too (scripts/deploy.sh does). Prometheus, Grafana and Alertmanager
+# publish a port on 127.0.0.1 only; do not change that. The exporters publish nothing, only Prometheus
+# talks to them over the Compose network. Before the first start: create monitoring/metrics_token
+# (see docs/OPERATIONS.md, "Running Prometheus and Grafana on a laptop").
+# Every container has a memory limit, so monitoring can never starve the apps on a small VM.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "5"}
+
+# The exporters need no capability, no new privileges and no writable disk.
+x-exporter: &exporter
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 128m
+  logging: *logging
+
 services:
   prometheus:
     image: prom/prometheus:v2.55.1
@@ -9,20 +25,20 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
+      # Whichever limit is reached first: the data can never fill the disk.
       - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=4GB
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./monitoring/rules:/etc/prometheus/rules:ro
+      - ./monitoring/targets:/etc/prometheus/targets:ro
       - ./monitoring/metrics_token:/etc/prometheus/metrics_token:ro
       - ./monitoring/diablo_token:/etc/prometheus/diablo_token:ro
-      - ./monitoring/diablo_targets.yml:/etc/prometheus/diablo_targets.yml:ro
-      - ./monitoring/sasta_targets.yml:/etc/prometheus/sasta_targets.yml:ro
       - promdata:/prometheus
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
-    logging:
-      driver: json-file
-      options: {max-size: "10m", max-file: "5"}
+    mem_limit: 1g
+    logging: *logging
 
   grafana:
     image: grafana/grafana:11.3.1
@@ -41,10 +57,54 @@ services:
       - grafanadata:/var/lib/grafana
     ports: ["127.0.0.1:${GRAFANA_PORT:-3001}:3000"]
     depends_on: [prometheus]
-    logging:
-      driver: json-file
-      options: {max-size: "10m", max-file: "5"}
+    mem_limit: 512m
+    logging: *logging
+
+  # Groups alerts, mutes follow-on alerts and sends the rest to a receiver. The receiver is "none"
+  # until one is chosen in monitoring/alertmanager/alertmanager.yml.
+  alertmanager:
+    image: quay.io/prometheus/alertmanager:v0.35.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./monitoring/alertmanager:/etc/alertmanager:ro
+      - alertmanagerdata:/alertmanager
+    ports: ["127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    logging: *logging
+
+  # Fetches the URLs in monitoring/targets*/probes.yml when Prometheus asks it to.
+  blackbox-exporter:
+    <<: *exporter
+    image: quay.io/prometheus/blackbox-exporter:v0.30.0
+    volumes:
+      - ./monitoring/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+
+  # Uses the gateway's own database login. It only reads statistics views.
+  postgres-exporter:
+    <<: *exporter
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_URI: postgres:5432/gateway?sslmode=disable
+      DATA_SOURCE_USER: gateway
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD:-gateway}
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  redis-exporter:
+    <<: *exporter
+    image: quay.io/oliver006/redis_exporter:v1.100.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    depends_on:
+      redis: {condition: service_healthy}
 
 volumes:
   promdata:
   grafanadata:
+  alertmanagerdata:

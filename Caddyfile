@@ -1,3 +1,10 @@
+{
+	# Count requests and time them, per site, for Prometheus.
+	metrics {
+		per_host
+	}
+}
+
 {$SITE_ADDRESS} {
 	# Headers on the public site only. Deleting Server hides "uvicorn"; the others replace what the app sends.
 	header {
@@ -27,4 +34,9 @@ http://:8081 {
 	reverse_proxy gateway:8100 {
 		flush_interval -1
 	}
+}
+
+# Metrics for Prometheus. No host port is published for it, and /metrics stays 404 on the public sites.
+http://:9180 {
+	metrics
 }

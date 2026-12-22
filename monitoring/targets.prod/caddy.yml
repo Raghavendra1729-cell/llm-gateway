@@ -1,0 +1,2 @@
+# Caddy's metrics listener. It has no host port, only containers on Caddy's networks reach it.
+- targets: ["caddy:9180"]

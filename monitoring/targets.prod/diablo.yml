@@ -1,0 +1,2 @@
+# Diablo's container on the monitor network, which only Diablo and Prometheus share.
+- targets: ["diablo:8200"]

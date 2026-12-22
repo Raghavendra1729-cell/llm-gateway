@@ -1,0 +1,2 @@
+# URLs the blackbox exporter fetches. Locally that is the gateway container itself.
+- targets: ["http://gateway:8100/ready"]

@@ -34,6 +34,7 @@ notes.local/
 scratch/
 monitoring/metrics_token
 monitoring/diablo_token
+monitoring/alertmanager/webhook_url
 
 # site blocks written on the VM by other projects
 caddy-sites/*.caddy

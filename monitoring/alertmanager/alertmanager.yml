@@ -1,0 +1,37 @@
+# Alertmanager groups the alerts Prometheus fires, mutes the ones that are only a symptom of another
+# alert, and hands the rest to a receiver.
+#
+# The root receiver is "none", which has no integration: alerts show on the Alertmanager page and go
+# nowhere else. To get notified, put a webhook address (an ntfy topic, for example) in .env as
+# ALERT_WEBHOOK_URL and change the root receiver below to "webhook". scripts/deploy.sh writes the
+# address to monitoring/alertmanager/webhook_url, so it never sits in this repo.
+route:
+  receiver: none
+  group_by: [alertname, job]
+  group_wait: 30s # collect alerts that start together into one message
+  group_interval: 5m # wait before sending news about a group that already fired
+  repeat_interval: 4h
+  routes:
+    # Critical means a user can see it right now, so repeat it more often.
+    - matchers: [severity="critical"]
+      repeat_interval: 1h
+
+inhibit_rules:
+  # A critical alert mutes the warning with the same name on the same target.
+  - source_matchers: [severity="critical"]
+    target_matchers: [severity="warning"]
+    equal: [alertname, instance]
+  # When a whole component is down, its follow-on alerts say nothing new.
+  - source_matchers: [alertname="PostgresDown"]
+    target_matchers: [alertname=~"PostgresConnectionsHigh|UsageBacklog"]
+  - source_matchers: [alertname="RedisDown"]
+    target_matchers: [alertname=~"RedisMemoryHigh|RedisErrors"]
+  - source_matchers: [alertname="GatewayDown"]
+    target_matchers: [alertname=~"ProviderDown|BreakerOpen|ErrorRate|RefusalRate"]
+
+receivers:
+  - name: none
+  - name: webhook
+    webhook_configs:
+      - url_file: /etc/alertmanager/webhook_url
+        send_resolved: true

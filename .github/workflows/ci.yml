@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces the run before it. A run on main that has started is never
+# cancelled, because it may be in the middle of a deploy.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -75,20 +81,30 @@ jobs:
       - name: Prometheus config and rules
         run: |
           d=$(mktemp -d)
-          cp monitoring/prometheus.yml monitoring/alerts.yml "$d/"
-          cp monitoring/diablo_targets.yml monitoring/sasta_targets.yml "$d/"
+          cp -R monitoring/prometheus.yml monitoring/rules monitoring/targets "$d/"
           # The config points at token files; promtool checks that they exist.
           echo ci-dummy > "$d/metrics_token"
           echo ci-dummy > "$d/diablo_token"
           mkdir "$d/rules.d"
           chmod -R a+rX "$d"
-          image=$(docker compose -f docker-compose.monitoring.yml config --images | grep '^prom/prometheus:')
+          image=$(docker compose -f docker-compose.yml -f docker-compose.monitoring.yml config --images | grep '^prom/prometheus:')
           # Same tag from Prometheus' own registry: anonymous Docker Hub pulls from shared runners get refused.
           image="quay.io/prometheus/prometheus:${image#*:}"
           docker run --rm -v "$d:/etc/prometheus:ro" --entrypoint promtool "$image" \
             check config /etc/prometheus/prometheus.yml
+          # check config also checks every rule file. The unit tests feed made-up series to the rules.
           docker run --rm -v "$d:/etc/prometheus:ro" --entrypoint promtool "$image" \
-            check rules /etc/prometheus/alerts.yml
+            test rules /etc/prometheus/rules/tests/infrastructure_test.yml
+          # The same config with the VM's targets.
+          rm -r "$d/targets" && cp -R monitoring/targets.prod "$d/targets" && chmod -R a+rX "$d"
+          docker run --rm -v "$d:/etc/prometheus:ro" --entrypoint promtool "$image" \
+            check config /etc/prometheus/prometheus.yml
+
+      - name: Alertmanager config
+        run: |
+          image=$(docker compose -f docker-compose.yml -f docker-compose.monitoring.yml config --images | grep 'alertmanager:')
+          docker run --rm -v "$PWD/monitoring/alertmanager:/etc/alertmanager:ro" --entrypoint amtool "$image" \
+            check-config /etc/alertmanager/alertmanager.yml
 
       - name: Caddyfile validates
         run: |
