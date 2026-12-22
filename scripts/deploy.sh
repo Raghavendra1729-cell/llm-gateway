@@ -188,6 +188,8 @@ prepare_monitoring() {
   local metrics_dir=${BACKUP_DIR:-/srv/backups}/metrics
   (
     umask 077
+    # After a rollback to a commit from before Alertmanager this folder may be gone.
+    mkdir -p monitoring/alertmanager
     rm -f monitoring/metrics_token monitoring/alertmanager/webhook_url
     env_get METRICS_TOKEN | tr -d '\n' >monitoring/metrics_token
     env_get ALERT_WEBHOOK_URL | tr -d '\n' >monitoring/alertmanager/webhook_url
