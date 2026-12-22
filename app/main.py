@@ -37,6 +37,8 @@ async def settle_background(tasks: set[asyncio.Task]) -> None:
         _, pending = await asyncio.wait(tasks, timeout=2)
         for task in pending:
             task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
 
 
 async def cancel(task: asyncio.Task) -> None:

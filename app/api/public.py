@@ -10,17 +10,18 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Request
-from pydantic import BaseModel
 
 from app.api.deps import client_address
 from app.clients.db import DB_ERRORS
 from app.errors import GatewayError
 from app.repositories import public_stats
+from app.schemas.public import DemoBody
 from app.services import demo
 
 # Seconds an answer is kept. The VM is small, so the page costs a query per endpoint per TTL.
 STATS_TTL_S = 20
 REQUESTS_TTL_S = 10
+DEFAULT_REQUESTS_LIMIT = 25
 # While a demo run is going, the page polls fast, so answers are kept for only this long.
 LIVE_TTL_S = 2
 DEMO_KEY_TTL_S = 60
@@ -31,8 +32,14 @@ router = APIRouter(prefix="/public")
 log = logging.getLogger(__name__)
 
 
-class DemoBody(BaseModel):
-    previous_run_id: str | None = None
+async def query_public(load: Callable[[], Awaitable[Any]]) -> Any:
+    try:
+        return await load()
+    except DB_ERRORS as exc:
+        log.warning("public stats unavailable", extra={"reason": type(exc).__name__})
+        raise GatewayError(
+            503, "stats_unavailable", "the numbers cannot be read right now"
+        ) from exc
 
 
 async def cached(
@@ -40,13 +47,7 @@ async def cached(
 ) -> Any:
     if demo.live() and ttl_s < DEMO_KEY_TTL_S:
         ttl_s = min(ttl_s, LIVE_TTL_S)
-    try:
-        return await request.app.state.public_cache.get(key, load, ttl_s)
-    except DB_ERRORS as exc:
-        log.warning("public stats unavailable", extra={"reason": type(exc).__name__})
-        raise GatewayError(
-            503, "stats_unavailable", "the numbers cannot be read right now"
-        ) from exc
+    return await query_public(lambda: request.app.state.public_cache.get(key, load, ttl_s))
 
 
 async def demo_id(request: Request) -> str | None:
@@ -135,17 +136,18 @@ async def providers(request: Request) -> dict:
 @router.get("/requests")
 async def requests(
     request: Request,
-    limit: Annotated[int, Query(ge=1, le=50)] = 25,
-    cursor: Annotated[int | None, Query(ge=0)] = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = DEFAULT_REQUESTS_LIMIT,
+    cursor: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
 ) -> dict:
     db = request.app.state.db
     key_id = await demo_id(request)
-    return await cached(
-        request,
-        f"requests:{limit}:{cursor}",
-        lambda: public_stats.recent_requests(db, limit, cursor, key_id),
-        REQUESTS_TTL_S,
-    )
+
+    async def load() -> dict:
+        return await public_stats.recent_requests(db, limit, cursor, key_id)
+
+    if cursor is None and limit == DEFAULT_REQUESTS_LIMIT:
+        return await cached(request, "requests", load, REQUESTS_TTL_S)
+    return await query_public(load)
 
 
 @router.post("/demo")

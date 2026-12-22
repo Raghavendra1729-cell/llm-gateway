@@ -32,8 +32,8 @@ async def chat_completions(request: Request, body: ChatRequest, key: RequireKey)
     finally:
         gone.cancel()
         work.cancel()  # does nothing once it has finished
-        # Let handle() unwind first, so the request-end cleanup never races with it.
-        await asyncio.wait({work})
+        # Let both tasks unwind first, so the request-end cleanup never races with handle().
+        await asyncio.wait({work, gone})
     try:
         reply = await work
     except asyncio.CancelledError:

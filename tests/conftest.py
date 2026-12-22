@@ -11,6 +11,7 @@ import httpx
 import pytest
 import redis
 import uvicorn
+from fastapi import FastAPI
 
 from app.config import Settings
 from app.main import create_app
@@ -77,6 +78,7 @@ class MockHandle:
 class GatewayHandle:
     url: str
     settings: Settings
+    app: FastAPI | None = None
 
 
 @pytest.fixture(scope="session")
@@ -177,10 +179,11 @@ def make_gateway(infra, clean_stores, tmp_path):
             "log_level": "WARNING",
         } | overrides
         settings = Settings(_env_file=None, **values)
-        server = LiveServer(create_app(settings), proxy_headers=False)
+        app = create_app(settings)
+        server = LiveServer(app, proxy_headers=False)
         servers.append(server)
         server.start()
-        return GatewayHandle(url=server.url, settings=settings)
+        return GatewayHandle(url=server.url, settings=settings, app=app)
 
     yield make
     for server in servers:

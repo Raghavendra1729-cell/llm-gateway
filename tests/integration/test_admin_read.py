@@ -54,6 +54,11 @@ async def test_limit_is_checked(gateway):
     assert (await admin_get(gateway, "/admin/requests", limit=201)).status_code == 400
 
 
+async def test_cursor_past_bigint_is_rejected(gateway):
+    assert (await admin_get(gateway, "/admin/requests", cursor=2**63)).status_code == 400
+    assert (await admin_get(gateway, "/admin/requests", cursor=-1)).status_code == 400
+
+
 async def test_filters(start_mocks, make_gateway):
     first, second = start_mocks(2)
     gw = make_gateway([first.url, second.url])

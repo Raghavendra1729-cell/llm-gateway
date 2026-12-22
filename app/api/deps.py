@@ -25,7 +25,8 @@ def admin_enabled(settings: Settings) -> bool:
 def client_address(request: Request) -> str:
     if request.app.state.settings.trust_x_forwarded_for:
         # The proxy in front appends the address it saw, so only the last entry is trusted.
-        last = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+        forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
+        last = forwarded.split(",")[-1].strip()
         if last:
             return last
     return request.client.host if request.client else "unknown"

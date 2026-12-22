@@ -129,7 +129,7 @@ async def list_requests(
     failovers_gt0: bool = False,
     client_request_id: str | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    cursor: int | None = None,
+    cursor: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
 ) -> dict:
     rows = await usage_repo.find_requests(
         request.app.state.db,

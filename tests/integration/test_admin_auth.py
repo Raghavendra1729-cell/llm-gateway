@@ -89,6 +89,40 @@ async def test_trusted_proxy_limits_each_client_by_the_last_forwarded_address(ma
     assert again == [429] and spoofed == [429] and other == [401]
 
 
+async def test_trusted_proxy_uses_the_last_value_across_multiple_forwarded_headers(
+    make_gateway, mock
+):
+    gw = make_gateway(mock.url, trust_x_forwarded_for=True)
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        for n in range(FAILED_ADMIN_LOGINS):
+            r = await client.get(
+                f"{gw.url}/admin/keys",
+                headers=[
+                    ("X-Admin-Key", WRONG["X-Admin-Key"]),
+                    ("X-Forwarded-For", f"6.6.6.{n}"),
+                    ("X-Forwarded-For", "10.0.0.1"),
+                ],
+            )
+            assert r.status_code == 401
+        blocked = await client.get(
+            f"{gw.url}/admin/keys",
+            headers=[
+                ("X-Admin-Key", WRONG["X-Admin-Key"]),
+                ("X-Forwarded-For", "1.1.1.1"),
+                ("X-Forwarded-For", "10.0.0.1"),
+            ],
+        )
+        other = await client.get(
+            f"{gw.url}/admin/keys",
+            headers=[
+                ("X-Admin-Key", WRONG["X-Admin-Key"]),
+                ("X-Forwarded-For", "10.0.0.1"),
+                ("X-Forwarded-For", "10.0.0.2"),
+            ],
+        )
+    assert blocked.status_code == 429 and other.status_code == 401
+
+
 @pytest.mark.parametrize("admin_key", ["", "x" * (MIN_ADMIN_KEY_LENGTH - 1)])
 async def test_admin_is_off_without_a_long_enough_key(make_gateway, mock, admin_key):
     gw = make_gateway(mock.url, admin_key=admin_key)

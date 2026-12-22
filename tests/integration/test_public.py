@@ -358,3 +358,18 @@ async def test_old_demo_rows_are_deleted_when_the_summary_loads(gateway):
     await get(gateway, "/public/summary")
     left = await sql("select request_id from usage_records order by id")
     assert [r["request_id"] for r in left] == ["gw_other_old", "gw_demo_new"]
+
+
+async def test_paged_requests_do_not_grow_the_public_cache(seeded):
+    gw, _, _ = seeded
+    assert (await get(gw, "/public/requests")).status_code == 200
+    before = set(gw.app.state.public_cache.entries)
+    assert "requests" in before
+    for cursor in (1, 2, 3, 4, 5):
+        assert (await get(gw, "/public/requests", cursor=cursor)).status_code == 200
+    assert (await get(gw, "/public/requests", limit=10)).status_code == 200
+    assert set(gw.app.state.public_cache.entries) == before
+
+
+async def test_requests_cursor_past_bigint_is_rejected(gateway):
+    assert (await get(gateway, "/public/requests", cursor=2**63)).status_code == 400
