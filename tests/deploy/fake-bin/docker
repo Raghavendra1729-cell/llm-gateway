@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# A stand-in for docker, only for tests/deploy/run.sh. It keeps what "runs" in files under $FAKE:
+#   registry    one line per image that can be pulled: <ref> <short sha baked into it>
+#   bad         refs whose container never becomes healthy
+#   running     the ref the gateway container runs now (missing: no container)
+#   caddy_hash  sha256 of the Caddyfile the caddy container was started with
+#   calls       every call that changes something, for the tests to read
+set -euo pipefail
+
+say_call() { printf '%s\n' "$*" >>"$FAKE/calls"; }
+running() { cat "$FAKE/running" 2>/dev/null || true; }
+baked_sha() { awk -v ref="$1" '$1 == ref {print $2}' "$FAKE/registry"; }
+healthy() {
+  local ref
+  ref=$(running)
+  [ -n "$ref" ] && ! grep -qxF "$ref" "$FAKE/bad" 2>/dev/null
+}
+
+compose() {
+  while [ "${1:-}" = -f ]; do shift 2; done
+  local sub=$1
+  shift
+  case "$sub" in
+    ps) if [ "${*: -1}" = gateway ] && [ -n "$(running)" ]; then echo gateway-container; fi ;;
+    config) printf '%s\n' postgres redis gateway caddy ;;
+    pull) [ ! -e "$FAKE/fail_compose_pull" ] ;;
+    up)
+      if [[ " $* " == *" --force-recreate "* ]]; then
+        say_call "recreate ${*: -1}"
+        sha256sum Caddyfile | cut -d' ' -f1 >"$FAKE/caddy_hash"
+      else
+        say_call "up $GATEWAY_IMAGE"
+        printf '%s\n' "$GATEWAY_IMAGE" >"$FAKE/running"
+      fi
+      ;;
+    exec)
+      [ "$1" = -T ] && shift
+      case "$1" in
+        caddy) echo "$(cat "$FAKE/caddy_hash" 2>/dev/null || echo none)  /etc/caddy/Caddyfile" ;;
+        gateway)
+          healthy || exit 1
+          # The version check is the only call that parses JSON.
+          if [[ "$*" == *json.load* ]]; then baked_sha "$(running)"; fi
+          ;;
+      esac
+      ;;
+    logs) echo '{"message": "admin API on", "trust_x_forwarded_for": true}' ;;
+    restart) say_call "restart $*" ;;
+    *) echo "fake docker: compose $sub is not known" >&2; exit 64 ;;
+  esac
+}
+
+inspect() { # -f <format> <container>
+  case "$2" in
+    *Health.Status*) if healthy; then echo healthy; else echo unhealthy; fi ;;
+    *State.Status*) if healthy; then echo running; else echo restarting; fi ;;
+    *Config.Image*) running ;;
+    *) echo "sha256:id-of-$(running)" ;;
+  esac
+}
+
+image() {
+  local sub=$1
+  shift
+  case "$sub" in
+    inspect)
+      local format=""
+      if [ "$1" = -f ]; then format=$2; shift 2; fi
+      [ -n "$(baked_sha "$1")" ] && [ -e "$FAKE/pulled.$(printf '%s' "$1" | tr -c 'A-Za-z0-9' _)" ] || exit 1
+      case "$format" in
+        *Config.Env*) echo "GIT_SHA=$(baked_sha "$1")" ;;
+        *.Id*) echo "sha256:id-of-$1" ;;
+      esac
+      ;;
+    ls | prune) ;;
+    *) echo "fake docker: image $sub is not known" >&2; exit 64 ;;
+  esac
+}
+
+case "$1" in
+  compose) shift; compose "$@" ;;
+  inspect) shift; inspect "$@" ;;
+  image) shift; image "$@" ;;
+  pull)
+    ref=${*: -1}
+    [ -n "$(baked_sha "$ref")" ] || exit 1
+    say_call "pull $ref"
+    touch "$FAKE/pulled.$(printf '%s' "$ref" | tr -c 'A-Za-z0-9' _)"
+    ;;
+  tag | rmi | ps) ;;
+  network) ;;
+  *) echo "fake docker: $1 is not known" >&2; exit 64 ;;
+esac

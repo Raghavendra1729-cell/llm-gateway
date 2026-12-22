@@ -12,7 +12,9 @@
 #
 # Exit codes: 0 deployed, 1 failed and rolled back, 2 failed and the rollback failed too,
 #             3 refused before anything running was touched.
-# Test overrides: STATE_DIR (default /srv/deploy), BACKUP_DIR (default /srv/backups, read by backup.sh).
+# Test overrides: STATE_DIR (default /srv/deploy), BACKUP_DIR (default /srv/backups, read by backup.sh),
+# WAIT_SECONDS (how long to wait for a healthy gateway, default 120), LOCK_WAIT_SECONDS (how long to
+# wait for another deploy to finish, default 900). tests/deploy/run.sh uses them.
 #
 # The whole script sits in main() so that the checkouts below can replace this file while it runs.
 set -euo pipefail
@@ -24,6 +26,7 @@ BASE_FILES=(-f docker-compose.yml -f docker-compose.prod.yml)
 FILES=()
 COMPOSE_BIN=(docker compose)
 WAIT_SECONDS="${WAIT_SECONDS:-120}"
+LOCK_WAIT_SECONDS="${LOCK_WAIT_SECONDS:-900}"
 STATE_DIR="${STATE_DIR:-/srv/deploy}"
 STATE_FILE=""
 START_SECONDS=$SECONDS
@@ -407,7 +410,7 @@ main() {
   mkdir -p "$STATE_DIR" || die "cannot create $STATE_DIR"
   STATE_FILE="$STATE_DIR/$APP.state"
   exec 9>"$STATE_DIR/deploy.lock"
-  flock -w 900 9 || die "another deploy held the lock for 900 s"
+  flock -w "$LOCK_WAIT_SECONDS" 9 || die "another deploy held the lock for $LOCK_WAIT_SECONDS s"
 
   if ! git cat-file -e "$TARGET^{commit}" 2>/dev/null; then git fetch --quiet origin || true; fi
   TARGET=$(git rev-parse --verify --quiet "$TARGET^{commit}") || die "commit $TARGET not found, even after a fetch"

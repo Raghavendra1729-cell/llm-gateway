@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# deploy.sh sleeps between health checks. In the tests nothing is really starting, so do not wait.
+exit 0

@@ -68,10 +68,15 @@ jobs:
       - name: shellcheck
         run: |
           files=()
-          for f in scripts/*.sh ops/vm-deploy; do
+          for f in scripts/*.sh ops/vm-deploy tests/deploy/run.sh tests/deploy/fake-bin/*; do
             if [ -f "$f" ]; then files+=("$f"); fi
           done
           shellcheck "${files[@]}"
+
+      # The real deploy.sh and vm-deploy against a throwaway git repo and a fake docker: refusals,
+      # rollback, the state file, the Caddy recreate and the host lock.
+      - name: Deploy script tests
+        run: tests/deploy/run.sh
 
       - name: Compose files render
         run: |
