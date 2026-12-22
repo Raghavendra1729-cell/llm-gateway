@@ -1,3 +1,7 @@
+# The project name is fixed, so the container names and the labels that scripts/backup.sh and
+# ops/vm-deploy look for do not depend on the name of the folder the repo was cloned into.
+name: gateway
+
 services:
   postgres:
     image: postgres:16-alpine
