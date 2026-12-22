@@ -148,3 +148,81 @@ Refused requests:
 `status` is one of `rate_limited`, `user_rate_limited`, `budget_exceeded`, `limiter_unavailable`, `usage_backlog_full`. These are counters per minute, key and reason, not rows (why: see ARCHITECTURE.md, Tables).
 
 Usage row `status` values: `ok`, `upstream_error`, `upstream_timeout`, `upstream_rejected`, `no_provider_available` (after admission, every target was skipped), `stream_error`, `client_cancelled`. Requests refused at admission (401, 400, 429, the 503s above) write no usage row; the five refusal reasons are counted instead.
+
+## A walk through it on a laptop
+
+Make a key (`-T` keeps a terminal from adding a carriage return to the key) and send one request. This went to Sasta Ollama through the alias `main`, because `hf` had no token at the time:
+
+    $ KEY=$(docker compose exec -T gateway python -m scripts.seed_key --name demo --rpm 60 --tpm 20000 --daily 300000 --user-rpm 3)
+    $ curl -s -i localhost:8100/v1/chat/completions -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+        -d '{"model": "main", "max_tokens": 20, "messages": [{"role": "user", "content": "Say hi in three words."}]}'
+    HTTP/1.1 200 OK
+    date: Tue, 15 Dec 2026 00:33:08 GMT
+    server: uvicorn
+    x-gateway-provider: sasta
+    x-gateway-failovers: 0
+    x-gateway-request-id: gw_04ab1c2c998d40208ac084380b410631
+    x-ratelimit-remaining-requests: 59
+    x-ratelimit-remaining-tokens: 20000
+    content-length: 310
+    content-type: application/json
+    x-request-id: req_15460329717a
+
+    {"id":"chatcmpl-d6dc5f7dc4f84c079e8e13b6","object":"chat.completion","created":1797294789,"model":"mlx-community/Qwen2.5-3B-Instruct-4bit","choices":[{"index":0,"message":{"role":"assistant","content":"Hello there"},"finish_reason":"stop"}],"usage":{"prompt_tokens":35,"completion_tokens":2,"total_tokens":37}}
+
+The key is only shown once, so `$KEY` is a shell variable and is not written to any file. If Sasta Ollama is not running, the same request gets 503 `no_provider_available`. The alias `mock` goes to the two mock providers and is what I use below so nothing calls a model.
+
+More things to try (output from my laptop on 2026-12-15; load `ADMIN_KEY` into the shell first with `set -a; . ./.env; set +a`; ids and times differ on every run). The list also shows older refusals from earlier runs, I show only the new row:
+
+Send a request to the mock and read the gateway headers (which provider answered, how many failovers, what is left of the limits):
+
+    $ curl -s -i localhost:8100/v1/chat/completions -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+        -d '{"model": "mock", "max_tokens": 5, "messages": [{"role": "user", "content": "hi"}]}'
+    HTTP/1.1 200 OK
+    x-gateway-provider: mock
+    x-gateway-failovers: 0
+    x-gateway-request-id: gw_c84c746dc1a040818a1c239d8068499e
+    x-ratelimit-remaining-requests: 59
+    x-ratelimit-remaining-tokens: 19995
+    x-request-id: req_1b5f6f5d1bd6
+    ...
+    {"id":"mock-0b54c7c449134c51a86a8f7e6b751edf","object":"chat.completion",...,"usage":{"prompt_tokens":1,"completion_tokens":5,"total_tokens":6}}
+
+Trip the per-user limit. The fourth request from `visitor-1` in a minute gets a 429 that says which limit it hit and when to come back:
+
+    $ for i in 1 2 3 4; do curl -s -o /dev/null -D - localhost:8100/v1/chat/completions -H "Authorization: Bearer $KEY" \
+        -H "Content-Type: application/json" \
+        -d '{"model": "mock", "max_tokens": 5, "user": "visitor-1", "messages": [{"role": "user", "content": "hi"}]}' \
+        | grep -iE "^HTTP|retry-after"; done
+    HTTP/1.1 200 OK
+    HTTP/1.1 200 OK
+    HTTP/1.1 200 OK
+    HTTP/1.1 429 Too Many Requests
+    retry-after: 20
+    $ curl -s localhost:8100/v1/chat/completions ... (same request again)
+    {"error":{"message":"request rate limit reached for this user","type":"rate_limit","code":"user_rate_limit_exceeded"}}
+
+The two refused requests write no usage row, but they are counted per minute. After the next flush (5 s):
+
+    $ curl -s "localhost:8100/admin/refusals?status=user_rate_limited" -H "X-Admin-Key: $ADMIN_KEY"
+    {"data":[{"minute":"2026-12-15T00:28:00Z","key_id":"5ae2243b-...","status":"user_rate_limited","count":2}]}
+
+Stop the first provider. The next request fails over to `mock-b` before any byte reaches the client. Once the health check has marked `mock` down, requests skip it and there is no failover left to count:
+
+    $ docker compose stop mock
+    $ curl ... -d '{"model": "mock", ...}' | grep -iE "^HTTP|x-gateway-(provider|failovers)"
+    HTTP/1.1 200 OK
+    x-gateway-provider: mock-b
+    x-gateway-failovers: 1
+    $ curl -s localhost:8100/v1/status          # about 10 seconds later
+    {"providers":[{"name":"sasta","healthy":true,...},{"name":"hf","healthy":false,"last_seen":null},
+                  {"name":"mock","healthy":false,"last_seen":"2026-12-15T00:28:45.381338Z"},{"name":"mock-b","healthy":true,...}]}
+    $ curl ... | grep -iE "^HTTP|x-gateway-(provider|failovers)"
+    HTTP/1.1 200 OK
+    x-gateway-provider: mock-b
+    x-gateway-failovers: 0
+    $ docker compose start mock                 # healthy again on the next check
+
+The status is only as fresh as the health check: with the default 5 s interval a dead provider can still show `healthy: true` for about 10 s (up to about 14 s if it hangs rather than refuses).
+
+Then open http://localhost:8100/dashboard/admin, log in with `ADMIN_KEY`, and the requests above are on the overview, the keys page and the request log, the two refusals are in the Refused figure and the refused requests table, and `mock` is back to up on the providers page.

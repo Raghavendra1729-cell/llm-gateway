@@ -130,3 +130,20 @@ I opened a streamed request to the alias `small` (served by `sasta`, `max_tokens
 ## Concurrency test of the limiter
 
 `LIMIT_TEST_RUNS=50 pytest -q -m concurrency` runs two tests 50 times each, so 100 results: 200 parallel requests against a key limit of 20, and 200 against a per-user limit of 5. On 2026-12-14 one earlier full pass had one failure and I did not save its output, so I do not know which test failed or why. My guess is that the test opened up to 200 connections at once and macOS refused some (`kern.ipc.somaxconn` caps the accept queue at 128), which would fail a connect without saying anything about the limiter. I could not prove it. I changed the test to use at most 100 keep-alive connections and three connect retries, and the assertion messages now print the status codes. After that, one full pass: 100 passed (`loadtest/results/concurrency-20261214-175829.txt`).
+
+## All the runs in one place
+
+On my laptop (Apple M2, k6 and the whole Compose stack on the same machine, one gateway process, a mock provider that answers in 20 ms). Each number is in the file named next to it; The tables above have the detail.
+
+- 2026-12-15, current code, `loadtest/results/20261215-054923.jsonl`: at 200 and at 300 requests per second every request got 200 (6,000 of 6,000 and 9,001 of 9,001). At 300 the gateway's own time was at most 1 ms at p99. At 200 the p99 through the gateway was 528 ms and its own time 29 ms at p99, which I cannot explain.
+- 2026-12-15, current code, `loadtest/results/20261215-083308.jsonl` (`loadtest/run.sh "400 500" 30s`): at 400 requests per second all 12,001 requests got 200, none dropped, p50 / p99 23.5 / 43.2 ms through the gateway against 21.5 / 22.5 ms direct, `gateway_ms` p50 / p99 0 / 3 ms, 12,001 usage rows. At 500 the gateway fell behind: of 14,421 requests, 8,292 got 200, 0 got 429 and 6,129 got 503; 580 were not started; p50 / p99 322 / 13,850 ms against 21.7 / 22.4 ms direct; `gateway_ms` p50 / p99 42 / 88 ms; 8,292 usage rows for 8,292 answers. That file does not record which 503 code it was, so for that run I give no cause.
+- 2026-12-15, a second 500 requests per second run, `loadtest/results/20261215-130812.jsonl`: 8,862 requests got 200, 5,454 got 503 and 684 were not started. I read `GET /admin/refusals` after it (`loadtest/results/refusals-20261215-130812.json`): all 5,454 refusals are `usage_backlog_full`, which means the usage writer fell behind. That run has the cause; the earlier 500 run above does not.
+- 2026-12-14, older code: 400 requests per second was clean in one run (`loadtest/results/20261214-144436.jsonl`) and fell behind in two (`20261214-205505.jsonl`, `20261214-210028.jsonl`, p99 about 7 s). 500 was overloaded (`20261214-210028.jsonl`).
+- Failure runs, 50 requests per second for 30 s, current code, `loadtest/results/failure-20261215-055137.jsonl`:
+  - provider killed: 1,501 of 1,501 answered 200.
+  - provider hung: 1,274 answered 200 and none failed, but 226 requests were never sent by k6 while the others waited 10 s for the hung provider.
+  - Redis stopped: 521 answered 200, 724 got 429 and 256 got 503. The 503s are the gateway refusing while it is unsure whether Redis is down; the 429s are the in-memory fallback limit of 10 requests a minute.
+  - Postgres stopped: 1,500 of 1,500 answered 200 because the key was still cached; an earlier run, `failure-20261214-210757.jsonl`, had 750 of 1,500 get 503 once the cached key ran out.
+- Shutdown (`loadtest/results/shutdown-20261215-055528.txt`): `docker compose stop` with a stream open. The stream finished with `[DONE]` and its usage row was kept.
+
+These are laptop numbers, not server numbers.

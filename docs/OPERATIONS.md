@@ -212,3 +212,33 @@ Outside Docker, set `SASTA_URL=http://localhost:8000` in `.env`, because `host.d
 5. In Diablo's config set the base URL to `http://localhost:8100/v1` and the API key to the printed key. Diablo's chat turns use `main`, so with `HF_TOKEN` set every one of them tries Hugging Face first and spends credit. It sends the OpenAI `user` field with a hashed visitor id and an `X-Request-Id`.
 
 What Diablo sees when a limit is hit: HTTP 429 with `Retry-After` and one of `rate_limit_exceeded` (the key's requests or tokens per minute), `user_rate_limit_exceeded` (this visitor's requests per minute inside the key) or `budget_exceeded` (the key's daily token budget).
+
+## Local ports and settings
+
+Without a `.env`, or with `ADMIN_KEY` left empty, the stack still starts but every `/admin` call gets 503 `admin_disabled`, so the dashboard cannot log in. For the example-traffic button on the public page, make a key with `POST /admin/keys` and put it after `DEMO_KEY=` in `.env`.
+
+The tests need Python 3.13 and Node 24 (what CI and the Dockerfile use), the load tests need k6, and `main` and `small` only give real answers when Sasta Ollama runs on port 8000 (its own repo) or `HF_TOKEN` is set.
+
+Ports: gateway 8100, Postgres 5433, Redis 6380, mocks 9100 and 9101. If one is taken, `GATEWAY_PORT`, `POSTGRES_PORT`, `REDIS_PORT`, `MOCK_PORT` and `MOCK_B_PORT` change the host ports. All of them listen on 127.0.0.1 only; `GATEWAY_BIND=0.0.0.0` in `.env` opens the gateway port to other machines. `POSTGRES_PASSWORD` and `REDIS_PASSWORD` can stay empty on a laptop: Postgres then uses the password `gateway` and Redis has none. For a public host there is `docker-compose.prod.yml`, which refuses to start without both passwords and `SITE_ADDRESS`, adds Caddy for HTTPS and publishes nothing else; [DEPLOYMENT.md](DEPLOYMENT.md) has the steps.
+
+## How it connects to Diablo and Sasta Ollama
+
+My other two projects both call a model: Diablo (a chat agent over my GitHub repos) and Sasta Ollama (my own small model server). Diablo calls the gateway, and the gateway calls Sasta Ollama or Hugging Face. Diablo calls the gateway at `http://localhost:8100/v1` with a `gw_` key (its `GATEWAY_URL` and `GATEWAY_KEY`). The gateway has Sasta Ollama, a local MLX server on port 8000, as the provider `sasta`. From inside Compose it reaches it at `host.docker.internal:8000`; `SASTA_URL` and `SASTA_SHARED_SECRET` in `.env` change that.
+
+Diablo sends the alias `main` for its chat turns and `small` for one short email-cleanup call.
+
+Hugging Face is set up as the provider `hf` but is switched off while `HF_TOKEN` is empty. `main` is hf first, then sasta; `small` is sasta first, then hf. Without a token both reach `sasta`. A request with `response_format` to `small` skips `sasta` because it is flagged as not supporting it, and gets 503 `no_provider_available` when no other provider can serve it. The connect steps for running all three on a laptop are in the section above. On the VM, Diablo reaches the gateway through Caddy's internal listener and only the Hugging Face router is a provider; [ARCHITECTURE.md](ARCHITECTURE.md#where-it-runs) has the picture.
+
+## Switching on Hugging Face
+
+The `hf` provider talks to the Hugging Face router (`https://router.huggingface.co/v1`, OpenAI format). It is skipped while `HF_TOKEN` is empty, and the repo has no token: `HF_TOKEN` is empty in `.env.example` and `.env` is not committed. The requests screenshot in the README (2026-12-15, with my own token in `.env`) shows `main` requests from Diablo's key answered by `hf` with status ok. That screenshot is the only record of real answers in the repo; no file in `loadtest/results/` covers Hugging Face, so I give no numbers for it. The automated tests never call the real service; they test the whole path against a local stand-in (`tests/integration/test_hf_path.py`): the bearer token, the model ids, streaming with usage in the last chunk, `response_format`, and the error codes.
+
+1. Make a fine-grained token on huggingface.co with the "Make calls to Inference Providers" permission.
+2. Put it in `.env`: `HF_TOKEN=hf_...`. Leave `HF_URL` empty (it is only for tests or a dedicated endpoint).
+3. Restart the gateway so it reads the new env: `docker compose up -d gateway`.
+4. `curl -s localhost:8100/v1/status` should now show `hf` with `"healthy": true` (before, it was `false` because the provider was unconfigured).
+5. Send one request with `"model": "main"`. If `x-gateway-provider: hf` comes back, it answered. `main` is `MiniMaxAI/MiniMax-M3` and `small` falls back to `Qwen/Qwen3-Next-80B-A3B-Instruct` when Sasta is down. Both ids were on the router's public model list on 2026-12-14.
+
+If the token is wrong (401 or 403) or the account is out of credit (402), the request still succeeds from the next provider with `x-gateway-failovers: 1`, `hf` is marked down, and `docker compose logs gateway` shows "provider rejected our credentials". Fix the token and run step 3 again. A 404 fails over and logs "provider does not know our model or url". I have not seen what the router sends for a model it does not serve; if that is a 400, it goes back to the caller as `upstream_rejected`, so check the ids against the router's model list first. A 429 fails over without counting against the breaker, and 5xx errors open the breaker after `BREAKER_FAILURES` of them.
+
+Every `main` request goes to Hugging Face first, so it spends credit. Diablo calls `main`, so once `HF_TOKEN` is set every Diablo turn tries Hugging Face first.

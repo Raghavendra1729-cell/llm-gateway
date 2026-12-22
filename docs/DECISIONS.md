@@ -190,3 +190,21 @@ How a commit reaches the VM is in [DEPLOYMENT.md](DEPLOYMENT.md). These are the 
 - No automated test reaches the real Hugging Face service (D18).
 - Anyone sharing my address can lock me out of the dashboard for up to 10 minutes (D26).
 - One VM: every deploy restarts the gateway container; no blue/green, no canary, no staging. No external alert receiver. Backups are on the same VM unless I copy them. The images on ghcr.io are public (Deployment).
+
+## The public dashboard
+
+The site's root (the bare domain redirects to `/dashboard/`) is a working example anyone can open without logging in. It starts empty, with a button that starts a run of 45 requests, spread over about 25 seconds, through the real gateway path (key check, limits, routing, failover, usage rows, metrics). A simulated provider answers them, so the page then fills with totals, success rate, latency percentiles, tokens by model, traffic over 24 hours or 7 days, the two simulated providers and their events, refused requests and a request list. It only reads. My real traffic, Diablo's, is visible only on the admin pages behind the admin key. The page reads `GET /public/summary`, `/public/timeseries?range=24h|7d`, `/public/providers` and `/public/requests?limit=&cursor=`, and the button calls `POST /public/demo` and then follows `GET /public/demo/{run_id}` for progress; [API.md](API.md#public-no-auth) has the fields.
+
+Why it looks like this:
+
+- **Only example data.** Every public number comes from the gateway key in `DEMO_KEY` (found by its hash), so a visitor cannot see real prompts, tokens or keys. Without that key every number is zero.
+- **Simulated provider, zero real tokens.** The demo key uses the aliases `demo-fast`, `demo-chat` and `demo-long`, which go to `sim-a` and `sim-b`: the test mock mounted inside the gateway at `/sim`, with 150 to 900 ms of latency and about 8 % failures so errors and failover appear. `/sim` answers only callers on the same machine and gives everyone else 404.
+- **A run looks like real traffic.** Each request is labelled as one of four made-up apps (`support-bot`, `search`, `summarizer`, `chat-app`) with prompts and lengths that differ per app, and `chat-app` sends a burst so a per-user limit on the demo key shows up as refused requests. The run starts in the background and the page follows its progress; nothing waits on the 25 seconds.
+- **Nothing is seeded by itself.** Loading the page does not start a run, because every crawler or passer-by would otherwise spend a run and a slot of the daily cap.
+- **Each run replaces the last.** The page sends the previous `run_id` with the next press, and that run's rows (and only the demo key's rows) are deleted. Anything older than 30 minutes is deleted too, at most once a minute, when the summary loads or a run starts, so cleanup has no job of its own.
+- **Demo limits.** One run per address per minute and 50 runs a day, both counted in Redis, and the button refuses to run when Redis cannot be read. Without `DEMO_KEY` it answers 503 `demo_disabled`.
+- **Nothing sensitive is stored.** The gateway never saves prompts or answers, only counts and timings. Rows show the key as `demo`; there are no IP addresses, no request ids (the client request id is chosen by the caller) and no provider event `detail`, which can hold upstream error text.
+- **Answers are cached in memory for 20 seconds (10 for the request list), or 2 seconds while a run is going.** The VM has 2 CPUs and the page is open to everyone, so many visitors share one query per endpoint.
+- **The request list goes back 500 rows and no further**, and the longest chart range is 7 days, so no reader can walk the whole table.
+- **No new index.** Every public query filters on the demo key, and the existing indexes cover that: on my local copy with 260,000 rows, the all-time count used `usage_records_key_created` (0.9 ms) and the 24-hour query used `usage_records_created` (0.1 ms), checked with `EXPLAIN ANALYZE`. The paged list uses the primary key.
+- **Postgres down gives a 503** (`stats_unavailable`) instead of old or made-up numbers.
