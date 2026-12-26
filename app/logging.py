@@ -59,3 +59,5 @@ def setup_logging(level: str) -> None:
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(level.upper())
+    # httpx writes a line per provider call, and our own line per request already says more.
+    logging.getLogger("httpx").setLevel(logging.WARNING)

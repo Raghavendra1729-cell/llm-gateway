@@ -59,6 +59,13 @@ loki.process "level" {
 	stage.label_keep {
 		values = ["project", "service", "level"]
 	}
+
+	// The two apps say what happened to a request. From everything else (databases, Caddy, the
+	// monitoring itself) only warnings and errors help to find a problem.
+	stage.match {
+		selector = "{project=~\".+\", service!~\"gateway|diablo\", level!~\"warning|error\"}"
+		action   = "drop"
+	}
 }
 
 loki.write "loki" {

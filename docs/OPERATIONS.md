@@ -16,7 +16,7 @@ ssh -L 3001:localhost:3001 -L 9090:localhost:9090 -L 9093:localhost:9093 ubuntu@
 
 and open http://localhost:3001/grafana/ (Grafana, user `admin`, password `GRAFANA_ADMIN_PASSWORD`; Grafana only reads that variable on its first start, later changes need `docker compose exec grafana grafana cli admin reset-admin-password ...`), http://localhost:9090 (Prometheus) or http://localhost:9093 (Alertmanager). One dashboard is public at https://gateway-raghav.duckdns.org/grafana, without a login; how that stays limited to that one page is in [OBSERVABILITY.md](OBSERVABILITY.md#the-public-overview). If the page is missing after a deploy, the deploy log has a line that starts with `public dashboard:`; run `GRAFANA_ADMIN_PASSWORD=... scripts/public_dashboard.py` in `/srv/gateway` again.
 
-Logs of both apps are on the **Logs** dashboard in Grafana for 7 days. If Loki is down, `docker compose logs <service>` still has the lines of the containers that run now.
+Logs of both apps are on the **Logs** dashboard in Grafana for 3 days. If Loki is down, `docker compose logs <service>` still has the lines of the containers that run now.
 
 ### The dashboards
 

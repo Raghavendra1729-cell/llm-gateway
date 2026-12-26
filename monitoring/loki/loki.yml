@@ -28,13 +28,13 @@ limits_config:
   # Loki would add a label service_name by itself.
   discover_service_name: []
   # Loki has no limit in bytes, so the days it keeps and the rate it accepts bound the disk use.
-  retention_period: 168h
+  retention_period: 72h
   ingestion_rate_mb: 1
   ingestion_burst_size_mb: 4
   max_line_size: 64KB
   max_line_size_truncate: true
   max_global_streams_per_user: 500
-  max_query_length: 169h
+  max_query_length: 73h
 
 # The compactor is what deletes logs after the retention period.
 compactor:

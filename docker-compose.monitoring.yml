@@ -81,7 +81,7 @@ services:
     cpus: 0.5
     logging: *logging
 
-  # Keeps the logs of both apps for 7 days. No login, so no port.
+  # Keeps the logs for 3 days. No login, so no port.
   loki:
     image: grafana/loki:3.7.11
     restart: unless-stopped
@@ -92,7 +92,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 512m
+    mem_limit: 256m
     logging: *logging
 
   # Reads every container's log through the Docker socket and sends it to Loki. The mount is read-only,
