@@ -1,6 +1,51 @@
 # Load and failure tests
 
-Every number here is in a result file under `loadtest/results/`, named next to it. There are two sets of runs. The newest is from the morning of 2026-12-15, on the current code (`20261215-054923.jsonl`, `20261215-083308.jsonl`, `failure-20261215-055137.jsonl`, `shutdown-20261215-055528.txt`). The older ones are from 2026-12-14, before the response cache was removed and the refusal counters and default `max_tokens` were added. I have not re-run the comparison with the old build on the current code. The 2026-12-14 rows describe the code of that day, and I keep them separate from the 2026-12-15 runs.
+Every number here is in a result file under `loadtest/results/`, named next to it. The newest runs are the comparison of 2026-12-26 below. The ones before are from the morning of 2026-12-15 (`20261215-054923.jsonl`, `20261215-083308.jsonl`, `failure-20261215-055137.jsonl`, `shutdown-20261215-055528.txt`). The older ones are from 2026-12-14, before the response cache was removed and the refusal counters and default `max_tokens` were added. I have not re-run the comparison with the old build on the current code. The 2026-12-14 rows describe the code of that day, and I keep them separate from the 2026-12-15 runs.
+
+## 2026-12-26: faster server libraries and a pool per provider
+
+**What was slow.** On 2026-12-14 the gateway container went from 61% to 100% of one core during the 400 step, so the limit is the CPU time of one Python process, not Postgres or Redis. The image ran uvicorn on plain asyncio and `h11`, both pure Python. I added `uvloop`, `httptools` and `hiredis`, which uvicorn and redis-py pick up by themselves, so no gateway code changed for it. A `cProfile` of the new build at 200 requests per second shows the HTTP client (`httpx` and `httpcore`) as the largest part of what is left. `httpcore` polls every idle connection on each request, so I kept the limit of 50 idle connections.
+
+**How I compare now.** `loadtest/compare.sh <old image> <new image>` fixes three problems of my first runs: the order is old, new, new, old, so a slow drift of the laptop hits both; every turn has 3 seconds of warm-up that is not counted; and it reads the CPU time of the gateway container from its cgroup, which says more than latency on a busy laptop. It refuses to run on battery, waits for a load average under 4, and throws the result away when the mock alone is slow (p99 above 60 ms).
+
+Two full comparisons, `loadtest/compare.sh gateway:e71d334 gateway:final "400 600" 8s`, files `compare-20261226-233423.jsonl` and `compare-20261226-234844.jsonl`. "Before" is commit e71d334. Each line below is one 8 second step.
+
+| File | Requests/s | Build | Answered 200 | 503 | Not started by k6 | p50 / p99 (ms) | Gateway CPU per request (ms) |
+|---|---|---|---|---|---|---|---|
+| 234844 | 400 | before | 3,201 | 0 | 0 | 23.6 / 38.9 | 1.82 |
+| 234844 | 400 | after | 3,201 | 0 | 0 | 23.0 / 34.6 | 1.57 |
+| 234844 | 400 | after | 3,201 | 0 | 0 | 22.9 / 29.3 | 1.53 |
+| 234844 | 400 | before | 3,200 | 0 | 0 | 23.6 / 45.5 | 1.81 |
+| 234844 | 600 | before | 4,036 | 606 | 159 | 822 / 1,907 | 1.87 |
+| 234844 | 600 | after | 4,704 | 0 | 101 | 659 / 3,302 | 2.28 |
+| 234844 | 600 | after | 3,101 | 1,029 | 671 | 1,220 / 7,762 | 2.55 |
+| 234844 | 600 | before | 2,610 | 1,710 | 480 | 650 / 8,827 | 2.53 |
+| 233423 | 400 | before | 3,201 | 0 | 0 | 25.1 / 1,707 | 2.39 |
+| 233423 | 400 | after | 3,201 | 0 | 0 | 23.0 / 31.7 | 1.56 |
+| 233423 | 400 | after | 3,115 | 0 | 86 | 316 / 3,531 | 2.72 |
+| 233423 | 400 | before | 2,725 | 0 | 475 | 872 / 6,929 | 4.05 |
+| 233423 | 600 | before | 2,569 | 1,689 | 542 | 652 / 9,056 | 2.60 |
+| 233423 | 600 | after | 4,433 | 0 | 368 | 40 / 3,397 | 2.17 |
+| 233423 | 600 | after | 2,858 | 0 | 1,414 | 3,610 / 10,093 | 4.81 |
+| 233423 | 600 | before | 701 | 1,723 | 1,650 | 2,805 / 12,040 | 5.98 |
+
+What I take from it:
+
+- In the calm comparison (234844) a request at 400 per second costs the gateway about 1.55 ms of CPU instead of 1.8, around 15% less. That is the gain I can explain and repeat.
+- 600 per second is too much for one process in both builds. The new one answered more: 15,096 requests with 200 over its four 600 steps against 9,916, and refused 1,029 against 5,728. It still queues for seconds, so I do not claim 600.
+- In 233423 the later turns are worse for both builds. Other work was running on the laptop, and that is why the order is old, new, new, old.
+- A step is only 8 seconds, so these are for comparing two builds, not for a capacity number.
+
+**Provider hangs, 100 requests per second** (`RATE=100 MAX_VUS=3000 loadtest/failure.sh provider_hang`, one run each, files `failure-100rps-20261226-e71d334.jsonl` and `failure-100rps-20261226-final.jsonl`). The first provider stops answering 10 seconds in, and about 1,000 requests are waiting on it before its 10 second timeout opens the breaker. That is more than the 500 connections all providers used to share.
+
+| Build | Answered 200 | Errors | Not started by k6 | p50 | Slowest |
+|---|---|---|---|---|---|
+| before | 2,157 | 0 | 844 | 2,617 ms | 17,989 ms |
+| after | 2,531 | 0 | 470 | 25 ms | 11,119 ms |
+
+At 50 requests per second the two builds are the same (1,273 and 1,274 answered, p90 10.0 s, `failure-20261226-e71d334.jsonl` and `failure-20261226-final.jsonl`): 500 waiting requests just fit in the old pool. So the shared pool was not why k6 could not start 226 requests in the older runs, which is what I had guessed. The 10 seconds that remain are the mock's `timeout_s`: a non-streaming call has no earlier sign that the provider hangs.
+
+**Provider killed, 50 requests per second** (same two files): 1,500 of 1,500 and 1,501 of 1,501 answered 200.
 
 ## Setup
 
@@ -103,7 +148,7 @@ After the usage slot change I ran the 500 step again (`20261214-213905.jsonl`): 
 What each row means, from the code:
 
 - Killed provider: a refused connection happens before any byte reaches the client, so the router tries the next provider. No request was lost. The slowest request took 3.0 s (`max_ms` 3010). That is the 3 s connect timeout (`connect=3` in `app/clients/provider.py`), not a refusal: it waited out the connect against the killed container and then failed over. p99 was 7.6 ms.
-- Hung provider: no request got an error, but 226 of the 1,500 that were due were never sent. The mock has `timeout_s: 10` in `providers.yaml`, and a non-streaming call has no first-token deadline, so every request that reached `mock` after it hung waited 10 s (p90 10,009 ms) before failing over to mock-b. The 226 were requests k6 could not start while those were waiting. I allowed 1,000 virtual users and did not find out why that was not enough. A likely cause, which I have not verified: the gateway's HTTP client allows at most 500 connections with a 5 s wait for a free one (`create_http_client` and `_timeout` in `app/clients/provider.py`), and about 500 requests sit on the hung mock at once, so new calls, including the failovers, wait for a connection. The 1,274 that were sent all got 200 and a usage row.
+- Hung provider: no request got an error, but 226 of the 1,500 that were due were never sent. The mock has `timeout_s: 10` in `providers.yaml`, and a non-streaming call has no first-token deadline, so every request that reached `mock` after it hung waited 10 s (p90 10,009 ms) before failing over to mock-b. The 226 were requests k6 could not start while those were waiting. I allowed 1,000 virtual users and did not find out why that was not enough. The gateway's connection pool was my guess, and the runs of 2026-12-26 show it was not the cause at this rate. The 1,274 that were sent all got 200 and a usage row.
 - Redis stopped: 1,501 requests, 521 answered. The limiter (`app/services/limiter.py`, `app/clients/redis.py`) falls back to in-memory buckets only when the failure proves no command reached Redis (connection refused). Any other Redis error is "unsure", and for `REDIS_RETRY_S` (5 s) the gateway answers 503 `limiter_unavailable` rather than risk letting through more than the limit. The 256 503s are about 5 s of traffic at 50 requests per second, which fits one unsure window right after Redis stopped (connections that were open when it stopped fail differently from a refused one). I did not log the error class in this run, so that is my reading of the code. After the window the fallback allowed `FALLBACK_RPM` (10) requests per minute for the one key, and everything else got 429 with `Retry-After`: 724 of them. The 521 that passed are about the 500 sent before Redis stopped plus what the fallback let through. A 10 per minute fallback should add only about a dozen, so a gap of 8 or 9 is unexplained. Requests stayed fast (p99 7.3 ms) because Redis is skipped for 5 s between tries.
 - Postgres stopped: all 1,500 answered, because the key was still in the Redis key cache (`KEY_CACHE_TTL_S`, 60 s) for the 20 s the database was down. Usage rows were queued in memory and written after Postgres came back (1,500 rows). This run does not show the failure case: a key that is not cached gets 503 `auth_unavailable`. The earlier run below does.
 

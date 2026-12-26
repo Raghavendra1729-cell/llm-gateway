@@ -21,6 +21,7 @@ export const options = {
       rate,
       timeUnit: "1s",
       duration,
+      gracefulStop: __ENV.GRACEFUL_STOP || "30s",
       preAllocatedVUs: preAllocated,
       // A request stuck for 10 s at 50 rps needs about 500 VUs, so failure.sh raises this.
       maxVUs: Math.max(preAllocated, Number(__ENV.MAX_VUS || rate * 4)),

@@ -1,0 +1,15 @@
+# On top of docker-compose.yml, only for compare.sh: the image under test, none of my .env settings.
+services:
+  gateway:
+    image: ${BENCH_IMAGE:?}
+    build: !reset null
+    env_file: !reset []
+    environment:
+      LOG_LEVEL: INFO
+  mock:
+    image: ${BENCH_MOCK_IMAGE:?}
+    build: !reset null
+    environment: {MOCK_LATENCY_MS: "20"}
+  mock-b:
+    image: ${BENCH_MOCK_IMAGE:?}
+    build: !reset null

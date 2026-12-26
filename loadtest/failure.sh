@@ -2,6 +2,7 @@
 # Failure runs against the Compose stack. Each run sends steady traffic to the `mock` alias
 # (providers mock, then mock-b) for 30 s and breaks one thing 10 s in, then counts what the
 # clients saw and checks the usage rows.
+# COMPOSE_PROJECT_NAME, COMPOSE_FILE and the port variables of docker-compose.yml point it at another stack.
 # Usage: loadtest/failure.sh [provider_killed|provider_hang|redis_down|postgres_down ...]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -9,6 +10,9 @@ cd "$(dirname "$0")/.."
 RUNS=${*:-"provider_killed provider_hang redis_down postgres_down"}
 RATE=${RATE:-50}
 MAX_VUS=${MAX_VUS:-1000}
+GATEWAY=localhost:${GATEWAY_PORT:-8100}
+MOCK=localhost:${MOCK_PORT:-9100}
+MOCK_B=localhost:${MOCK_B_PORT:-9101}
 OUT=loadtest/results/failure-$(date +%Y%m%d-%H%M%S).jsonl
 mkdir -p loadtest/results
 
@@ -26,15 +30,15 @@ wait_for() {
 reset_stack() {
   docker compose up -d >/dev/null 2>&1
   docker compose restart gateway >/dev/null 2>&1
-  wait_for localhost:8100/ready
-  for port in 9100 9101; do wait_for -X POST "localhost:$port/_mock/reset"; done
+  wait_for "$GATEWAY/ready"
+  for mock in "$MOCK" "$MOCK_B"; do wait_for -X POST "$mock/_mock/reset"; done
   sleep 6
 }
 
 break_it() {
   case "$1" in
     provider_killed) docker compose kill mock >/dev/null ;;
-    provider_hang) curl -fsS -X POST localhost:9100/_mock/behaviour \
+    provider_hang) curl -fsS -X POST "$MOCK/_mock/behaviour" \
         -H 'Content-Type: application/json' -d '{"hang": true}' >/dev/null ;;
     redis_down) docker compose stop redis >/dev/null ;;
     postgres_down) docker compose stop postgres >/dev/null ;;
@@ -64,7 +68,7 @@ for run in $RUNS; do
   ( sleep 10; break_it "$run"; echo "broke $run at $(date +%T)" >&2 ) &
   break_pid=$!
   result=$(k6 run --quiet -e TARGET=gateway -e RATE="$RATE" -e MAX_VUS="$MAX_VUS" \
-    -e DURATION=30s -e GATEWAY_KEY="$KEY" loadtest/chat.js | tail -1)
+    -e DURATION=30s -e GATEWAY_KEY="$KEY" -e GATEWAY_URL="http://$GATEWAY" loadtest/chat.js | tail -1)
   wait "$break_pid"
   break_pid=""
   reset_stack
