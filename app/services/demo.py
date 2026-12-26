@@ -4,14 +4,18 @@ import math
 import random
 import secrets
 import time
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import httpx
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 
 from app.errors import GatewayError
+from app.services.router import alias_list
 from app.services.ttl_cache import TTLCache
 
 RUNS_PER_DAY = 50
@@ -19,6 +23,8 @@ REQUESTS_PER_RUN = 45
 CONCURRENCY = 3
 CALL_TIMEOUT_S = 20
 ADDRESS_WAIT_S = 60
+# Single requests per minute, from all visitors together.
+TRIES_PER_MINUTE = 60
 EXPIRES_IN_S = 1800
 # A run is spread over about this long (a test can shorten it).
 SPREAD_S = 25.0
@@ -84,6 +90,8 @@ MODEL_FOR: dict[Case, str] = {
     "unknown_model": "gpt-4o",
     "wrong_key": "demo-fast",
 }
+# The other cases are refused before a provider is chosen, so they leave no usage row.
+CASES_WITH_A_ROW = {"answer", "failover"}
 WRONG_KEY = "gw_" + "x" * 32
 SHOWN_HEADERS = ("x-gateway-", "x-ratelimit-", "x-request-id", "retry-after")
 
@@ -94,36 +102,47 @@ def seconds_until_midnight() -> int:
     return max(1, math.ceil((tomorrow - now).total_seconds()))
 
 
-async def take_run(redis: Redis, address: str) -> None:
-    """Allows one run: one per address per minute and RUNS_PER_DAY a day. Raises 429 or 503."""
-    address_key = f"demo:ip:{address}"
-    day_key = f"demo:day:{datetime.now(UTC):%Y%m%d}"
+def limited(message: str, wait_s: int) -> GatewayError:
+    return GatewayError(429, "demo_limited", message, {"Retry-After": str(wait_s)})
+
+
+@contextmanager
+def limits_required() -> Iterator[None]:
+    """Without Redis the shared limits cannot be checked, so the demo refuses."""
     try:
-        if not await redis.set(address_key, 1, nx=True, ex=ADDRESS_WAIT_S):
-            wait = max(1, await redis.ttl(address_key))
-            raise GatewayError(
-                429,
-                "demo_limited",
-                "one run per minute from your address, try again soon",
-                {"Retry-After": str(wait)},
-            )
-        used = await redis.incr(day_key)
-        if used == 1:
-            await redis.expire(day_key, 86400)
-        if used > RUNS_PER_DAY:
-            await redis.delete(address_key)
-            raise GatewayError(
-                429,
-                "demo_limited",
-                "daily demo limit reached, try again tomorrow",
-                {"Retry-After": str(seconds_until_midnight())},
-            )
-    except GatewayError:
-        raise
-    except Exception as exc:
+        yield
+    except (RedisError, OSError) as exc:
         raise GatewayError(
             503, "demo_unavailable", "the demo cannot check its limits right now"
         ) from exc
+
+
+async def count_use(redis: Redis, name: str, expires_s: int) -> int:
+    """How often `name` was used, this time included."""
+    used = await redis.incr(name)
+    if used == 1:
+        await redis.expire(name, expires_s)
+    return used
+
+
+async def take_run(redis: Redis, address: str) -> None:
+    """Allows one run: one per address per minute and RUNS_PER_DAY a day. Raises 429 or 503."""
+    address_key = f"demo:ip:{address}"
+    with limits_required():
+        if not await redis.set(address_key, 1, nx=True, ex=ADDRESS_WAIT_S):
+            wait = max(1, await redis.ttl(address_key))
+            raise limited("one run per minute from your address, try again soon", wait)
+        if await count_use(redis, f"demo:day:{datetime.now(UTC):%Y%m%d}", 86400) > RUNS_PER_DAY:
+            await redis.delete(address_key)
+            raise limited("daily demo limit reached, try again tomorrow", seconds_until_midnight())
+
+
+async def take_try(redis: Redis) -> None:
+    """Allows TRIES_PER_MINUTE single requests from all visitors together. Raises 429 or 503."""
+    now = int(time.time())
+    with limits_required():
+        if await count_use(redis, f"demo:tries:{now // 60}", 60) > TRIES_PER_MINUTE:
+            raise limited("too many visitors are trying this, try again soon", 60 - now % 60)
 
 
 def new_run_id() -> str:
@@ -226,7 +245,9 @@ async def send(
     )
 
 
-async def try_case(client: httpx.AsyncClient, base_url: str, key: str, case: Case) -> dict:
+async def try_case(
+    client: httpx.AsyncClient, base_url: str, key: str, case: Case, aliases: Iterable[str]
+) -> dict:
     body = {
         "model": MODEL_FOR[case],
         "messages": [{"role": "user", "content": "Say hello."}],
@@ -239,6 +260,11 @@ async def try_case(client: httpx.AsyncClient, base_url: str, key: str, case: Cas
         answer = r.json()
     except (httpx.HTTPError, ValueError) as exc:
         raise GatewayError(502, "demo_unavailable", "the request got no answer") from exc
+    error = answer.get("error")
+    if error:
+        # The public page names only the example models.
+        examples = alias_list(a for a in aliases if a.startswith("demo-"))
+        error["message"] = error["message"].replace(alias_list(aliases), examples)
     shown = {k: v for k, v in r.headers.items() if k.startswith(SHOWN_HEADERS)}
     return {
         "request": body,

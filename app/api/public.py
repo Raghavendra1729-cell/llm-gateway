@@ -17,6 +17,7 @@ from app.errors import GatewayError
 from app.repositories import public_stats
 from app.schemas.public import DemoBody, TryBody
 from app.services import demo
+from app.services.ttl_cache import TTLCache
 
 # Seconds an answer is kept. The VM is small, so the page costs a query per endpoint per TTL.
 STATS_TTL_S = 20
@@ -27,7 +28,8 @@ LIVE_TTL_S = 2
 DEMO_KEY_TTL_S = 60
 DEMO_EXPIRY_MINUTES = 30
 DEMO_CLEANUP_EVERY_S = 60
-TRIES_PER_MINUTE = 10
+# Single requests per minute from one address; demo.TRIES_PER_MINUTE limits all of them together.
+TRIES_PER_ADDRESS = 10
 
 router = APIRouter(prefix="/public")
 log = logging.getLogger(__name__)
@@ -160,22 +162,31 @@ async def require_demo_key(request: Request) -> str:
 
 @router.post("/try")
 async def try_one(request: Request, body: TryBody) -> dict:
-    """Sends one request through the gateway and returns exactly what a caller would get back."""
+    """Sends one request through the gateway and returns the status, gateway headers and JSON a
+    caller would get back. One difference: an error lists only the example models."""
     state = request.app.state
     await require_demo_key(request)
     address = f"demo:try:{client_address(request)}"
-    wait = await state.limiter.attempt(address, TRIES_PER_MINUTE, TRIES_PER_MINUTE)
+    wait = await state.limiter.attempt(address, TRIES_PER_ADDRESS, TRIES_PER_ADDRESS)
     if wait:
-        raise GatewayError(
-            429,
-            "demo_limited",
-            f"{TRIES_PER_MINUTE} single requests per minute, try again in {wait} s",
-            {"Retry-After": str(wait)},
-        )
+        raise demo.limited(f"{TRIES_PER_ADDRESS} single requests per minute, try again soon", wait)
+    await demo.take_try(state.redis)
     base_url = state.settings.demo_base_url.rstrip("/")
-    answer = await demo.try_case(state.http, base_url, state.settings.demo_key, body.case)
-    demo.forget_numbers(state.public_cache)
+    aliases = state.providers.aliases
+    answer = await demo.try_case(state.http, base_url, state.settings.demo_key, body.case, aliases)
+    if body.case in demo.CASES_WITH_A_ROW:
+        await forget_numbers(state.public_cache)
     return answer
+
+
+async def forget_numbers(cache: TTLCache) -> None:
+    """At most once per LIVE_TTL_S, so single requests cannot switch the cache off."""
+
+    async def load() -> bool:
+        demo.forget_numbers(cache)
+        return True
+
+    await cache.get("demo_forget", load, LIVE_TTL_S)
 
 
 @router.post("/demo")

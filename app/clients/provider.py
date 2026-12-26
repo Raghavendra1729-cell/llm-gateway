@@ -10,6 +10,8 @@ HEALTH_TIMEOUT_S = 2
 # Per provider. A request that cannot get a connection within the wait moves to the next provider.
 MAX_CONNECTIONS = 500
 POOL_WAIT_S = 1
+# httpcore polls every idle connection on each request, so hundreds cost more than they save.
+MAX_IDLE = 50
 # Long enough that a caller with a request every few seconds skips the TLS handshake.
 KEEPALIVE_S = 30
 
@@ -24,7 +26,7 @@ def create_http_client(providers: Iterable[ProviderConfig]) -> httpx.AsyncClient
     hangs takes every connection, and the healthy one behind it times out waiting for its own."""
     limits = httpx.Limits(
         max_connections=MAX_CONNECTIONS,
-        max_keepalive_connections=MAX_CONNECTIONS,
+        max_keepalive_connections=MAX_IDLE,
         keepalive_expiry=KEEPALIVE_S,
     )
     pools = {_origin(p): httpx.AsyncHTTPTransport(limits=limits) for p in providers}

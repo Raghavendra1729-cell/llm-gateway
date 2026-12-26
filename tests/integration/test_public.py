@@ -436,3 +436,40 @@ async def test_try_is_limited_per_address_and_refuses_unknown_cases(with_sims):
 async def test_try_is_off_without_a_demo_key(gateway):
     r = await try_case(gateway, "answer")
     assert (r.status_code, r.json()["error"]["code"]) == (503, "demo_disabled")
+
+
+async def test_all_visitors_together_have_a_limit_on_single_requests(with_sims, monkeypatch):
+    monkeypatch.setattr(demo, "TRIES_PER_MINUTE", 0)
+    r = await try_case(with_sims, "answer")
+    assert (r.status_code, r.json()["error"]["code"]) == (429, "demo_limited")
+    assert 1 <= int(r.headers["retry-after"]) <= 60
+
+
+async def test_try_refuses_when_redis_cannot_check_the_limit(with_sims, monkeypatch):
+    async def broken(*args):
+        raise redis.exceptions.ConnectionError("down")
+
+    monkeypatch.setattr(with_sims.app.state.redis, "incr", broken)
+    r = await try_case(with_sims, "answer")
+    assert (r.status_code, r.json()["error"]["code"]) == (503, "demo_unavailable")
+
+
+async def test_only_a_try_that_leaves_a_row_clears_the_cached_numbers_and_not_each_time(with_sims):
+    cached = with_sims.app.state.public_cache.entries
+
+    async def is_cleared_by(case: str) -> bool:
+        await get(with_sims, "/public/summary")
+        assert "summary" in cached
+        assert (await try_case(with_sims, case)).status_code == 200
+        return "summary" not in cached
+
+    assert not await is_cleared_by("wrong_key")
+    assert not await is_cleared_by("unknown_model")
+    assert await is_cleared_by("answer")
+    assert not await is_cleared_by("answer")
+
+
+async def test_the_public_error_names_only_example_models(with_sims):
+    with_sims.app.state.providers.aliases["main"] = []
+    message = (await try_case(with_sims, "unknown_model")).json()["body"]["error"]["message"]
+    assert message == "unknown model: gpt-4o. This gateway has: demo-failover, demo-fast"

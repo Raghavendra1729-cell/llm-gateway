@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+
 from app.config import ProvidersConfig, Target
 from app.errors import GatewayError
 from app.services.status import ProviderStatus
@@ -24,11 +26,15 @@ def capabilities_used(body: dict) -> set[str]:
     return used
 
 
+def alias_list(aliases: Iterable[str]) -> str:
+    return ", ".join(sorted(aliases))
+
+
 def targets_for(
     config: ProvidersConfig, alias: str, status: ProviderStatus, used: set[str] = frozenset()
 ) -> list[Target]:
     if alias not in config.aliases:
-        known = ", ".join(sorted(config.aliases))
+        known = alias_list(config.aliases)
         raise GatewayError(
             400, "invalid_request", f"unknown model: {alias[:60]}. This gateway has: {known}"
         )
