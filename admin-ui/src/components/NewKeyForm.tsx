@@ -1,73 +1,60 @@
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import type { CreatedKey, NewKey } from "../api/types";
 import { useCreateKey } from "../hooks/useKeys";
-import { LIMIT_HINT, parseLimit } from "../lib/limits";
 import { Button } from "./Button";
-import { NumberField } from "./NumberField";
+import { FormError } from "./FormError";
+import { LimitFields, LimitHint, limitsFrom } from "./LimitFields";
 
-const DEFAULTS = { rpm: "60", tpm: "20000", daily: "200000" };
+const DEFAULTS = { rpm: "60", tpm: "20000", daily: "200000", perUser: "" };
 
-export function NewKeyForm({ onCreated }: { onCreated: (key: CreatedKey) => void }) {
+type Props = { onCreated: (key: CreatedKey) => void; focusName: boolean };
+
+export function NewKeyForm({ onCreated, focusName }: Props) {
   const create = useCreateKey();
   const [name, setName] = useState("");
-  const [rpm, setRpm] = useState(DEFAULTS.rpm);
-  const [tpm, setTpm] = useState(DEFAULTS.tpm);
-  const [daily, setDaily] = useState(DEFAULTS.daily);
-  const [userRpm, setUserRpm] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
-
-  function reset() {
-    setName("");
-    setRpm(DEFAULTS.rpm);
-    setTpm(DEFAULTS.tpm);
-    setDaily(DEFAULTS.daily);
-    setUserRpm("");
-  }
+  const [texts, setTexts] = useState(DEFAULTS);
+  const [nameMissing, setNameMissing] = useState(false);
+  const nameHint = useId();
+  const limitHint = useId();
+  const limits = limitsFrom(texts);
 
   function submit(event: FormEvent) {
     event.preventDefault();
     const trimmed = name.trim();
-    const rpmLimit = parseLimit(rpm);
-    const tpmLimit = parseLimit(tpm);
-    const dailyTokens = parseLimit(daily);
-    const userRpmLimit = userRpm === "" ? undefined : parseLimit(userRpm);
-    if (!trimmed) {
-      setProblem("Name is required");
-      return;
-    }
-    if (rpmLimit === null || tpmLimit === null || dailyTokens === null || userRpmLimit === null) {
-      setProblem(LIMIT_HINT);
-      return;
-    }
-    setProblem(null);
-    const body: NewKey = { name: trimmed, rpm_limit: rpmLimit, tpm_limit: tpmLimit, daily_tokens: dailyTokens };
-    if (userRpmLimit !== undefined) body.user_rpm_limit = userRpmLimit;
-    create.mutate(body, {
-      onSuccess: (created) => {
-        reset();
-        onCreated(created);
-      },
-    });
+    setNameMissing(!trimmed);
+    if (!trimmed || !limits) return;
+    const { user_rpm_limit, ...rest } = limits;
+    const body: NewKey = { name: trimmed, ...rest };
+    if (user_rpm_limit !== null) body.user_rpm_limit = user_rpm_limit;
+    create.mutate(body, { onSuccess: onCreated });
   }
 
   return (
-    <form onSubmit={submit} className="mb-6 flex flex-wrap items-end gap-4 rounded-md border border-rule bg-panel p-4">
-      <label className="block">
-        <span className="mb-1 block text-ink-2">Name</span>
-        <input value={name} onChange={(e) => setName(e.target.value)} className="input w-44" />
-      </label>
-      <NumberField label="Requests per minute" value={rpm} onChange={setRpm} />
-      <NumberField label="Tokens per minute" value={tpm} onChange={setTpm} />
-      <NumberField label="Tokens per day" value={daily} onChange={setDaily} />
-      <NumberField label="Per-user requests per minute" value={userRpm} onChange={setUserRpm} optional />
-      <Button type="submit" disabled={create.isPending}>
-        New key
-      </Button>
-      {(problem || create.error) && (
-        <p role="alert" className="basis-full text-bad">
-          {problem ?? create.error?.message}
-        </p>
-      )}
+    <form onSubmit={submit} aria-label="New key" className="mb-6 rounded-md border border-rule bg-panel p-4">
+      <div className="flex flex-wrap items-end gap-4">
+        <label className="block">
+          <span className="mb-1 block text-ink-2">Name</span>
+          <input
+            value={name}
+            autoFocus={focusName}
+            placeholder="The app that will use it"
+            aria-invalid={nameMissing || undefined}
+            aria-describedby={nameMissing ? nameHint : undefined}
+            onChange={(e) => {
+              setName(e.target.value);
+              setNameMissing(false);
+            }}
+            className="input w-52"
+          />
+        </label>
+        <LimitFields texts={texts} onChange={setTexts} hintId={limitHint} />
+        <Button type="submit" disabled={create.isPending || !limits}>
+          {create.isPending ? "Creating key" : "Create key"}
+        </Button>
+      </div>
+      {nameMissing && <p id={nameHint} role="alert" className="mt-2 text-bad">Give the key a name, so you can tell later which app uses it.</p>}
+      {!limits && <LimitHint id={limitHint} />}
+      <FormError error={create.error} />
     </form>
   );
 }

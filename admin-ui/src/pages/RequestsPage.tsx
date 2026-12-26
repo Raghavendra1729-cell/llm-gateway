@@ -10,15 +10,14 @@ import { PageTitle } from "../components/PageTitle";
 import { RequestFilters } from "../components/RequestFilters";
 import { RequestPanel } from "../components/RequestPanel";
 import { RequestStatusChip } from "../components/RequestStatusChip";
-import { RefusalsSection } from "../components/RefusalsSection";
 import { Chip } from "../components/StatusChip";
 import { TableSkeleton } from "../components/TableSkeleton";
 import { useNewIds } from "../hooks/useNewIds";
-import { useKeys } from "../hooks/useKeys";
+import { useKeyName } from "../hooks/useKeys";
 import { useRequests } from "../hooks/useRequests";
 import { Time } from "../components/Time";
 import { curlExample } from "../lib/curlExample";
-import { formatMs, formatNumber, openRequestLabel, shortId } from "../lib/format";
+import { formatAdded, formatMs, formatNumber, openRequestLabel } from "../lib/format";
 
 function ProviderCell({ provider, failovers }: { provider: string | null; failovers: number }) {
   const name = provider ?? "–";
@@ -62,9 +61,7 @@ export function RequestsPage() {
   const search = params.toString() ? `?${params.toString()}` : "";
   const client = useQueryClient();
   const requests = useRequests(filters);
-  const keys = useKeys();
-  const names = useMemo(() => new Map((keys.data ?? []).map((apiKey) => [apiKey.id, apiKey.name])), [keys.data]);
-  const keyName = (id: string) => names.get(id) ?? shortId(id);
+  const keyName = useKeyName();
 
   const columns: Column<UsageRecord>[] = [
     { header: "Time", cell: (record) => <Time value={record.created_at} /> },
@@ -78,8 +75,8 @@ export function RequestsPage() {
       align: "right",
     },
     { header: "First token", cell: (record) => formatMs(record.ttft_ms), align: "right" },
+    { header: "Gateway", cell: (record) => formatAdded(record.gateway_ms), align: "right" },
     { header: "Total", cell: (record) => formatMs(record.total_ms), align: "right" },
-    { header: "Overhead", cell: (record) => formatMs(record.gateway_ms), align: "right" },
   ];
 
   function changeFilters(next: RequestQuery) {
@@ -96,7 +93,7 @@ export function RequestsPage() {
 
   return (
     <>
-      <PageTitle>Requests</PageTitle>
+      <PageTitle note="Every request the limits let through, newest first. Prompts and answers are never stored.">Requests</PageTitle>
       <RequestFilters key={filters.client_request_id ?? ""} filters={filters} onChange={changeFilters} />
       {requests.error && !requests.data && <ErrorState error={requests.error} onRetry={() => void requests.refetch()} />}
       {requests.isPending && !requests.error && <TableSkeleton />}
@@ -117,13 +114,12 @@ export function RequestsPage() {
             </p>
           )}
           {requests.hasNextPage && (
-            <Button className="mt-4" disabled={requests.isFetchingNextPage} onClick={() => requests.fetchNextPage()}>
+            <Button variant="secondary" className="mt-4" disabled={requests.isFetchingNextPage} onClick={() => requests.fetchNextPage()}>
               Load more
             </Button>
           )}
         </>
       )}
-      <RefusalsSection keyName={keyName} />
       {requestId && <RequestPanel requestId={requestId} loaded={loaded} keyName={keyName} onClose={closePanel} />}
     </>
   );

@@ -1,9 +1,11 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { UsageRecord } from "../api/types";
 import { ApiError } from "../api/client";
+import { copyLabel, useCopy } from "../hooks/useCopy";
 import { useRequest } from "../hooks/useRequest";
-import { formatMs, formatNumber } from "../lib/format";
+import { formatAdded, formatMs, formatNumber } from "../lib/format";
+import { providerMs } from "../lib/timing";
 import { Button } from "./Button";
 import { RequestStatusChip } from "./RequestStatusChip";
 import { SidePanel } from "./SidePanel";
@@ -31,14 +33,11 @@ const Field = ({ name, children }: { name: string; children: ReactNode }) => (
 );
 
 function CopyId({ value }: { value: string }) {
-  const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
-  const copy = () => {
-    navigator.clipboard.writeText(value).then(() => setCopied("copied"), () => setCopied("failed"));
-  };
+  const { state, copy } = useCopy();
   return (
     <span className="inline-flex items-baseline gap-2">
       <span className="font-mono">{value}</span>
-      <Button variant="quiet" className="h-6" onClick={copy}>{copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}</Button>
+      <Button variant="quiet" className="h-6" onClick={() => copy(value)}>{copyLabel[state]}</Button>
     </span>
   );
 }
@@ -66,8 +65,9 @@ function Details({ row, keyName }: { row: UsageRecord; keyName: string }) {
       </Group>
       <Group title="Timing">
         <Field name="First token">{formatMs(row.ttft_ms)}</Field>
+        <Field name="Added by the gateway">{formatAdded(row.gateway_ms)}</Field>
+        <Field name="Waiting for the provider">{formatMs(providerMs(row))}</Field>
         <Field name="Total">{formatMs(row.total_ms)}</Field>
-        <Field name="Overhead">{formatMs(row.gateway_ms)}</Field>
       </Group>
     </>
   );

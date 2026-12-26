@@ -36,7 +36,6 @@ it("loads the next cursor and appends the rows", async () => {
     urls.push(url);
     if (url.startsWith("/admin/keys")) return json([{ id: "k1", name: "diablo" }]);
     if (url.startsWith("/admin/providers")) return json([]);
-    if (url.startsWith("/admin/refusals")) return json({ data: [] });
     if (url.includes("cursor=2")) return json({ data: [row(1)], next_cursor: null });
     return json({ data: [row(3), row(2)], next_cursor: 2 });
   }));
@@ -79,7 +78,8 @@ it("shows every field of a row in the side panel", async () => {
   expect(within(panel).getByText("Routing")).toBeInTheDocument();
   expect(within(panel).getByText("Tokens")).toBeInTheDocument();
   expect(within(panel).getByText("Timing")).toBeInTheDocument();
-  expect(within(panel).getByText("Overhead")).toBeInTheDocument();
+  expect(within(panel).getByText("Added by the gateway")).toBeInTheDocument();
+  expect(within(panel).getByText("97 ms")).toBeInTheDocument();
 });
 
 it("says so when there are no requests", async () => {
@@ -93,7 +93,6 @@ it("says so when there are no requests", async () => {
 it("keeps the rows and says so inline when Load more fails", async () => {
   vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => {
     if (url.startsWith("/admin/keys") || url.startsWith("/admin/providers")) return json([]);
-    if (url.startsWith("/admin/refusals")) return json({ data: [] });
     if (url.includes("cursor=2")) return json({ error: { message: "page unavailable", type: "x", code: "boom" } }, 500);
     return json({ data: [row(3), row(2)], next_cursor: 2 });
   }));
@@ -219,16 +218,13 @@ it("reads its filters from the URL and writes changes back, keeping them across 
   vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => {
     urls.push(url);
     if (url.startsWith("/admin/requests")) return json({ data: [row(1)], next_cursor: null });
-    if (url.startsWith("/admin/refusals")) return json({ data: [] });
     if (url.startsWith("/admin/keys")) return json([{ id: "k1", name: "diablo" }]);
     return json([]);
   }));
-  renderRequests("/admin/requests?status=upstream_error&reason=rate_limited");
+  renderRequests("/admin/requests?status=upstream_error");
   await screen.findByRole("button", { name: /open request req-1/ });
   expect(screen.getByLabelText("Status")).toHaveValue("upstream_error");
-  expect(screen.getByLabelText("Reason")).toHaveValue("rate_limited");
   expect(urls.some((u) => u.startsWith("/admin/requests?status=upstream_error"))).toBe(true);
-  expect(urls.some((u) => u.includes("/admin/refusals?status=rate_limited"))).toBe(true);
 
   await userEvent.click(screen.getByLabelText("Only failovers"));
   await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("failovers_gt0=true"));
@@ -239,4 +235,8 @@ it("reads its filters from the URL and writes changes back, keeping them across 
   await userEvent.keyboard("{Escape}");
   expect(screen.getByTestId("location").textContent).toMatch(/^\/admin\/requests\?.*failovers_gt0=true/);
   expect(screen.getByTestId("location").textContent).not.toMatch(/key/i);
+
+  await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getByTestId("location")).toHaveTextContent(/^\/admin\/requests$/);
+  expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
 });

@@ -15,6 +15,8 @@
   --color-field: #7d8995;
   --color-accent: #2b4acb;
   --color-accent-strong: #2340b3;
+  --color-chart: #2b4acb;
+  --color-chart-context: #8a96a1;
   --color-on-accent: #ffffff;
   --color-row-hover: #f6f8fa;
   --color-accent-soft: #ecf0fb;
@@ -37,6 +39,14 @@
   --text-md--line-height: 24px;
   --text-lg: 20px;
   --text-lg--line-height: 28px;
+  --text-lead: 18px;
+  --text-lead--line-height: 28px;
+  --text-xl: 24px;
+  --text-xl--line-height: 32px;
+  --text-xl--letter-spacing: -0.015em;
+  --text-display: clamp(2.25rem, 1.5rem + 3.2vw, 4rem);
+  --text-display--line-height: 1.04;
+  --text-display--letter-spacing: -0.035em;
   --text-fig: 28px;
   --text-fig--line-height: 32px;
   --text-fig--letter-spacing: -0.01em;
@@ -54,6 +64,8 @@
     --color-field: #6f7c88;
     --color-accent: #8ea4ff;
     --color-accent-strong: #a9baff;
+    --color-chart: #6f88f5;
+    --color-chart-context: #6f7c88;
     --color-on-accent: #0e1317;
     --color-row-hover: #1a2229;
     --color-accent-soft: #1d2747;
@@ -100,6 +112,13 @@
     background: var(--color-panel);
     padding: 0 8px;
   }
+  /* iOS zooms into a field with smaller text, and a finger needs more height. */
+  @media (width < 48rem) {
+    .input {
+      height: 40px;
+      font-size: 16px;
+    }
+  }
   .input:disabled {
     opacity: 0.4;
   }
@@ -131,5 +150,14 @@
   }
   .row-new {
     animation: row-new 1.5s ease-out 1;
+  }
+
+  @keyframes route-step {
+    from {
+      opacity: 0;
+    }
+  }
+  .route-step {
+    animation: route-step 200ms ease-out calc(var(--step) * 110ms) backwards;
   }
 }

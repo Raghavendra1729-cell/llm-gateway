@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { QueryView } from "../components/QueryView";
@@ -37,19 +37,20 @@ it("keeps the data and shows no banner when a refetch fails", async () => {
   expect(screen.getByText("cached value")).toBeInTheDocument();
 });
 
-it("dims the data once it is more than 15 s old during an error", async () => {
+it("says how old the data is once an error has lasted 15 s", async () => {
   probeCalls = 0;
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], shouldAdvanceTime: false });
   vi.setSystemTime(Date.parse("2026-12-14T10:00:00Z"));
   renderPage(<Probe />);
-  const value = await screen.findByText("cached value");
+  await screen.findByText("cached value");
   await userEvent.click(screen.getByRole("button", { name: "refetch" }), { delay: null });
   await screen.findByText("failed");
-  expect(value.parentElement).not.toHaveClass("opacity-70");
+  expect(screen.queryByText(/The gateway is not answering/)).not.toBeInTheDocument();
   await act(async () => {
     vi.advanceTimersByTime(16_000);
   });
-  await waitFor(() => expect(screen.getByText("cached value").parentElement).toHaveClass("opacity-70"));
+  expect(await screen.findByText(/The gateway is not answering\. This is what it said at/)).toBeInTheDocument();
+  expect(screen.getByText("cached value")).toBeInTheDocument();
 });
 
 it("shows exactly one alert when the first load fails", async () => {

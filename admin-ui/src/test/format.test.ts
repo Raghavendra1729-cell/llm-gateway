@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formatMs, formatNumber, formatTime, fullTime, relativeTime, shortId } from "../lib/format";
+import { formatAdded, formatMs, formatNumber, formatShare, formatTime, formatWait, fullTime, relativeTime, sentence, shortId } from "../lib/format";
 
 it("groups thousands", () => {
   expect(formatNumber(1234567)).toBe("1,234,567");
@@ -32,4 +32,21 @@ it("shows the time alone for today and adds the day otherwise", () => {
 
 it("names the time zone in the full time", () => {
   expect(fullTime("2026-12-15T09:05:07Z")).toMatch(/2026.*\d\d:\d\d:\d\d \S+/);
+});
+
+it("says under one for a rounded down 0, and does not round a small share to 0", () => {
+  expect(formatAdded(0)).toBe("< 1 ms");
+  expect(formatAdded(3)).toBe("3 ms");
+  expect(formatShare(0)).toBe("0%");
+  expect(formatShare(0.0004)).toBe("< 0.1%");
+  expect(formatShare(0.0123)).toBe("1.2%");
+});
+
+it.each([[42, "42 s"], [60, "1 min"], [95, "1 min 35 s"], [3600, "1 h"], [19_330, "5 h 22 min"]])("formats a wait of %i s", (seconds, text) => {
+  expect(formatWait(seconds)).toBe(text);
+});
+
+it("turns an API message into a sentence", () => {
+  expect(sentence("try again soon")).toBe("Try again soon.");
+  expect(sentence("Done.")).toBe("Done.");
 });

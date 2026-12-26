@@ -16,7 +16,7 @@ export function ProvidersPage() {
   }, [loaded, hash]);
   return (
     <>
-      <PageTitle>Providers</PageTitle>
+      <PageTitle note="Where requests can go. A disabled provider, or one with an open breaker, is skipped.">Providers</PageTitle>
       <QueryView query={providers} loading={<TableSkeleton rows={4} />}>
         {(list) =>
           list.length === 0 ? (

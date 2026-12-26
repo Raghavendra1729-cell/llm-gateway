@@ -19,13 +19,29 @@ export function formatCompact(value: number): string {
   return formatNumber(value);
 }
 
-export const formatPercent = (rate: number | null): string =>
-  rate === null ? "–" : `${(rate * 100).toLocaleString(LOCALE, { maximumFractionDigits: 1 })}%`;
+export const formatShare = (share: number): string =>
+  share > 0 && share < 0.001 ? "< 0.1%" : `${(share * 100).toLocaleString(LOCALE, { maximumFractionDigits: 1 })}%`;
 
 export function formatMs(value: number | null): string {
   if (value === null) return "–";
   if (value < 1000) return `${formatNumber(Math.round(value))} ms`;
   return `${(value / 1000).toLocaleString(LOCALE, { maximumFractionDigits: 2 })} s`;
+}
+
+/** gateway_ms is stored in whole milliseconds, so 0 means under one. */
+export const formatAdded = (value: number | null) => (value === 0 ? "< 1 ms" : formatMs(value));
+
+export function formatWait(seconds: number): string {
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return seconds % 60 === 0 ? `${minutes} min` : `${minutes} min ${seconds % 60} s`;
+  return minutes % 60 === 0 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+/** Messages of the API start small and have no full stop. */
+export function sentence(text: string): string {
+  const start = text.charAt(0).toUpperCase() + text.slice(1);
+  return /[.!?]$/.test(start) ? start : `${start}.`;
 }
 
 export function formatTime(at: string | number, now: number = Date.now()): string {

@@ -1,29 +1,18 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { copyLabel, useCopy } from "../hooks/useCopy";
 import { Button } from "./Button";
 
 type Props = { children: ReactNode; code?: string };
 
 export function EmptyState({ children, code }: Props) {
-  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
-
-  async function copyCode() {
-    try {
-      await navigator.clipboard.writeText(code ?? "");
-      setCopy("copied");
-    } catch {
-      setCopy("failed");
-    }
-  }
-
+  const { state, copy } = useCopy();
   return (
-    <div className="py-8 text-ink-2">
+    <div className="rounded-md border border-dashed border-rule-strong px-4 py-8 text-ink-2">
       <p>{children}</p>
       {code && (
-        <div className="mt-3 flex items-center gap-2 rounded-sm border border-rule bg-bg p-2">
-          <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-sm text-ink">{code}</pre>
-          <Button variant="quiet" onClick={() => void copyCode()}>
-            {copy === "copied" ? "Copied" : copy === "failed" ? "Copy failed" : "Copy"}
-          </Button>
+        <div className="mt-3 flex items-center gap-2 rounded-sm border border-rule bg-panel p-2">
+          <pre tabIndex={0} aria-label="Example request" className="min-w-0 flex-1 overflow-x-auto font-mono text-sm text-ink">{code}</pre>
+          <Button variant="quiet" onClick={() => copy(code)}>{copyLabel[state]}</Button>
         </div>
       )}
     </div>

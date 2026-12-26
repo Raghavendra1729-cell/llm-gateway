@@ -9,14 +9,14 @@ import { TableSkeleton } from "../components/TableSkeleton";
 import { PageTitle } from "../components/PageTitle";
 import { ProviderLanes } from "../components/ProviderLanes";
 import { RequestStatusChip } from "../components/RequestStatusChip";
-import { useKeys } from "../hooks/useKeys";
+import { useKeyName } from "../hooks/useKeys";
 import { useProviders } from "../hooks/useProviders";
 import { LATEST, useLatestRequests } from "../hooks/useLatestRequests";
 import { useNewIds } from "../hooks/useNewIds";
 import { useSummary } from "../hooks/useSummary";
 import { Time } from "../components/Time";
 import { curlExample } from "../lib/curlExample";
-import { formatMs, formatNumber, openRequestLabel, shortId } from "../lib/format";
+import { formatAdded, formatMs, formatNumber, openRequestLabel } from "../lib/format";
 import { refusalReason, totalRefused } from "../lib/refusals";
 
 const DASH = "–";
@@ -33,6 +33,9 @@ function TopReasons({ refused }: { refused: Partial<Record<string, number>> }) {
           {refusalReason(reason).label}: {formatNumber(count ?? 0)}
         </li>
       ))}
+      <li>
+        <Link to="/admin/refusals" className="text-accent underline underline-offset-2">See who was refused</Link>
+      </li>
     </ul>
   );
 }
@@ -41,11 +44,10 @@ export function OverviewPage() {
   const summary = useSummary();
   const providers = useProviders();
   const requests = useLatestRequests();
-  const keys = useKeys();
+  const keyName = useKeyName();
   const navigate = useNavigate();
 
   const failed = [summary, providers, requests].filter((q) => q.data === undefined && q.isError);
-  const keyNames = new Map(keys.data?.map((key) => [key.id, key.name]));
   const latest = requests.data?.data;
   const newIds = useNewIds(useMemo(() => latest?.map((r) => r.request_id) ?? [], [latest]));
   const s = summary.data;
@@ -54,17 +56,18 @@ export function OverviewPage() {
 
   const columns: Column<UsageRecord>[] = [
     { header: "Time", cell: (r) => <Time value={r.created_at} /> },
-    { header: "Key", cell: (r) => keyNames.get(r.key_id) ?? shortId(r.key_id) },
+    { header: "Key", cell: (r) => keyName(r.key_id) },
     { header: "Alias", cell: (r) => r.alias },
     { header: "Provider", cell: (r) => r.provider ?? DASH },
     { header: "Status", cell: (r) => <RequestStatusChip status={r.status} /> },
     { header: "Tokens in → out", align: "right", cell: (r) => `${formatNumber(r.prompt_tokens)} → ${formatNumber(r.completion_tokens)}` },
+    { header: "Gateway", align: "right", cell: (r) => formatAdded(r.gateway_ms) },
     { header: "Total", align: "right", cell: (r) => formatMs(r.total_ms) },
   ];
 
   return (
     <>
-      <PageTitle>Overview</PageTitle>
+      <PageTitle note="Real traffic of all keys, updated every 5 seconds.">Overview</PageTitle>
       {failed[0] && (
         <ErrorState
           error={failed[0].error!}

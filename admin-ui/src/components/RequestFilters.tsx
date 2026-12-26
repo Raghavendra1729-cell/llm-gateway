@@ -43,6 +43,7 @@ export function RequestFilters({ filters, onChange }: Props) {
         <input type="checkbox" checked={!!filters.failovers_gt0} onChange={(e) => set({ failovers_gt0: e.target.checked || undefined })} />
         Only failovers
       </label>
+      {Object.values(filters).some(Boolean) && <Button variant="quiet" onClick={() => onChange({})}>Clear filters</Button>}
       <form onSubmit={submit} className="flex w-full items-end gap-2 md:ml-auto md:w-auto">
         <label className="block min-w-0 flex-1">
           <span className="mb-1 block text-ink-2">X-Request-Id</span>

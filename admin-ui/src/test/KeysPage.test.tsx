@@ -22,37 +22,46 @@ const created = {
   tokens_used_today: null, key: "gw_abcd_FULLSECRETVALUE",
 };
 
-it("shows the new key once with a warning and removes it on dismiss", async () => {
+it("shows the new key once and asks before closing it without a copy", async () => {
   vi.stubGlobal("fetch", vi.fn().mockImplementation(async (_url: string, init?: RequestInit) =>
     init?.method === "POST" ? json(created, 201) : json([]),
   ));
-  // Chrome's scrollIntoView returns a promise; the notice must not hand it to React as an effect cleanup.
-  const scrollIntoView = vi.fn().mockReturnValue(Promise.resolve());
-  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
   renderPage(<KeysPage />);
   await userEvent.type(await screen.findByLabelText("Name"), "diablo");
-  await userEvent.click(screen.getByRole("button", { name: "New key" }));
+  await userEvent.click(screen.getByRole("button", { name: "Create key" }));
 
   expect(await screen.findByText("gw_abcd_FULLSECRETVALUE")).toBeInTheDocument();
   expect(screen.getByText(/You will not see this key again/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Copy key" })).toHaveFocus();
+  expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
 
-  await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await userEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.getByText("gw_abcd_FULLSECRETVALUE")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Close anyway" }));
   expect(screen.queryByText("gw_abcd_FULLSECRETVALUE")).not.toBeInTheDocument();
-  expect(scrollIntoView).toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: "New key" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Name")).toHaveFocus();
 });
 
-it("rejects a limit below 1 without calling the API", async () => {
+it("asks for a name next to the field", async () => {
   const fetchMock = vi.fn().mockResolvedValue(json([]));
   vi.stubGlobal("fetch", fetchMock);
   renderPage(<KeysPage />);
-  await userEvent.type(await screen.findByLabelText("Name"), "x");
-  const rpm = screen.getByLabelText("Requests per minute");
-  await userEvent.clear(rpm);
-  await userEvent.type(rpm, "0");
-  await userEvent.click(screen.getByRole("button", { name: "New key" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("at least 1");
+  await userEvent.click(await screen.findByRole("button", { name: "Create key" }));
+  const name = screen.getByLabelText("Name");
+  expect(name).toHaveAttribute("aria-invalid", "true");
+  expect(name).toHaveAccessibleDescription(/Give the key a name/);
   expect(fetchMock.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
+});
+
+it.each(["0", "1.5", "2147483648", ""])("does not accept %j as a limit", async (value) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json([])));
+  renderPage(<KeysPage />);
+  const rpm = await screen.findByLabelText("Requests per minute");
+  await userEvent.clear(rpm);
+  if (value) await userEvent.type(rpm, value);
+  expect(rpm).toHaveAttribute("aria-invalid", "true");
+  expect(rpm).toHaveAccessibleDescription(/at least 1/);
+  expect(screen.getByRole("button", { name: "Create key" })).toBeDisabled();
 });
 
 const existing = { ...created, key: undefined };
@@ -101,7 +110,7 @@ it("shows the limit hint on the edit row and keeps Save disabled", async () => {
 async function createKey(name: string) {
   const field = screen.getByLabelText("Name");
   await userEvent.type(field, name);
-  await userEvent.click(screen.getByRole("button", { name: "New key" }));
+  await userEvent.click(screen.getByRole("button", { name: "Create key" }));
 }
 
 it("resets the form and the copied state when a second key is created", async () => {
@@ -116,13 +125,14 @@ it("resets the form and the copied state when a second key is created", async ()
   await screen.findByLabelText("Name");
   await createKey("one");
   await screen.findByText("gw_secret_1");
-  expect(screen.getByLabelText("Name")).toHaveValue("");
   await user.click(screen.getByRole("button", { name: "Copy key" }));
-  expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: "Done" }));
+  expect(screen.getByLabelText("Name")).toHaveValue("");
 
   await createKey("two");
   await screen.findByText("gw_secret_2");
   expect(screen.getByRole("button", { name: "Copy key" })).toBeInTheDocument();
+  expect(screen.queryByText("gw_secret_1")).not.toBeInTheDocument();
 });
 
 it("tells the operator when the clipboard is not available", async () => {

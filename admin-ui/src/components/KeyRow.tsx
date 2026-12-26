@@ -2,11 +2,11 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent 
 import type { ApiKey } from "../api/types";
 import { usePatchKey } from "../hooks/useKeys";
 import { formatNumber } from "../lib/format";
-import { LIMIT_HINT, parseLimit } from "../lib/limits";
 import { BudgetBar } from "./BudgetBar";
 import { Button } from "./Button";
 import type { Column } from "./DataTable";
-import { NumberField } from "./NumberField";
+import { FormError } from "./FormError";
+import { LimitFields, LimitHint, limitsFrom } from "./LimitFields";
 import { ConfirmAction } from "./ConfirmAction";
 import { Chip } from "./StatusChip";
 import { Time } from "./Time";
@@ -43,7 +43,7 @@ function KeyActions({ apiKey, onEdit }: { apiKey: ApiKey; onEdit: () => void }) 
           </Button>
         )}
       </div>
-      {patch.error && <p role="alert" className="ml-auto mt-1 max-w-52 text-bad">{patch.error.message}</p>}
+      <FormError error={patch.error} className="ml-auto mt-1 max-w-52 whitespace-normal" />
     </>
   );
 }
@@ -84,28 +84,25 @@ export const keyColumns = (onEdit: (apiKey: ApiKey) => void): Column<ApiKey>[] =
   { header: "Actions", hideHeader: true, align: "right", cell: (apiKey) => <KeyActions apiKey={apiKey} onEdit={() => onEdit(apiKey)} /> },
 ];
 
+const asText = (value: number | null) => (value === null ? "" : String(value));
+
 export function EditKeyForm({ apiKey, onDone }: { apiKey: ApiKey; onDone: () => void }) {
   const patch = usePatchKey();
   const form = useRef<HTMLFormElement>(null);
   const hintId = useId();
-  const [rpm, setRpm] = useState(String(apiKey.rpm_limit));
-  const [tpm, setTpm] = useState(String(apiKey.tpm_limit));
-  const [daily, setDaily] = useState(String(apiKey.daily_tokens));
-  const [perUser, setPerUser] = useState(apiKey.user_rpm_limit === null ? "" : String(apiKey.user_rpm_limit));
-  const rpmLimit = parseLimit(rpm);
-  const tpmLimit = parseLimit(tpm);
-  const dailyTokens = parseLimit(daily);
-  const perUserLimit = perUser === "" ? null : parseLimit(perUser);
-  const perUserInvalid = perUser !== "" && perUserLimit === null;
-  const valid = rpmLimit !== null && tpmLimit !== null && dailyTokens !== null && !perUserInvalid;
+  const [texts, setTexts] = useState({
+    rpm: asText(apiKey.rpm_limit),
+    tpm: asText(apiKey.tpm_limit),
+    daily: asText(apiKey.daily_tokens),
+    perUser: asText(apiKey.user_rpm_limit),
+  });
+  const limits = limitsFrom(texts);
 
   useEffect(() => form.current?.querySelector("input")?.focus(), []);
 
   function save(event: FormEvent) {
     event.preventDefault();
-    if (rpmLimit === null || tpmLimit === null || dailyTokens === null || perUserInvalid) return;
-    const body = { rpm_limit: rpmLimit, tpm_limit: tpmLimit, daily_tokens: dailyTokens, user_rpm_limit: perUserLimit };
-    patch.mutate({ id: apiKey.id, body }, { onSuccess: onDone });
+    if (limits) patch.mutate({ id: apiKey.id, body: limits }, { onSuccess: onDone });
   }
 
   function cancelOnEscape(event: KeyboardEvent) {
@@ -113,19 +110,16 @@ export function EditKeyForm({ apiKey, onDone }: { apiKey: ApiKey; onDone: () => 
   }
 
   return (
-    <form ref={form} onSubmit={save} onKeyDown={cancelOnEscape}>
+    <form ref={form} aria-label={`Limits of ${apiKey.name}`} onSubmit={save} onKeyDown={cancelOnEscape}>
       <div className="flex flex-wrap items-end gap-3">
-        <NumberField label="Requests per minute" value={rpm} onChange={setRpm} invalid={rpmLimit === null} describedBy={hintId} />
-        <NumberField label="Tokens per minute" value={tpm} onChange={setTpm} invalid={tpmLimit === null} describedBy={hintId} />
-        <NumberField label="Tokens per day" value={daily} onChange={setDaily} invalid={dailyTokens === null} describedBy={hintId} />
-        <NumberField label="Per-user requests per minute" value={perUser} onChange={setPerUser} optional invalid={perUserInvalid} describedBy={hintId} />
+        <LimitFields texts={texts} onChange={setTexts} hintId={hintId} />
         <div className="flex gap-2">
-          <Button type="submit" disabled={!valid || patch.isPending}>Save</Button>
+          <Button type="submit" disabled={!limits || patch.isPending}>{patch.isPending ? "Saving" : "Save"}</Button>
           <Button variant="quiet" onClick={onDone}>Cancel</Button>
         </div>
       </div>
-      {!valid && <p id={hintId} className="mt-2 text-bad">{LIMIT_HINT}</p>}
-      {patch.error && <p role="alert" className="mt-2 text-bad">{patch.error.message}</p>}
+      {!limits && <LimitHint id={hintId} />}
+      <FormError error={patch.error} />
     </form>
   );
 }

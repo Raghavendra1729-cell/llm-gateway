@@ -6,6 +6,7 @@ import { eventTone, eventWords, type EventTone } from "../lib/providerEvents";
 import { providerStatus } from "../lib/providerStatus";
 import { Button } from "./Button";
 import { ConfirmAction } from "./ConfirmAction";
+import { FormError } from "./FormError";
 import { StatusChip } from "./StatusChip";
 import { Time } from "./Time";
 
@@ -79,7 +80,7 @@ export function ProviderDetail({ provider }: { provider: Provider }) {
           ))}
         </ul>
       )}
-      {toggle.error && <p role="alert" className="mt-2 text-sm text-bad">{toggle.error.message}</p>}
+      <FormError error={toggle.error} />
     </section>
   );
 }

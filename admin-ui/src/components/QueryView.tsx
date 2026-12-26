@@ -1,6 +1,7 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useNow } from "../hooks/useNow";
+import { formatTime } from "../lib/format";
 import { ErrorState } from "./ErrorState";
 import { TableSkeleton } from "./TableSkeleton";
 
@@ -8,10 +9,14 @@ const STALE_AFTER_MS = 15_000;
 
 type Props<T> = { query: UseQueryResult<T>; loading?: ReactNode; children: (data: T) => ReactNode };
 
-function Wrapper({ dimSince, children }: { dimSince: number | null; children: ReactNode }) {
+function StaleNote({ since }: { since: number }) {
   const now = useNow();
-  const stale = dimSince !== null && now - dimSince > STALE_AFTER_MS;
-  return <div className={stale ? "opacity-70" : undefined}>{children}</div>;
+  if (now - since <= STALE_AFTER_MS) return null;
+  return (
+    <p role="status" className="mb-3 rounded-sm border border-rule bg-warn-soft px-3 py-2 text-warn">
+      The gateway is not answering. This is what it said at {formatTime(since)}.
+    </p>
+  );
 }
 
 export function QueryView<T>({ query, loading, children }: Props<T>) {
@@ -22,5 +27,10 @@ export function QueryView<T>({ query, loading, children }: Props<T>) {
       (loading ?? <TableSkeleton />)
     );
   }
-  return <Wrapper dimSince={query.isError ? query.dataUpdatedAt : null}>{children(query.data)}</Wrapper>;
+  return (
+    <>
+      {query.isError && <StaleNote since={query.dataUpdatedAt} />}
+      {children(query.data)}
+    </>
+  );
 }

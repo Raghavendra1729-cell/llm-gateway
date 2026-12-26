@@ -15,7 +15,7 @@ export function Button({ variant = "primary", className = "", ...props }: Props)
   return (
     <button
       type="button"
-      className={`inline-flex h-8 items-center justify-center whitespace-nowrap rounded-sm font-medium disabled:opacity-40 ${variants[variant]} ${className}`}
+      className={`inline-flex h-8 max-md:h-10 items-center justify-center whitespace-nowrap rounded-sm font-medium disabled:opacity-40 ${variants[variant]} ${className}`}
       {...props}
     />
   );

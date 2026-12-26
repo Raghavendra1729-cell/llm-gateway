@@ -24,9 +24,10 @@ export function KeysPage() {
   const [params, setParams] = useSearchParams();
   const search = params.get("q") ?? "";
   const [created, setCreated] = useState<CreatedKey | null>(null);
+  const [newId, setNewId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const sorted = useMemo(() => [...(keys.data ?? [])].sort(newestFirst), [keys.data]);
-  const highlighted = useMemo(() => new Set<string | number>(created ? [created.id] : []), [created]);
+  const highlighted = useMemo(() => new Set<string | number>(newId ? [newId] : []), [newId]);
 
   const setSearch = (value: string) => setParams(value ? { q: value } : {}, { replace: true });
   const closeEditor = (id: string) => {
@@ -35,15 +36,19 @@ export function KeysPage() {
   };
   const onCreated = (key: CreatedKey) => {
     setCreated(key);
+    setNewId(key.id);
     if (search) setSearch("");
   };
   const columns = keyColumns((apiKey) => setEditingId(apiKey.id));
 
   return (
     <>
-      <PageTitle>Keys</PageTitle>
-      {created && <CreatedKeyNotice key={created.id} created={created} onDismiss={() => setCreated(null)} />}
-      <NewKeyForm onCreated={onCreated} />
+      <PageTitle note="One key per app, each with its own limits. Only a hash of the key is stored.">Keys</PageTitle>
+      {created ? (
+        <CreatedKeyNotice created={created} onDismiss={() => setCreated(null)} />
+      ) : (
+        <NewKeyForm onCreated={onCreated} focusName={newId !== null} />
+      )}
       <QueryView query={keys} loading={<TableSkeleton />}>
         {() => {
           if (sorted.length === 0) return <EmptyState>No keys yet. Create one above.</EmptyState>;
