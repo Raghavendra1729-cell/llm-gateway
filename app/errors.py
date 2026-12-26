@@ -33,6 +33,8 @@ def install_error_handlers(app: FastAPI) -> None:
         errors = exc.errors()
         if not errors:
             return error_response(400, "invalid_request", "invalid request")
+        if errors[0]["type"] == "json_invalid":
+            return error_response(400, "invalid_request", "the body is not valid JSON")
         where = ".".join(str(p) for p in errors[0]["loc"])
         message = f"{where}: {errors[0]['msg']}" if where else errors[0]["msg"]
         return error_response(400, "invalid_request", message)

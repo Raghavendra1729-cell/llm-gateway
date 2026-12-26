@@ -115,3 +115,11 @@ async def test_usage_row_written_for_success(gateway):
     assert rows[0]["provider"] == "mock"
     assert rows[0]["tokens_estimated"] is False
     assert str(rows[0]["key_id"]) == created["id"]
+
+
+async def test_a_body_that_is_not_json_says_so(gateway):
+    key = (await create_key(gateway))["key"]
+    headers = auth(key) | {"Content-Type": "application/json"}
+    async with httpx.AsyncClient() as client:
+        r = await client.post(f"{gateway.url}/v1/chat/completions", content="{bad", headers=headers)
+    assert (r.status_code, r.json()["error"]["message"]) == (400, "the body is not valid JSON")
