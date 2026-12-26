@@ -6,11 +6,13 @@ import secrets
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 import httpx
 from redis.asyncio import Redis
 
 from app.errors import GatewayError
+from app.services.ttl_cache import TTLCache
 
 RUNS_PER_DAY = 50
 REQUESTS_PER_RUN = 45
@@ -29,6 +31,8 @@ MAX_RUNS = 100
 LIVE_GRACE_S = 4
 
 APPS = ["support-bot", "search", "summarizer", "chat-app"]
+VISITOR = "visitor"
+LABELS = [*APPS, VISITOR]
 ALIAS_FOR = {
     "support-bot": "demo-chat",
     "chat-app": "demo-chat",
@@ -71,6 +75,17 @@ PROMPTS = {
 }
 
 log = logging.getLogger(__name__)
+
+# The single requests a visitor can send, by the model each one asks for.
+Case = Literal["answer", "failover", "unknown_model", "wrong_key"]
+MODEL_FOR: dict[Case, str] = {
+    "answer": "demo-fast",
+    "failover": "demo-failover",
+    "unknown_model": "gpt-4o",
+    "wrong_key": "demo-fast",
+}
+WRONG_KEY = "gw_" + "x" * 32
+SHOWN_HEADERS = ("x-gateway-", "x-ratelimit-", "x-request-id", "retry-after")
 
 
 def seconds_until_midnight() -> int:
@@ -183,17 +198,55 @@ def request_body(app: str, user: str) -> dict:
     }
 
 
+def forget_numbers(cache: TTLCache) -> None:
+    """Cached numbers would hide the rows that are about to arrive."""
+    for name in [k for k in cache.entries if not k.startswith("demo_")]:
+        del cache.entries[name]
+
+
 def start(state, base_url: str, key: str, run_id: str, background: set[asyncio.Task]) -> dict:
     """Starts a run as a background task and returns at once."""
     prune()
     progress = RUNS[run_id] = Progress(run_id)
-    # Stale cached numbers would hide the first rows of this run.
-    for name in [k for k in state.public_cache.entries if not k.startswith("demo_")]:
-        del state.public_cache.entries[name]
+    forget_numbers(state.public_cache)
     task = asyncio.create_task(run(state.http, base_url, key, progress))
     background.add(task)
     task.add_done_callback(background.discard)
     return {"run_id": run_id, "total": progress.total, "expires_in_s": EXPIRES_IN_S}
+
+
+async def send(
+    client: httpx.AsyncClient, base_url: str, key: str, body: dict, request_id: str
+) -> httpx.Response:
+    return await client.post(
+        f"{base_url}/v1/chat/completions",
+        json=body,
+        headers={"Authorization": f"Bearer {key}", "X-Request-Id": request_id},
+        timeout=CALL_TIMEOUT_S,
+    )
+
+
+async def try_case(client: httpx.AsyncClient, base_url: str, key: str, case: Case) -> dict:
+    body = {
+        "model": MODEL_FOR[case],
+        "messages": [{"role": "user", "content": "Say hello."}],
+        "max_tokens": 11,
+    }
+    sent_key = WRONG_KEY if case == "wrong_key" else key
+    began = time.monotonic()
+    try:
+        r = await send(client, base_url, sent_key, body, f"demo-{new_run_id()}-0-{VISITOR}")
+        answer = r.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise GatewayError(502, "demo_unavailable", "the request got no answer") from exc
+    shown = {k: v for k, v in r.headers.items() if k.startswith(SHOWN_HEADERS)}
+    return {
+        "request": body,
+        "status": r.status_code,
+        "took_ms": int((time.monotonic() - began) * 1000),
+        "headers": shown,
+        "body": answer,
+    }
 
 
 async def run(client: httpx.AsyncClient, base_url: str, key: str, progress: Progress) -> None:
@@ -204,15 +257,8 @@ async def run(client: httpx.AsyncClient, base_url: str, key: str, progress: Prog
         await asyncio.sleep(max(0.0, offset - (time.monotonic() - started_at)))
         async with gate:
             try:
-                r = await client.post(
-                    f"{base_url}/v1/chat/completions",
-                    json=request_body(app, user),
-                    headers={
-                        "Authorization": f"Bearer {key}",
-                        "X-Request-Id": f"demo-{progress.run_id}-{n}-{app}",
-                    },
-                    timeout=CALL_TIMEOUT_S,
-                )
+                request_id = f"demo-{progress.run_id}-{n}-{app}"
+                r = await send(client, base_url, key, request_body(app, user), request_id)
                 code = r.status_code
                 failovers = int(r.headers.get("x-gateway-failovers", "0") or 0)
             except (httpx.HTTPError, ValueError):

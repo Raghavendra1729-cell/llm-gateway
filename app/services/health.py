@@ -70,6 +70,8 @@ async def check_provider(client: httpx.AsyncClient, status, target: Target) -> N
     began = time.monotonic()
     try:
         ok = await provider.ping(client, target)
+    except httpx.PoolTimeout:
+        return  # our own pool is full, which says nothing about the provider
     except httpx.HTTPError:
         ok = False
     latency = int((time.monotonic() - began) * 1000) if ok else None

@@ -372,3 +372,43 @@ async def test_an_error_event_in_the_middle_of_a_stream_is_a_failed_stream(
     assert not any("secret detail" in line for line in lines)
     assert {row["status"] for row in await usage_rows(5)} == {"stream_error"}
     assert await breaker_of(gw, "mock") == breaker
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        {"choices": [{"delta": {"content": "lo"}}]},
+        {"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 1}},
+    ],
+    ids=["text", "usage"],
+)
+async def test_an_error_sent_together_with_text_or_usage_fails_the_stream(
+    make_gateway, start_upstream, beside
+):
+    error = {"error": {"message": "secret detail", "type": "server_error"}} | beside
+    app = error_after_text_app(f"data: {json.dumps(error)}\n\n".encode())
+    gw = make_gateway(start_upstream(app))
+    key = (await create_key(gw))["key"]
+    _, lines = await stream_lines(gw, key, max_tokens=2)
+    assert not any("secret detail" in line for line in lines)
+    assert json.loads(lines[-2][6:])["error"]["code"] == "upstream_error"
+    assert (await usage_rows(1))[0]["status"] == "stream_error"
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_a_burst_that_fills_our_own_pool_is_a_retryable_503_and_not_a_provider_failure(
+    mock, make_gateway, monkeypatch, stream
+):
+    monkeypatch.setattr(provider, "MAX_CONNECTIONS", 2)
+    monkeypatch.setattr(provider, "POOL_WAIT_S", 0.2)
+    mock.set_behaviour(latency_ms=1000)
+    gw = make_gateway(mock.url)
+    key = (await create_key(gw))["key"]
+    body = chat_body(stream=stream)
+    answers = await asyncio.gather(*(post(gw, key, body) for _ in range(12)))
+    assert sorted(r.status_code for r in answers) == [200] * 2 + [503] * 10
+    refused = next(r for r in answers if r.status_code == 503)
+    assert refused.json()["error"]["code"] == "no_provider_available"
+    assert "connection" in refused.json()["error"]["message"]
+    assert int(refused.headers["retry-after"]) >= 1
+    assert await breaker_of(gw, "mock") == "closed"

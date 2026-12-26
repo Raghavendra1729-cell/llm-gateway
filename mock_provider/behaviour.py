@@ -1,6 +1,7 @@
 import os
 from collections import deque
 from dataclasses import asdict, dataclass, field
+from itertools import cycle, islice
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -27,6 +28,10 @@ class Behaviour(BaseModel):
     fail_after_tokens: int | None = Field(None, ge=0)
     include_usage: bool = True
     max_words: int = Field(64, ge=0)
+    # Words to answer with, repeated as often as needed. Empty: tok0 tok1 tok2.
+    text: str = ""
+    # Asking for one of these models always gets error_status.
+    broken_models: list[str] = []
 
     @classmethod
     def from_env(cls) -> "Behaviour":
@@ -81,5 +86,7 @@ def count_prompt_tokens(messages: list[dict]) -> int:
     return total
 
 
-def answer_words(count: int) -> list[str]:
+def answer_words(count: int, text: str = "") -> list[str]:
+    if text:
+        return list(islice(cycle(text.split()), count))
     return [f"tok{i}" for i in range(count)]

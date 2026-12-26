@@ -108,13 +108,15 @@ def create_mock_app(behaviour: Behaviour | None = None) -> FastAPI:
             if delay and not await wait_unless_disconnected(request, delay):
                 stats.cancelled += 1
                 return JSONResponse(error_body(499), status_code=499)
-            if random.random() < behaviour.error_rate:
+            broken = body.get("model") in behaviour.broken_models
+            if broken or random.random() < behaviour.error_rate:
                 status = behaviour.error_status
                 return JSONResponse(error_body(status), status_code=status, headers=echo)
 
             messages = body.get("messages", [])
             prompt_tokens = count_prompt_tokens(messages)
-            words = answer_words(min(body.get("max_tokens") or 16, behaviour.max_words))
+            count = min(body.get("max_tokens") or 16, behaviour.max_words)
+            words = answer_words(count, behaviour.text)
             request_id = f"mock-{uuid.uuid4().hex}"
             model = str(body.get("model") or "mock-1")
             stats.prompt_tokens_sent += prompt_tokens

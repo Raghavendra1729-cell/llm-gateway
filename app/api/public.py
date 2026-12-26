@@ -1,8 +1,8 @@
 """Open, read-only numbers for the public page: no auth, cached for a few seconds.
 
 The page is a working example. Every number comes from the key in DEMO_KEY, whose requests are
-served by a simulated provider, so real traffic is never shown here. POST /public/demo sends those
-requests; its rows expire after 30 minutes.
+served by a simulated provider, so real traffic is never shown here. POST /public/demo and
+POST /public/try send those requests; their rows expire after 30 minutes.
 """
 
 import logging
@@ -15,7 +15,7 @@ from app.api.deps import client_address
 from app.clients.db import DB_ERRORS
 from app.errors import GatewayError
 from app.repositories import public_stats
-from app.schemas.public import DemoBody
+from app.schemas.public import DemoBody, TryBody
 from app.services import demo
 
 # Seconds an answer is kept. The VM is small, so the page costs a query per endpoint per TTL.
@@ -27,6 +27,7 @@ LIVE_TTL_S = 2
 DEMO_KEY_TTL_S = 60
 DEMO_EXPIRY_MINUTES = 30
 DEMO_CLEANUP_EVERY_S = 60
+TRIES_PER_MINUTE = 10
 
 router = APIRouter(prefix="/public")
 log = logging.getLogger(__name__)
@@ -86,15 +87,13 @@ async def summary(request: Request) -> dict:
 
 
 @router.get("/timeseries")
-async def timeseries(request: Request, range: str = "24h") -> dict:
-    if range not in public_stats.RANGES:
-        raise GatewayError(422, "invalid_request", "range must be 24h or 7d")
+async def timeseries(request: Request) -> dict:
     db = request.app.state.db
     key_id = await demo_id(request)
     return await cached(
         request,
-        f"timeseries:{range}",
-        lambda: public_stats.timeseries(db, range, key_id),
+        "timeseries",
+        lambda: public_stats.timeseries(db, key_id),
         STATS_TTL_S,
     )
 
@@ -150,15 +149,40 @@ async def requests(
     return await query_public(load)
 
 
-@router.post("/demo")
-async def run_demo(request: Request, body: DemoBody | None = None) -> dict:
-    """Starts 45 simulated requests, spread over about 25 s; the run before this one is deleted."""
-    state = request.app.state
-    if not state.settings.demo_key:
+async def require_demo_key(request: Request) -> str:
+    if not request.app.state.settings.demo_key:
         raise GatewayError(503, "demo_disabled", "the demo is switched off")
     key_id = await demo_id(request)
     if key_id is None:
         raise GatewayError(503, "demo_disabled", "DEMO_KEY is not a key in this gateway")
+    return key_id
+
+
+@router.post("/try")
+async def try_one(request: Request, body: TryBody) -> dict:
+    """Sends one request through the gateway and returns exactly what a caller would get back."""
+    state = request.app.state
+    await require_demo_key(request)
+    address = f"demo:try:{client_address(request)}"
+    wait = await state.limiter.attempt(address, TRIES_PER_MINUTE, TRIES_PER_MINUTE)
+    if wait:
+        raise GatewayError(
+            429,
+            "demo_limited",
+            f"{TRIES_PER_MINUTE} single requests per minute, try again in {wait} s",
+            {"Retry-After": str(wait)},
+        )
+    base_url = state.settings.demo_base_url.rstrip("/")
+    answer = await demo.try_case(state.http, base_url, state.settings.demo_key, body.case)
+    demo.forget_numbers(state.public_cache)
+    return answer
+
+
+@router.post("/demo")
+async def run_demo(request: Request, body: DemoBody | None = None) -> dict:
+    """Starts 45 simulated requests, spread over about 25 s; the run before this one is deleted."""
+    state = request.app.state
+    key_id = await require_demo_key(request)
     await demo.take_run(state.redis, client_address(request))
     await expire_demo_rows(request, key_id)
     previous = body.previous_run_id if body else None

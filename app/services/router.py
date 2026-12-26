@@ -3,11 +3,13 @@ from app.errors import GatewayError
 from app.services.status import ProviderStatus
 
 
-def no_provider_available() -> GatewayError:
+def no_provider_available(
+    message: str = "no provider is available for this model",
+) -> GatewayError:
     return GatewayError(
         503,
         "no_provider_available",
-        "no provider is available for this model",
+        message,
         {"Retry-After": "5"},
     )
 

@@ -1,4 +1,8 @@
-from app.config import AliasTarget, ProviderConfig, ProvidersConfig
+import httpx
+
+from app.clients import provider
+from app.config import AliasTarget, ProviderConfig, ProvidersConfig, Target
+from app.services.health import FAILURES_TO_DOWN, check_provider
 from app.services.metrics import Metrics
 from app.services.status import ProviderStatus
 
@@ -100,3 +104,16 @@ def test_a_pinged_provider_waits_for_its_check():
     status.config.providers["p"].health_url = "http://p/health"
     status.succeeded("p", status.begin("p"))
     assert status.state("p") == "unknown" and status.snapshot("p")["health_check"] is True
+
+
+async def test_a_ping_that_got_no_connection_of_ours_says_nothing_about_the_provider(monkeypatch):
+    async def ping(client, target):
+        raise httpx.PoolTimeout("pool full")
+
+    monkeypatch.setattr(provider, "ping", ping)
+    status, events = setup()
+    target = Target("p", status.config.providers["p"], "")
+    for _ in range(FAILURES_TO_DOWN):
+        await check_provider(None, status, target)
+    assert status.state("p") == "unknown"
+    assert events == []

@@ -34,6 +34,7 @@ def kind_of(status: int | None) -> str:
 # What the breaker does for each kind of provider failure. failure_error below says what the
 # caller gets for the same kinds.
 BREAKER_ACTION = {
+    "pool_full": ProviderStatus.release,
     "busy": ProviderStatus.release,
     "credentials": ProviderStatus.rejected_credentials,
     "not_found": ProviderStatus.release,
@@ -50,12 +51,13 @@ class TargetFailed(Exception):
         status: int | None = None,
         retry_after: str | None = None,
         timeout: bool = False,
+        kind: str | None = None,
     ):
         super().__init__(reason)
         self.status = status
         self.retry_after = retry_after
         self.timeout = timeout
-        self.kind = kind_of(status)
+        self.kind = kind or kind_of(status)
 
 
 @dataclass
@@ -89,6 +91,9 @@ def check_status(target: Target, response: httpx.Response) -> None:
 
 
 def as_target_failure(exc: BaseException) -> BaseException:
+    if isinstance(exc, httpx.PoolTimeout):
+        # Our own limit on connections to this provider. The provider never saw the request.
+        return TargetFailed("no free connection", kind="pool_full")
     if isinstance(exc, TimeoutError | httpx.TimeoutException):
         return TargetFailed("timeout", timeout=True)
     if isinstance(exc, httpx.HTTPError):
@@ -97,6 +102,8 @@ def as_target_failure(exc: BaseException) -> BaseException:
 
 
 def failure_error(last: TargetFailed) -> GatewayError:
+    if last.kind == "pool_full":
+        return no_provider_available("every connection to the provider is in use, try again")
     if last.kind == "rejected":
         return GatewayError(last.status, "upstream_rejected", "the provider rejected the request")
     if last.kind == "busy":
@@ -167,14 +174,6 @@ PROVIDER_FAULTS = {
     "service_unavailable",
     "timeout",
 }
-
-
-def error_in_event(data: str) -> object:
-    try:
-        event = json.loads(data)
-    except ValueError:
-        return None
-    return event.get("error") if isinstance(event, dict) else None
 
 
 def check_error(error: object) -> None:
@@ -255,7 +254,7 @@ async def open_stream(
                     raise TargetFailed("empty stream") from None
             if first == "[DONE]":
                 raise TargetFailed("empty stream")
-            check_error(error_in_event(first))
+            check_error(sse.read_chunk(first)[2])
             return OpenStream(stack, events, first)
         except BaseException as exc:
             await stack.aclose()
@@ -294,13 +293,12 @@ async def relay_stream(
         async with opened.stack:
             data = opened.first
             while True:
-                piece, found = sse.read_chunk(data)
+                piece, found, error = sse.read_chunk(data)
+                check_error(error)
                 chars += piece
                 if piece and result.ttft_ms is None:
                     result.ttft_ms = result.elapsed_ms()
                 usage = found or usage
-                if not piece and not found:
-                    check_error(error_in_event(data))
                 yield sse.event_bytes(data)
                 if data == "[DONE]":
                     status = "ok"

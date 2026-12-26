@@ -29,5 +29,12 @@ class LoopbackOnly:
 
 
 def sim_app() -> ASGIApp:
-    behaviour = Behaviour(latency_ms=150, latency_max_ms=900, error_rate=0.08, error_status=503)
+    behaviour = Behaviour(
+        latency_ms=150,
+        latency_max_ms=900,
+        error_rate=0.08,
+        error_status=503,
+        text="Hello from the simulated provider. A real model would answer here.",
+        broken_models=["sim-broken"],
+    )
     return LoopbackOnly(create_mock_app(behaviour))

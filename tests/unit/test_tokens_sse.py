@@ -50,9 +50,9 @@ async def test_sse_keeps_unterminated_last_event():
 
 def test_read_chunk_content_and_usage():
     chunk = '{"choices": [{"delta": {"content": "hello"}}]}'
-    assert sse.read_chunk(chunk) == (5, None)
+    assert sse.read_chunk(chunk) == (5, None, None)
     final = '{"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 4}}'
-    assert sse.read_chunk(final) == (0, (3, 4))
+    assert sse.read_chunk(final) == (0, (3, 4), None)
 
 
 @pytest.mark.parametrize(
@@ -64,25 +64,25 @@ def test_read_chunk_content_and_usage():
     ],
 )
 def test_read_chunk_counts_tool_calls_and_reasoning_as_output(delta, chars):
-    assert sse.read_chunk(json.dumps({"choices": [{"delta": delta}]})) == (chars, None)
+    assert sse.read_chunk(json.dumps({"choices": [{"delta": delta}]})) == (chars, None, None)
 
 
 def test_read_chunk_role_only_chunk_has_no_output():
     chunk = json.dumps({"choices": [{"delta": {"role": "assistant", "content": ""}}]})
-    assert sse.read_chunk(chunk) == (0, None)
+    assert sse.read_chunk(chunk) == (0, None, None)
 
 
 def test_read_chunk_ignores_garbage():
-    assert sse.read_chunk("[DONE]") == (0, None)
-    assert sse.read_chunk("[1, 2]") == (0, None)
-    assert sse.read_chunk('{"usage": {"prompt_tokens": "x"}}') == (0, None)
+    assert sse.read_chunk("[DONE]") == (0, None, None)
+    assert sse.read_chunk("[1, 2]") == (0, None, None)
+    assert sse.read_chunk('{"usage": {"prompt_tokens": "x"}}') == (0, None, None)
 
 
 @pytest.mark.parametrize(
     "choices", [[None], [3, "x"], [{"delta": None}], [{"delta": "x"}], {"delta": {}}, 7]
 )
 def test_read_chunk_survives_choices_that_are_not_what_they_should_be(choices):
-    assert sse.read_chunk(json.dumps({"choices": choices})) == (0, None)
+    assert sse.read_chunk(json.dumps({"choices": choices})) == (0, None, None)
 
 
 def test_answer_without_usage_is_charged_for_tool_calls_and_reasoning():

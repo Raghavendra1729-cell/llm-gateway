@@ -14,7 +14,7 @@ import asyncpg
 
 from app.repositories import refusals
 from app.services.auth import hash_key
-from app.services.demo import APPS
+from app.services.demo import LABELS
 
 WINDOW_HOURS = 24
 EVENT_LIMIT = 30
@@ -29,14 +29,12 @@ DEMO_APP = re.compile(r"demo-[0-9a-f]{16}-\d+-([a-z-]+)")
 def app_label(client_request_id: str | None) -> str | None:
     """The app named in a demo request id, only if it is one of the known labels."""
     found = DEMO_APP.fullmatch(client_request_id or "")
-    return found.group(1) if found and found.group(1) in APPS else None
+    return found.group(1) if found and found.group(1) in LABELS else None
 
 
-# range -> (date_trunc unit, bucket width, how many buckets)
-RANGES = {
-    "24h": ("hour", "1 hour", 24),
-    "7d": ("day", "1 day", 7),
-}
+# The chart covers the newest run: 24 slots of 5 seconds, a run takes about 25 seconds.
+BUCKET_S = 5
+BUCKETS = 24
 
 
 def only(column: str, param: str) -> str:
@@ -148,53 +146,38 @@ async def summary(pool: asyncpg.Pool, demo_id: str | None) -> dict:
     }
 
 
-async def timeseries(pool: asyncpg.Pool, range_: str, demo_id: str | None) -> dict:
-    unit, width, count = RANGES[range_]
-    # unit, width and count come from RANGES above, never from the request.
+async def timeseries(pool: asyncpg.Pool, demo_id: str | None) -> dict:
+    """The last two minutes while requests arrive. It stops 30 seconds after the newest request, so
+    a finished run stays on the chart until its rows expire."""
     rows = await pool.fetch(
         f"""
-        with buckets as (
-            select generate_series(
-                date_trunc('{unit}', now(), 'UTC') - interval '{width}' * {count - 1},
-                date_trunc('{unit}', now(), 'UTC'),
-                interval '{width}'
-            ) as t
+        with newest as (
+            select least(now(), max(created_at) + interval '30 seconds') as at
+            from usage_records where {only("key_id", "$1")}
+        ),
+        slots as (
+            select date_bin($2, coalesce(at, now()), 'epoch') - $2 * back as t
+            from newest, generate_series(0, $3 - 1) as back
         ),
         used as (
-            select date_trunc('{unit}', created_at, 'UTC') as t,
+            select date_bin($2, created_at, 'epoch') as t,
                    count(*) as requests,
                    count(*) filter (where status <> 'ok') as errors,
-                   sum(prompt_tokens)::bigint as prompt_tokens,
-                   sum(completion_tokens)::bigint as completion_tokens,
                    percentile_disc(0.5) within group (order by total_ms) as p50_ms,
                    percentile_disc(0.95) within group (order by total_ms) as p95_ms
             from usage_records
-            where created_at >= (select min(t) from buckets) and {only("key_id", "$1")}
-            group by 1
-        ),
-        refused as (
-            select date_trunc('{unit}', minute, 'UTC') as t, sum(count)::bigint as refused
-            from refused_requests
-            where minute >= (select min(t) from buckets) and {only("key_id", "$1")}
+            where created_at >= (select min(t) from slots) and {only("key_id", "$1")}
             group by 1
         )
-        select b.t, coalesce(u.requests, 0) as requests, coalesce(u.errors, 0) as errors,
-               coalesce(u.prompt_tokens, 0) + coalesce(u.completion_tokens, 0) as tokens,
-               coalesce(u.prompt_tokens, 0) as prompt_tokens,
-               coalesce(u.completion_tokens, 0) as completion_tokens,
-               u.p50_ms, u.p95_ms, coalesce(r.refused, 0) as refused
-        from buckets b
-        left join used u on u.t = b.t
-        left join refused r on r.t = b.t
-        order by b.t
+        select t, coalesce(requests, 0) as requests, coalesce(errors, 0) as errors, p50_ms, p95_ms
+        from slots left join used using (t)
+        order by t
         """,
         demo_id,
+        timedelta(seconds=BUCKET_S),
+        BUCKETS,
     )
-    return {
-        "range": range_,
-        "bucket": unit,
-        "points": [dict(row) for row in rows],
-    }
+    return {"bucket_s": BUCKET_S, "points": [dict(row) for row in rows]}
 
 
 async def provider_activity(pool: asyncpg.Pool, demo_id: str | None) -> dict:

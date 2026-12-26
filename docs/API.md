@@ -59,7 +59,7 @@ When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 20
 | 429 | `user_rate_limit_exceeded` | this `user`'s requests per minute inside the key; `Retry-After` |
 | 429 | `budget_exceeded` | the key's daily budget; `Retry-After` is seconds to UTC midnight |
 | 500 / 502 | `internal_error` / `upstream_error` | a bug / every provider tried failed |
-| 503 | `no_provider_available` | none usable for the alias (down, disabled, breaker open, unconfigured); `Retry-After`; costs no quota |
+| 503 | `no_provider_available` | none usable for the alias (down, disabled, breaker open, unconfigured; costs no quota), or all 500 connections to the last provider tried are in use; `Retry-After` |
 | 503 | `usage_backlog_full` | unwritten usage rows plus requests in flight reached `USAGE_BUFFER_MAX` |
 | 503 | `budget_unavailable`, `limiter_unavailable` | Redis lost the budget and Postgres cannot rebuild it / Redis did not answer in time (`Retry-After`) |
 | 503 | `cache_unavailable` | changing a key: saved in Postgres, but the cached copy in Redis could not be dropped or marked revoked; retry |

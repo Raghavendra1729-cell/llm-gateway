@@ -1,6 +1,8 @@
 import asyncio
 import json
 import re
+from datetime import datetime, timedelta
+from itertools import pairwise
 
 import asyncpg
 import httpx
@@ -109,20 +111,23 @@ async def test_empty_summary_has_nulls_not_errors(gateway):
     assert body["all_time"]["first_request_at"] is None
 
 
-async def test_timeseries_has_every_bucket(seeded):
+async def test_timeseries_has_every_slot_while_requests_arrive(seeded):
     gw, _, _ = seeded
-    day = (await get(gw, "/public/timeseries")).json()
-    assert (day["range"], day["bucket"], len(day["points"])) == ("24h", "hour", 24)
-    last = day["points"][-1]
-    assert (last["requests"], last["errors"], last["tokens"], last["refused"]) == (2, 1, 35, 3)
-    assert day["points"][0]["requests"] == 0
-    assert day["points"][0]["p50_ms"] is None
-    times = [p["t"] for p in day["points"]]
-    assert times == sorted(times)
-    week = (await get(gw, "/public/timeseries", range="7d")).json()
-    assert (week["bucket"], len(week["points"])) == ("day", 7)
-    assert week["points"][-1]["requests"] == 2
-    assert (await get(gw, "/public/timeseries", range="30d")).status_code == 422
+    body = (await get(gw, "/public/timeseries")).json()
+    points = body["points"]
+    assert (body["bucket_s"], len(points)) == (5, 24)
+    assert sum(p["requests"] for p in points[-2:]) == 2
+    assert sum(p["errors"] for p in points[-2:]) == 1
+    assert points[0] == {**points[0], "requests": 0, "errors": 0, "p50_ms": None, "p95_ms": None}
+    times = [datetime.fromisoformat(p["t"]) for p in points]
+    assert {b - a for a, b in pairwise(times)} == {timedelta(seconds=5)}
+
+
+async def test_timeseries_keeps_showing_a_run_that_ended_minutes_ago(seeded):
+    gw, _, _ = seeded
+    await sql("update usage_records set created_at = created_at - interval '10 minutes'")
+    points = (await get(gw, "/public/timeseries")).json()["points"]
+    assert sum(p["requests"] for p in points) == 2
 
 
 async def test_providers_and_events_are_only_the_simulated_ones(seeded):
@@ -265,8 +270,6 @@ async def test_summary_lists_tokens_by_model(seeded):
     gw, _, _ = seeded
     models = (await get(gw, "/public/summary")).json()["window"]["tokens_by_model"]
     assert models == [{"model": "mock-1", "prompt_tokens": 15, "completion_tokens": 20}]
-    point = (await get(gw, "/public/timeseries")).json()["points"][-1]
-    assert (point["prompt_tokens"], point["completion_tokens"]) == (15, 20)
 
 
 async def wait_finished(gw, run_id: str) -> dict:
@@ -373,3 +376,63 @@ async def test_paged_requests_do_not_grow_the_public_cache(seeded):
 
 async def test_requests_cursor_past_bigint_is_rejected(gateway):
     assert (await get(gateway, "/public/requests", cursor=2**63)).status_code == 400
+
+
+@pytest.fixture
+async def with_sims(mock, make_gateway, tmp_path):
+    """sim-a cannot serve sim-broken, sim-b can serve everything, and the demo key is set."""
+    providers = tmp_path / "try.yaml"
+    sims = "".join(f"  {name}:\n    base_url: {mock.url}/v1\n" for name in ("sim-a", "sim-b"))
+    providers.write_text(
+        f"providers:\n{sims}aliases:\n"
+        "  demo-fast: [{provider: sim-a, model: sim-small}]\n"
+        "  demo-failover: [{provider: sim-a, model: sim-broken}, {provider: sim-b, model: s}]\n"
+    )
+    mock.set_behaviour(broken_models=["sim-broken"])
+    gw = make_gateway(mock.url, providers_file=str(providers))
+    gw.settings.demo_key = (await create_key(gw, name="demo"))["key"]
+    gw.settings.demo_base_url = gw.url
+    return gw
+
+
+async def try_case(gw, case: str) -> httpx.Response:
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        return await client.post(f"{gw.url}/public/try", json={"case": case})
+
+
+@pytest.mark.parametrize(
+    ("case", "status", "code"),
+    [
+        ("answer", 200, None),
+        ("unknown_model", 400, "invalid_request"),
+        ("wrong_key", 401, "invalid_api_key"),
+    ],
+)
+async def test_try_returns_what_a_caller_would_get(with_sims, case, status, code):
+    r = await try_case(with_sims, case)
+    assert r.status_code == 200
+    shown = r.json()
+    assert shown["status"] == status
+    assert shown["body"].get("error", {}).get("code") == code
+    assert with_sims.settings.demo_key not in r.text
+
+
+async def test_try_failover_is_answered_by_the_second_provider(with_sims):
+    shown = (await try_case(with_sims, "failover")).json()
+    assert shown["status"] == 200
+    assert shown["headers"]["x-gateway-provider"] == "sim-b"
+    assert shown["headers"]["x-gateway-failovers"] == "1"
+    await usage_rows(1)
+    row = (await get(with_sims, "/public/requests")).json()["data"][0]
+    assert (row["app"], row["failovers"]) == ("visitor", 1)
+
+
+async def test_try_is_limited_per_address_and_refuses_unknown_cases(with_sims):
+    assert (await try_case(with_sims, "drop table")).status_code == 400
+    codes = [(await try_case(with_sims, "wrong_key")).status_code for _ in range(11)]
+    assert codes == [200] * 10 + [429]
+
+
+async def test_try_is_off_without_a_demo_key(gateway):
+    r = await try_case(gateway, "answer")
+    assert (r.status_code, r.json()["error"]["code"]) == (503, "demo_disabled")

@@ -22,13 +22,13 @@ def event_bytes(data: str) -> bytes:
     return f"{lines}\n".encode()
 
 
-def read_chunk(data: str) -> tuple[int, tuple[int, int] | None]:
-    """Output characters in a chunk (content, reasoning and tool calls) and the
-    (prompt, completion) usage if it carries one."""
+def read_chunk(data: str) -> tuple[int, tuple[int, int] | None, object]:
+    """Output characters in a chunk (content, reasoning and tool calls), the
+    (prompt, completion) usage and the error, if it carries them."""
     try:
         obj = json.loads(data)
     except ValueError:
-        return 0, None
+        return 0, None, None
     if not isinstance(obj, dict):
-        return 0, None
-    return output_chars(obj, "delta"), usage_numbers(obj.get("usage"))
+        return 0, None, None
+    return output_chars(obj, "delta"), usage_numbers(obj.get("usage")), obj.get("error")
