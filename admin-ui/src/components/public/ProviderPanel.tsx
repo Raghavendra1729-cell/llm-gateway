@@ -1,10 +1,12 @@
 import type { PublicEvent, PublicProvider, PublicProviders } from "../../api/public";
 import { useNow } from "../../hooks/useNow";
-import { formatMs, formatNumber, readable, relativeTime } from "../../lib/format";
+import { formatMs, formatNumber, relativeTime } from "../../lib/format";
+import { eventWords } from "../../lib/providerEvents";
 import { providerStatus } from "../../lib/providerStatus";
 import { StatusChip } from "../StatusChip";
 import { Panel, Unavailable } from "./Panel";
 
+const SHOWN_EVENTS = 5;
 const breakerWords = { closed: "breaker closed", open: "breaker open", half_open: "breaker probing" } as const;
 
 function ProviderRow({ provider, max, now }: { provider: PublicProvider; max: number; now: number }) {
@@ -24,7 +26,7 @@ function ProviderRow({ provider, max, now }: { provider: PublicProvider; max: nu
         <p className="text-sm text-ink-2 md:text-right">
           {configured ? (
             <>
-              {formatNumber(provider.requests_24h)} requests, {formatNumber(provider.errors_24h)} errors, p50 {formatMs(provider.p50_ms_24h)}
+              {formatNumber(provider.requests_24h)} requests, {formatNumber(provider.errors_24h)} errors, median {formatMs(provider.p50_ms_24h)}
               {provider.last_latency_ms !== null && <>, ping {formatMs(provider.last_latency_ms)}</>}
             </>
           ) : (
@@ -33,20 +35,28 @@ function ProviderRow({ provider, max, now }: { provider: PublicProvider; max: nu
         </p>
       </div>
       <div aria-hidden className="mt-2 h-1 rounded-full bg-off-soft">
-        <div className="h-1 rounded-full bg-accent" style={{ width: `${max > 0 ? (provider.requests_24h / max) * 100 : 0}%` }} />
+        <div className="h-1 rounded-full bg-chart" style={{ width: `${max > 0 ? (provider.requests_24h / max) * 100 : 0}%` }} />
       </div>
     </li>
   );
 }
 
-function EventRow({ event, now }: { event: PublicEvent; now: number }) {
+function LastEvents({ events, now }: { events: PublicEvent[]; now: number }) {
+  if (events.length === 0) return null;
   return (
-    <li className="px-4 py-2 text-sm">
-      <p>
-        <span className="font-medium">{event.provider}</span> <span className="text-ink-2">{readable(event.event).toLowerCase()}</span>
-      </p>
-      <time dateTime={event.created_at} className="text-xs text-ink-3">{relativeTime(event.created_at, now)}</time>
-    </li>
+    <div className="border-t border-rule px-4 py-3">
+      <h4 className="text-sm font-medium">Last changes</h4>
+      <ul className="mt-1 space-y-1 text-sm">
+        {events.slice(0, SHOWN_EVENTS).map((event, index) => (
+          <li key={`${event.created_at}-${event.provider}-${index}`} className="flex flex-wrap justify-between gap-x-4">
+            <span>
+              {event.provider}: <span className="text-ink-2">{eventWords(event.event).toLowerCase()}</span>
+            </span>
+            <time dateTime={event.created_at} className="text-ink-3">{relativeTime(event.created_at, now)}</time>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -54,7 +64,7 @@ export function ProviderPanel({ data }: { data: PublicProviders | undefined }) {
   const now = useNow();
   const max = Math.max(0, ...(data?.providers.map((p) => p.requests_24h) ?? []));
   return (
-    <Panel title="Providers" note="If one fails, the request moves to the other.">
+    <Panel title="Providers" note="Five failures in 30 seconds open the circuit breaker, and the provider is skipped for a while.">
       {data === undefined ? (
         <Unavailable />
       ) : data.providers.length === 0 ? (
@@ -66,25 +76,7 @@ export function ProviderPanel({ data }: { data: PublicProviders | undefined }) {
           ))}
         </ul>
       )}
-    </Panel>
-  );
-}
-
-export function EventsPanel({ data }: { data: PublicProviders | undefined }) {
-  const now = useNow();
-  return (
-    <Panel title="Provider events" note="Newest first: going down, coming back, breaker opening.">
-      {data === undefined ? (
-        <Unavailable />
-      ) : data.events.length === 0 ? (
-        <Unavailable>No provider has gone down.</Unavailable>
-      ) : (
-        <ul className="max-h-80 divide-y divide-rule overflow-y-auto">
-          {data.events.map((event, index) => (
-            <EventRow key={`${event.created_at}-${event.provider}-${index}`} event={event} now={now} />
-          ))}
-        </ul>
-      )}
+      {data && <LastEvents events={data.events} now={now} />}
     </Panel>
   );
 }

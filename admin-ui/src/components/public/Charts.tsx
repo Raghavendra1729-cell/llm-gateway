@@ -1,9 +1,12 @@
 import { useState, type ReactNode } from "react";
 import type { TimePoint } from "../../api/public";
 import { formatCompact, formatMs, formatNumber } from "../../lib/format";
+import { DataTable, type Column } from "../DataTable";
 
 const HEIGHT = "h-40";
 const LOCALE = "en-GB";
+// About 2 pixels between the answered and the failed part of a bar.
+const STACK_GAP = 1.25;
 
 export function niceMax(value: number): number {
   if (value <= 0) return 1;
@@ -14,6 +17,14 @@ export function niceMax(value: number): number {
 
 const clock = (iso: string) =>
   new Date(iso).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+const tableColumns: Column<TimePoint>[] = [
+  { header: "From", cell: (p) => clock(p.t) },
+  { header: "Requests", align: "right", cell: (p) => formatNumber(p.requests) },
+  { header: "Failed", align: "right", cell: (p) => formatNumber(p.errors) },
+  { header: "Median", align: "right", cell: (p) => formatMs(p.p50_ms) },
+  { header: "95% under", align: "right", cell: (p) => formatMs(p.p95_ms) },
+];
 
 type FrameProps = {
   points: TimePoint[];
@@ -87,14 +98,17 @@ export function TrafficChart({ points }: ChartProps) {
       max={max}
       format={formatCompact}
       label={`Requests every 5 seconds: ${formatNumber(total)} in total, ${formatNumber(errors)} failed`}
-      plot={points.map((p, i) => (
-        <g key={p.t}>
-          <rect x={i + 0.12} y={100 - (p.requests / max) * 100} width={0.76} height={(p.requests / max) * 100} className="fill-accent" />
-          {p.errors > 0 && (
-            <rect x={i + 0.12} y={100 - (p.errors / max) * 100} width={0.76} height={Math.max(1.5, (p.errors / max) * 100)} className="fill-bad" />
-          )}
-        </g>
-      ))}
+      plot={points.map((p, i) => {
+        const failed = (p.errors / max) * 100;
+        const all = (p.requests / max) * 100;
+        const gap = p.errors > 0 ? STACK_GAP : 0;
+        return (
+          <g key={p.t}>
+            <rect x={i + 0.12} y={100 - all} width={0.76} height={Math.max(0, all - failed - gap)} className="fill-chart" />
+            <rect x={i + 0.12} y={100 - failed} width={0.76} height={failed} className="fill-bad" />
+          </g>
+        );
+      })}
       tip={(p) => (
         <p className="text-ink-2">
           {formatNumber(p.requests)} requests, {formatNumber(p.errors)} failed
@@ -130,19 +144,33 @@ export function LatencyChart({ points }: ChartProps) {
       points={points}
       max={max}
       format={formatMs}
-      label={"Latency every 5 seconds: p50 and p95 in milliseconds"}
+      label="Latency every 5 seconds: the median and the time 95% of the requests stayed under"
       plot={
         <>
-          <path d={segments(points, (p) => p.p95_ms, max)} className={`${line} stroke-warn`} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-          <path d={segments(points, (p) => p.p50_ms, max)} className={`${line} stroke-accent`} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+          <path d={segments(points, (p) => p.p95_ms, max)} className={`${line} stroke-chart-context`} strokeWidth={2} strokeDasharray="5 4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d={segments(points, (p) => p.p50_ms, max)} className={`${line} stroke-chart`} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
         </>
       }
       tip={(p) => (
         <p className="text-ink-2">
-          p50 {formatMs(p.p50_ms)}, p95 {formatMs(p.p95_ms)}
+          median {formatMs(p.p50_ms)}, 95% under {formatMs(p.p95_ms)}
         </p>
       )}
     />
+  );
+}
+
+/** The same numbers for a keyboard or a screen reader. Slots without requests are left out. */
+export function ChartTable({ points }: ChartProps) {
+  const used = points.filter((p) => p.requests > 0);
+  if (used.length === 0) return null;
+  return (
+    <details className="text-sm">
+      <summary className="w-fit cursor-pointer py-1 text-ink-2 hover:text-ink">Show both charts as a table</summary>
+      <div className="mt-2">
+        <DataTable columns={tableColumns} rows={used} rowKey={(p) => p.t} />
+      </div>
+    </details>
   );
 }
 

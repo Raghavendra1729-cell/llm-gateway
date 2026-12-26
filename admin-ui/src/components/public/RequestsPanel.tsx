@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { getPublicRequests, type PublicRequest } from "../../api/public";
 import { usePublicRequests } from "../../hooks/usePublic";
 import { useNewIds } from "../../hooks/useNewIds";
-import { formatMs, formatNumber } from "../../lib/format";
+import { formatAdded, formatMs, formatNumber } from "../../lib/format";
+import { providerMs } from "../../lib/timing";
 import { Button } from "../Button";
 import { DataTable, type Column } from "../DataTable";
 import { RequestStatusChip } from "../RequestStatusChip";
@@ -24,10 +25,12 @@ const columns: Column<PublicRequest>[] = [
     cell: (r) => `${r.tokens_estimated ? "~" : ""}${formatNumber(r.prompt_tokens)} → ${formatNumber(r.completion_tokens)}`,
   },
   { header: "Failovers", align: "right", hideOnPhone: true, cell: (r) => (r.failovers > 0 ? formatNumber(r.failovers) : DASH) },
+  { header: "Gateway", align: "right", hideOnPhone: true, cell: (r) => formatAdded(r.gateway_ms) },
+  { header: "Provider time", align: "right", hideOnPhone: true, cell: (r) => formatMs(providerMs(r)) },
   { header: "Total", align: "right", cell: (r) => formatMs(r.total_ms) },
 ];
 
-export function RequestsPanel({ fast = false }: { fast?: boolean }) {
+export function RequestsPanel({ fast }: { fast: boolean }) {
   const first = usePublicRequests(fast);
   const [older, setOlder] = useState<PublicRequest[]>([]);
   // undefined: nothing older fetched yet, so the first page decides. null: the server has no more.

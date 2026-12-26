@@ -71,13 +71,13 @@ function renderPublic() {
 it("shows the figures from the public endpoints without sending any admin header", async () => {
   const fetchMock = serve();
   renderPublic();
-  const totals = within(screen.getByRole("region", { name: "Totals" }));
-  expect(await totals.findByText("1,532")).toBeInTheDocument();
+  const totals = within(await screen.findByRole("region", { name: "Totals" }));
+  expect(totals.getByText("1,532")).toBeInTheDocument();
   expect(totals.getByText("1,500 answered, 32 failed")).toBeInTheDocument();
-  expect(totals.getByText("420 ms")).toBeInTheDocument();
-  expect(totals.getByText("4 ms")).toBeInTheDocument();
+  const timing = within(screen.getByRole("region", { name: "Where the time goes" }));
+  expect(timing.getByText("420 ms")).toBeInTheDocument();
+  expect(timing.getByText("4 ms")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Code on GitHub" })).toHaveAttribute("href", expect.stringContaining("llm-gateway"));
-  expect(await screen.findByText("Rate limited")).toBeInTheDocument();
   await screen.findByText("support-bot");
   expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(4);
   for (const [url, init] of fetchMock.mock.calls) {
@@ -103,7 +103,7 @@ it("links the login button to the admin area, and the admin area asks for the ke
 it("shows the request in the table and nothing that looks like a secret", async () => {
   serve();
   renderPublic();
-  const table = await screen.findByRole("table");
+  const table = within(await screen.findByRole("region", { name: "Recent requests" })).getByRole("table");
   expect(within(table).getByText("support-bot")).toBeInTheDocument();
   expect(within(table).getByText("12 → 34")).toBeInTheDocument();
   expect(within(table).queryByText(/gw_/)).not.toBeInTheDocument();
@@ -115,7 +115,7 @@ it("stays calm when the database is down", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ error: { message: "db down", type: "server", code: "db_unavailable" } }, 503)));
   renderPublic();
   expect(await screen.findByText(/The numbers cannot be read right now/)).toBeInTheDocument();
-  expect(screen.getByRole("heading", { level: 1, name: "LLM Gateway" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1, name: /Every AI call/ })).toBeInTheDocument();
 });
 
 it("runs example traffic, shows its progress, stores the run id, and shows the limiter message when refused", async () => {
@@ -169,13 +169,12 @@ it("waits for a click when there is no example traffic", async () => {
   expect(fetchMock.mock.calls.some(([url]) => url === "/public/demo")).toBe(false);
 });
 
-it("lists the busiest model and only the refusals that happened", async () => {
+it("lists the busiest model and names only the refusals that happened", async () => {
   serve();
   renderPublic();
   expect(await screen.findByText("48,210")).toBeInTheDocument();
   expect(within(screen.getByRole("region", { name: "Tokens by model" })).getByText("llama-3")).toBeInTheDocument();
-  const refused = within(screen.getByRole("region", { name: "Refused requests" }));
-  expect(refused.getAllByRole("listitem")).toHaveLength(2);
+  expect(screen.getByText("Refused in the example traffic: rate limited 7, over daily budget 1.")).toBeInTheDocument();
 });
 
 function serveTry(answer: () => Response | Promise<Response>) {
@@ -215,4 +214,59 @@ it("says that the broken provider was skipped once its breaker is open", async (
   renderPublic();
   await userEvent.click(await screen.findByRole("button", { name: "Break a provider" }));
   expect(await screen.findByText(/sim-a was skipped because its circuit breaker is open/)).toBeInTheDocument();
+});
+
+const pathOf = () => within(screen.getByRole("list", { name: "The path of the request" })).getAllByRole("listitem").map((li) => li.textContent);
+
+it("explains the path before a request and shows where a refused one stopped", async () => {
+  serveTry(async () =>
+    json({ request: { model: "demo-fast" }, status: 401, took_ms: 6, headers: { "x-request-id": "demo-1" }, body: { error: { code: "invalid_api_key", message: "invalid API key" } } }),
+  );
+  renderPublic();
+  expect(pathOf()[0]).toContain("Is this a real, active key?");
+  await userEvent.click(await screen.findByRole("button", { name: "Use a wrong key" }));
+  await screen.findByText(/Refused before any provider was asked/);
+  expect(pathOf()).toEqual(["Key: StoppedRefused here.", "Route: SkippedNot reached.", "Limits: SkippedNot reached.", "Provider: SkippedNot reached.", "Answer: StoppedHTTP 401 in 6 ms."]);
+});
+
+it("counts down and locks the buttons when the visitor is limited", async () => {
+  serveTry(async () =>
+    new Response(JSON.stringify({ error: { code: "demo_limited", message: "10 single requests per minute, try again soon" } }), { status: 429, headers: { "Retry-After": "2" } }),
+  );
+  renderPublic();
+  const button = await screen.findByRole("button", { name: "Get an answer" });
+  await userEvent.click(button);
+  expect(await screen.findByText(/^Try again in [12] s\.$/, { ignore: ".sr-only" })).toBeInTheDocument();
+  expect(button).toBeDisabled();
+  expect(await screen.findByText("You can try again now.", undefined, { timeout: 4000 })).toBeInTheDocument();
+  expect(button).toBeEnabled();
+});
+
+it("counts down when the example key itself is limited", async () => {
+  serveTry(async () =>
+    json({ request: { model: "demo-fast" }, status: 429, took_ms: 5, headers: { "retry-after": "30" }, body: { error: { code: "rate_limit_exceeded" } } }),
+  );
+  renderPublic();
+  await userEvent.click(await screen.findByRole("button", { name: "Get an answer" }));
+  expect(await screen.findByText(/The example key is at its limit/)).toHaveTextContent("Try again in 30 s.");
+  expect(pathOf()[2]).toContain("No room right now.");
+});
+
+it("separates the gateway's time from the provider's and says how it was measured", async () => {
+  serve();
+  renderPublic();
+  const timing = within(await screen.findByRole("region", { name: "Where the time goes" }));
+  expect(await timing.findByText("0.3%")).toBeInTheDocument();
+  expect(timing.getByText("Gateway 3 ms")).toBeInTheDocument();
+  expect(timing.getByText("Providers 897 ms")).toBeInTheDocument();
+  expect(timing.getByText(/after the key check/)).toBeInTheDocument();
+});
+
+it("shows what a limited caller gets, also before there is any traffic", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise(() => {})));
+  renderPublic();
+  const limits = within(screen.getByRole("region", { name: "Limits" }));
+  expect(limits.getByText(/retry-after: <seconds to wait>/)).toBeInTheDocument();
+  expect(limits.getByText("429 budget_exceeded")).toBeInTheDocument();
+  expect(screen.getByText("Loading the numbers.")).toBeInTheDocument();
 });

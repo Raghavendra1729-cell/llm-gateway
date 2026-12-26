@@ -1,87 +1,85 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import type { PublicSummary, TimePoint } from "../api/public";
-import { useAdminKeyState } from "../auth/AdminKeyContext";
+import type { PublicProviders, PublicRequest, PublicSummary, TimePoint } from "../api/public";
 import { LiveIndicator } from "../components/LiveIndicator";
-import { Legend, LatencyChart, TrafficChart } from "../components/public/Charts";
+import { SkipLink } from "../components/SkipLink";
+import { ChartTable, LatencyChart, Legend, TrafficChart } from "../components/public/Charts";
 import { DemoButton } from "../components/public/DemoButton";
 import { KpiStrip } from "../components/public/KpiStrip";
+import { LimitsPanel } from "../components/public/LimitsPanel";
 import { ModelsPanel } from "../components/public/ModelsPanel";
 import { Panel, Unavailable } from "../components/public/Panel";
-import { EventsPanel, ProviderPanel } from "../components/public/ProviderPanel";
-import { RefusalsPanel } from "../components/public/RefusalsPanel";
+import { ProviderPanel } from "../components/public/ProviderPanel";
+import { PublicFooter } from "../components/public/PublicFooter";
+import { PublicHeader } from "../components/public/PublicHeader";
 import { RequestsPanel } from "../components/public/RequestsPanel";
+import { Section } from "../components/public/Section";
+import { TimingPanel } from "../components/public/TimingPanel";
 import { TryPanel } from "../components/public/TryPanel";
-import { PUBLIC_POLL_MS, useDemoProgress, usePublicProviders, usePublicSummary, usePublicTimeseries } from "../hooks/usePublic";
+import { PUBLIC_POLL_MS, useDemoProgress, usePublicProviders, usePublicRequests, usePublicSummary, usePublicTimeseries } from "../hooks/usePublic";
+import { DIABLO_URL } from "../lib/links";
 
 // Rows are written a moment after the answer, so the last numbers are read this long after a run.
 const SETTLE_MS = 3_000;
 const ROW_WRITTEN_MS = 500;
 
-const DIABLO = "https://diablo-raghav.duckdns.org";
-const REPO = "https://github.com/Raghavendra1729-cell/llm-gateway";
-const API_DOCS = `${REPO}/blob/main/docs/API.md`;
-
-const headerLink = "text-sm font-medium text-ink-2 underline-offset-2 hover:text-ink hover:underline";
-const textLink = "text-accent underline underline-offset-2 hover:text-accent-strong";
-
-function Header() {
-  const { adminKey } = useAdminKeyState();
-  return (
-    <header className="border-b border-rule bg-panel">
-      <div className="mx-auto flex w-full max-w-[1240px] flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 md:px-6">
-        <h1 className="text-lg font-semibold">LLM Gateway</h1>
-        <nav aria-label="Links" className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <a href={DIABLO} target="_blank" rel="noreferrer" className={headerLink}>Diablo, the app using it</a>
-          <a href={API_DOCS} target="_blank" rel="noreferrer" className={headerLink}>API docs</a>
-          <a href={REPO} target="_blank" rel="noreferrer" className={headerLink}>Code on GitHub</a>
-          <Link to="/admin" className={headerLink}>{adminKey === null ? "Admin login" : "Admin"}</Link>
-        </nav>
-      </div>
-    </header>
-  );
-}
-
 function Intro() {
   return (
-    <div className="max-w-[75ch] space-y-2">
-      <p className="text-md">
-        One API in front of several AI providers. It checks the key, applies limits, moves to the next provider when one fails, and
-        records what each request used.
+    <div className="space-y-4 pt-4 md:pt-8">
+      <h1 className="max-w-[18ch] text-display font-extrabold text-balance">Every AI call my apps make goes through here.</h1>
+      <p className="max-w-[62ch] text-lead text-ink-2">
+        One OpenAI-style API in front of several AI providers. It checks the key, applies limits, moves to the next provider when one fails,
+        and records what each request used. My chat agent{" "}
+        <a href={DIABLO_URL} className="text-accent underline underline-offset-4 hover:text-accent-strong">Diablo</a> runs on it.
       </p>
-      <p className="text-ink-2">
-        Everything on this page is <strong className="font-semibold text-ink">example traffic</strong> to two simulated providers, sent
-        through the real gateway. It costs no AI tokens and is deleted after 30 minutes. My real traffic, from the{" "}
-        <a href={DIABLO} target="_blank" rel="noreferrer" className={textLink}>Diablo chatbot</a>, is only visible to me.
+      <p className="max-w-[75ch] border-l-4 border-accent pl-3 text-ink-2">
+        This page shows only <strong className="font-semibold text-ink">example traffic</strong> to two simulated providers, sent through the
+        real gateway. It costs no AI tokens and is deleted after 30 minutes. My real traffic is only visible to me.
       </p>
     </div>
   );
 }
 
-function Numbers({ summary, points }: { summary: PublicSummary | undefined; points: TimePoint[] | undefined }) {
+type NumbersProps = {
+  summary: PublicSummary;
+  points: TimePoint[] | undefined;
+  requests: PublicRequest[] | undefined;
+  providers: PublicProviders | undefined;
+};
+
+function Numbers({ summary, points, requests, providers }: NumbersProps) {
   return (
-    <div className="space-y-4">
+    <>
       <KpiStrip summary={summary} />
+      <TimingPanel summary={summary} requests={requests} />
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel
-          title="Requests"
+          title="Requests over time"
           note="Every 5 seconds"
-          actions={<Legend items={[{ label: "All", className: "bg-accent" }, { label: "Failed", className: "bg-bad" }]} />}
+          actions={<Legend items={[{ label: "Answered", className: "bg-chart" }, { label: "Failed", className: "bg-bad" }]} />}
         >
           <div className="p-4">{points ? <TrafficChart points={points} /> : <Unavailable />}</div>
         </Panel>
         <Panel
-          title="Latency"
+          title="Latency over time"
           note="Every 5 seconds"
-          actions={<Legend items={[{ label: "Median", className: "bg-accent" }, { label: "95% under", className: "bg-warn" }]} />}
+          actions={<Legend items={[{ label: "Median", className: "bg-chart" }, { label: "95% under (dashed)", className: "bg-chart-context" }]} />}
         >
           <div className="p-4">{points ? <LatencyChart points={points} /> : <Unavailable />}</div>
         </Panel>
       </div>
-    </div>
+      {points && <ChartTable points={points} />}
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <ProviderPanel data={providers} />
+        <ModelsPanel summary={summary} />
+      </div>
+    </>
   );
 }
+
+const Note = ({ children }: { children: string }) => (
+  <p className="rounded-md border border-dashed border-rule-strong px-4 py-8 text-center text-ink-2">{children}</p>
+);
 
 export function PublicDashboard() {
   const client = useQueryClient();
@@ -107,47 +105,45 @@ export function PublicDashboard() {
   const summary = usePublicSummary(fast);
   const series = usePublicTimeseries(fast);
   const providers = usePublicProviders(fast);
+  const requests = usePublicRequests(fast);
   const unavailable = [summary, series, providers].some((q) => q.data === undefined && q.isError);
-  const empty = summary.data?.window.requests === 0;
+  const running = run !== null && !finished;
+  const hasNumbers = summary.data !== undefined && summary.data.window.requests > 0;
+
+  function placeholder() {
+    if (running) return "The first requests are on their way.";
+    if (summary.data) return "No traffic in the last 30 minutes. Run example traffic to send 45 requests over 25 seconds and watch the numbers fill in.";
+    return summary.isError ? "No numbers to show yet." : "Loading the numbers.";
+  }
 
   return (
     <>
-      <a href="#main" className="sr-only z-30 rounded-sm bg-panel px-3 py-2 focus:not-sr-only focus:fixed focus:left-3 focus:top-3">
-        Skip to content
-      </a>
-      <Header />
-      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1240px] space-y-6 p-4 outline-none md:p-6">
-        {unavailable && (
-          <p role="status" className="rounded-sm border border-rule bg-warn-soft px-3 py-2 text-sm text-warn">
-            The numbers cannot be read right now. The page tries again every {PUBLIC_POLL_MS / 1000} seconds.
-          </p>
-        )}
+      <SkipLink />
+      <PublicHeader />
+      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1240px] space-y-12 px-4 py-6 outline-none md:space-y-16 md:px-6 md:pb-16">
         <Intro />
-
-        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-          <DemoButton onStart={startRun} progress={progress} running={run !== null && !finished} />
-          <LiveIndicator />
-        </div>
-        {empty ? (
-          <p className="text-ink-2">No traffic in the last 30 minutes. The button sends 45 requests over 25 seconds and the numbers fill in here.</p>
-        ) : (
-          <Numbers summary={summary.data} points={series.data?.points} />
-        )}
-
         <TryPanel onSent={() => setTimeout(refresh, ROW_WRITTEN_MS)} />
-
-        {!empty && (
-          <>
-            <div className="grid items-start gap-4 lg:grid-cols-2">
-              <ProviderPanel data={providers.data} />
-              <EventsPanel data={providers.data} />
-              <RefusalsPanel summary={summary.data} />
-              <ModelsPanel summary={summary.data} />
-            </div>
-            <RequestsPanel fast={fast} />
-          </>
-        )}
+        <Section
+          title="Example traffic"
+          note="Four made-up apps send 45 requests. Some of them hit a failing provider and some go over a limit."
+          actions={hasNumbers && <LiveIndicator />}
+        >
+          <DemoButton onStart={startRun} progress={progress} running={running} />
+          {unavailable && (
+            <p role="status" className="rounded-sm border border-rule bg-warn-soft px-3 py-2 text-sm text-warn">
+              The numbers cannot be read right now. The page tries again every {PUBLIC_POLL_MS / 1000} seconds.
+            </p>
+          )}
+          {summary.data && hasNumbers ? (
+            <Numbers summary={summary.data} points={series.data?.points} requests={requests.data?.data} providers={providers.data} />
+          ) : (
+            <Note>{placeholder()}</Note>
+          )}
+          {hasNumbers && <RequestsPanel fast={fast} />}
+        </Section>
+        <LimitsPanel summary={summary.data} />
       </main>
+      <PublicFooter />
     </>
   );
 }

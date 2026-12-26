@@ -1,9 +1,9 @@
 import { formatNumber } from "../../lib/format";
 
-type Item = { key: string; label: string; help?: string; count: number };
+type Item = { key: string; label: string; count: number };
 
 /** Rows with a count and a bar, the longest bar for the largest count. */
-export function CountList({ items, tone }: { items: Item[]; tone: "accent" | "warn" }) {
+export function CountList({ items }: { items: Item[] }) {
   const max = Math.max(1, ...items.map((item) => item.count));
   return (
     <ul className="divide-y divide-rule">
@@ -13,9 +13,8 @@ export function CountList({ items, tone }: { items: Item[]; tone: "accent" | "wa
             <span className="min-w-0 truncate font-medium">{item.label}</span>
             <span className="font-semibold">{formatNumber(item.count)}</span>
           </div>
-          {item.help && <p className="text-xs text-ink-3">{item.help}</p>}
           <div aria-hidden className="mt-2 h-1 rounded-full bg-off-soft">
-            <div className={`h-1 rounded-full ${tone === "warn" ? "bg-warn" : "bg-accent"}`} style={{ width: `${(item.count / max) * 100}%` }} />
+            <div className="h-1 rounded-full bg-chart" style={{ width: `${(item.count / max) * 100}%` }} />
           </div>
         </li>
       ))}

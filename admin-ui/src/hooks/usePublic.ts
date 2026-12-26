@@ -15,16 +15,16 @@ export const FAST_POLL_MS = 2_000;
 const live = (fast: boolean) =>
   ({ refetchInterval: fast ? FAST_POLL_MS : PUBLIC_POLL_MS, refetchIntervalInBackground: false }) as const;
 
-export const usePublicSummary = (fast = false) =>
+export const usePublicSummary = (fast: boolean) =>
   useQuery({ queryKey: ["public", "summary"], queryFn: ({ signal }) => getPublicSummary(signal), ...live(fast) });
 
-export const usePublicTimeseries = (fast = false) =>
+export const usePublicTimeseries = (fast: boolean) =>
   useQuery({ queryKey: ["public", "timeseries"], queryFn: ({ signal }) => getPublicTimeseries(signal), ...live(fast) });
 
-export const usePublicProviders = (fast = false) =>
+export const usePublicProviders = (fast: boolean) =>
   useQuery({ queryKey: ["public", "providers"], queryFn: ({ signal }) => getPublicProviders(signal), ...live(fast) });
 
-export const usePublicRequests = (fast = false) =>
+export const usePublicRequests = (fast: boolean) =>
   useQuery({
     queryKey: ["public", "requests"],
     queryFn: ({ signal }) => getPublicRequests(undefined, signal),
