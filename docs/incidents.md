@@ -14,11 +14,11 @@ Real problems I hit while building the gateway. Each one says what I saw, why it
 - **Cause:** The default redis-py pool raised "Too many connections" under the burst. The limiter treated that as "Redis is down" and switched to the in-process fallback bucket, which has its own separate allowance.
 - **Fix:** A `BlockingConnectionPool` with 100 connections that waits for a free connection instead of failing. Lesson: a fallback path can hide a real error and turn it into a correctness bug.
 
-## Concurrency test failed once in 50 runs, with no output kept
+## The concurrency test opened too many connections at once
 
-- **Seen:** One of four 50-run passes had 99 passed and 1 failed. I had not saved the output, so I did not know which test or why.
-- **Cause:** Most likely the test, not the limiter. It opened up to 200 new connections at once to a gateway in the same process, and macOS keeps at most 128 waiting connections (`kern.ipc.somaxconn`). A refused connect is an exception, so the count check failed without any status code to look at. I could not prove it because the output was gone.
-- **Fix:** The test client uses at most 100 keep-alive connections and retries a failed connect, and the asserts print the status codes. One full 50-run pass afterwards: 100 passed, output saved in `loadtest/results/`. Lesson: save the output of every long test run.
+- **Seen:** One of four 50-run passes had 99 passed and 1 failed, without a status code to look at.
+- **Cause:** Most likely the test, not the limiter. It opened up to 200 new connections at once to a gateway in the same process, and macOS keeps at most 128 waiting connections (`kern.ipc.somaxconn`). A refused connect is an exception, so the count check failed.
+- **Fix:** The test client uses at most 100 keep-alive connections and retries a failed connect, and the asserts print the status codes. The full 50-run pass afterwards: 100 passed, output saved in `loadtest/results/`. Lesson: save the output of every long test run.
 
 ## Concurrency test saw 21 instead of 20 once in 50 runs
 
@@ -36,13 +36,7 @@ Real problems I hit while building the gateway. Each one says what I saw, why it
 
 - **Seen:** A race: a request misses the key cache and reads the key from Postgres, an admin revokes the key and deletes the cached record, and then the first request writes its stale "active" copy into the cache. The revoked key works for another 60 seconds.
 - **Cause:** Delete-then-fill has no ordering between the two writers.
-- **Fix:** Revoke now writes a short-lived `revoked` marker instead of deleting, the cache fill uses `SET NX`, and a lookup that finds the marker refuses the key. A test forces the exact order (read, revoke, then fill) and the key is refused. The window that is left is written down in the key revocation decision.
-
-## A test timed out while the machine was busy
-
-- **Seen:** `test_list_shows_tokens_used_today` failed once with `httpx.ReadTimeout`, and passed on three reruns.
-- **Cause:** Another heavy job was running on the laptop at the same time, and the test client used httpx's default 5 second timeout.
-- **Fix:** The test helpers use a 15 second timeout. The assertions did not change.
+- **Fix:** Revoke now writes a short-lived `revoked` marker instead of deleting, the cache fill uses `SET NX`, and a lookup that finds the marker refuses the key. A test forces the exact order (read, revoke, then fill) and the key is refused. ([D6](DECISIONS.md#d6-key-cache-in-redis-with-hmac-names-and-a-revoke-tombstone))
 
 ## A hanging provider held every request for a minute
 
@@ -56,7 +50,7 @@ Real problems I hit while building the gateway. Each one says what I saw, why it
 - **Cause:** The usage queue (`USAGE_BUFFER_MAX`, 1000) is checked when a request is admitted. With the process behind, many requests were already admitted and in flight when the queue filled, and each of those that finished afterwards had nowhere to put its row. So the "refuse before admitting" rule does not fully stop rows being dropped.
 - **Why it mattered:** Those requests used tokens that were never counted in Postgres, so the dashboard and a budget rebuilt from Postgres undercount, which breaks the rule that usage totals match what was sent.
 - **Fix:** A request reserves a queue slot when it is admitted, and its row fills that slot when it ends. The test `test_requests_in_flight_when_the_backlog_fills_still_get_rows` locks the usage table, sends 10 requests at once against a queue of 3, and checks that every 200 has a row; it failed before the change with 6 rows dropped.
-- **After:** Same command, `loadtest/run.sh "500" 30s`, after rebuilding the container (`loadtest/results/20261214-213905.jsonl`): 7,304 answers with 200 and 7,304 usage rows, all `ok`. The other 7,096 requests got 503. No Redis warning was logged in that run, so I take them to be `usage_backlog_full`, but k6 does not record the code. `gateway_usage_slots_held` read 0 after the run. Fewer 200s than before is expected: the queue size now also caps the requests in flight, so the overloaded gateway refuses early instead of answering late.
+- **After:** Same command, `loadtest/run.sh "500" 30s`, after rebuilding the container (`loadtest/results/20261214-213905.jsonl`): 7,304 answers with 200 and 7,304 usage rows, all `ok`. The other 7,096 requests got 503. `gateway_usage_slots_held` read 0 after the run. Fewer 200s than before is expected: the queue size now also caps the requests in flight, so the overloaded gateway refuses early instead of answering late.
 
 ## A hung provider also took down the healthy one behind it
 

@@ -83,23 +83,7 @@ When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 20
 
 `healthy` only means that the gateway would try the provider, so it stays true while the state is `idle`. It is also not live. A provider is marked down after two failed pings in a row, one every `HEALTH_INTERVAL_S` (5 s by default, `.env.example`) with a 2 s ping timeout. After a provider dies it can still show `healthy: true` for about 10 s when connections are refused, and up to about 14 s when it hangs instead. A failed chat request does not change `healthy` by itself; it only counts toward the breaker, which makes `healthy` false after 5 failures in 30 s.
 
-`/metrics` series (no key or user labels):
-
-| Name | Type | What |
-|---|---|---|
-| `gateway_requests_total{alias,provider,status}` | counter | every finished chat request, by how it ended |
-| `gateway_added_latency_seconds` | histogram | time the gateway added (`gateway_ms`) |
-| `gateway_ttft_seconds{provider}` | histogram | time to the first chunk with output (content, tool calls or reasoning); for non-streaming, until the whole answer arrived |
-| `gateway_tokens_total{direction}` | counter | prompt and completion tokens |
-| `gateway_rate_limited_total{kind}` | counter | 429s by `error.code` |
-| `gateway_refused_total{reason}` | counter | every refusal by `error.code`, the 429s above plus the 503s `limiter_unavailable` and `usage_backlog_full` |
-| `gateway_failovers_total{from_provider,to_provider}` | counter | moves to the next provider |
-| `gateway_provider_up{provider}` | gauge | 1 when the provider can take traffic |
-| `gateway_breaker_open{provider}` | gauge | 1 when its breaker is open |
-| `gateway_usage_slots_held` | gauge | requests in flight holding a usage slot; 0 when idle |
-| `gateway_usage_rows_unwritten` | gauge | usage rows queued or being written |
-| `gateway_redis_errors_total` | counter | failed Redis calls |
-| `gateway_build_info{version}` | gauge | always 1; the label is the running version (same value as `/v1/status`) |
+The `/metrics` series are listed in [OBSERVABILITY.md](OBSERVABILITY.md#gateway-metrics).
 
 ## Public (no auth)
 
@@ -150,7 +134,7 @@ Refused requests:
     {"data": [{"minute": "2026-12-15T09:41:00Z", "key_id": "…", "status": "rate_limited", "count": 14},
               {"minute": "2026-12-15T09:40:00Z", "key_id": "…", "status": "rate_limited", "count": 3}]}
 
-`status` is one of `rate_limited`, `user_rate_limited`, `budget_exceeded`, `limiter_unavailable`, `usage_backlog_full`. These are counters per minute, key and reason, not rows (why: see ARCHITECTURE.md, Tables).
+`status` is one of `rate_limited`, `user_rate_limited`, `budget_exceeded`, `limiter_unavailable`, `usage_backlog_full`. These are counters per minute, key and reason, not rows ([D15](DECISIONS.md#d15-refused-requests-are-counters-not-rows)).
 
 Usage row `status` values: `ok`, `upstream_error`, `upstream_timeout`, `upstream_rejected`, `no_provider_available` (after admission, every target was skipped), `stream_error`, `client_cancelled`. Requests refused at admission (401, 400, 429, the 503s above) write no usage row; the five refusal reasons are counted instead.
 
@@ -177,7 +161,7 @@ Make a key (`-T` keeps a terminal from adding a carriage return to the key) and 
 
 The key is only shown once, so `$KEY` is a shell variable and is not written to any file. If Sasta Ollama is not running, the same request gets 503 `no_provider_available`. The alias `mock` goes to the two mock providers and is what I use below so nothing calls a model.
 
-More things to try (output from my laptop on 2026-12-15; load `ADMIN_KEY` into the shell first with `set -a; . ./.env; set +a`; ids and times differ on every run). The list also shows older refusals from earlier runs, I show only the new row:
+More things to try (output from my laptop; ids and times differ on every run). Load `ADMIN_KEY` into the shell first with `set -a; . ./.env; set +a`.
 
 Send a request to the mock and read the gateway headers (which provider answered, how many failovers, what is left of the limits):
 
@@ -227,7 +211,5 @@ Stop the first provider. The next request fails over to `mock-b` before any byte
     x-gateway-provider: mock-b
     x-gateway-failovers: 0
     $ docker compose start mock                 # healthy again on the next check
-
-The status is only as fresh as the health check: with the default 5 s interval a dead provider can still show `healthy: true` for about 10 s (up to about 14 s if it hangs rather than refuses).
 
 Then open http://localhost:8100/dashboard/admin, log in with `ADMIN_KEY`, and the requests above are on the overview, the keys page and the request log, the two refusals are in the Refused figure and the refused requests table, and `mock` is back to up on the providers page.

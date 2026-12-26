@@ -1,6 +1,6 @@
 # Testing
 
-How I check that the gateway does what `REQUIREMENTS.md` says. Load, failure and shutdown numbers are in `load-test.md`.
+How I check that the gateway does what [REQUIREMENTS.md](REQUIREMENTS.md) says. Load, failure and shutdown numbers are in [load-test.md](load-test.md).
 
 ## Running the tests
 
@@ -55,53 +55,13 @@ Dashboard:
 | Loopback-only simulated provider | `test_sim.py` | `/sim` answers loopback callers only and returns 404 to external callers or forged `X-Forwarded-For` headers |
 | Public stats TTL cache | `test_ttl_cache.py` | TTL expiry, per-call TTL override, single-flight coalescing on parallel misses, failed loads not cached, and `max_entries` eviction |
 | Prometheus alert rules | `monitoring/rules/tests/infrastructure_test.yml` | `promtool test rules` feeds made-up series to check `HostDiskFilling`, `HostDiskAlmostFull`, `SiteDown`, `ContainerRestarting`, and `BackupStale` |
-| Dashboard: confirm action | `admin-ui/src/test/ConfirmAction.test.tsx` | Two-click inline confirmation and Escape cancel |
-| Dashboard: data table | `admin-ui/src/test/DataTable.test.tsx` | New-row flash only on poll inserts at the top, and scroll container around wide tables |
-| Dashboard: empty state | `admin-ui/src/test/EmptyState.test.tsx` | Copy-to-clipboard state and fallback when the clipboard refuses |
-| Dashboard: keys page | `admin-ui/src/test/KeysPage.test.tsx` | Key creation, show-once warning, polling, dash for unknown usage, budget bar, inline edit and validation (Enter/Escape), disable confirm, and URL search filter |
-| Dashboard: live indicator | `admin-ui/src/test/LiveIndicator.test.tsx` | Transition from Live to Reconnecting keeping data, and ignoring Load more failures |
-| Dashboard: login page | `admin-ui/src/test/LoginPage.test.tsx` | `/admin/session` login, memory-only hint, 401 return to login, rate-limit countdown, admin-disabled message, and logout cleanup |
-| Dashboard: overview page | `admin-ui/src/test/OverviewPage.test.tsx` | Empty state, daily summary, refusal totals in words, and one alert when the API is unreachable |
-| Dashboard: provider lanes UI | `admin-ui/src/test/ProviderLanes.test.tsx` | Per-provider lane states, strip label, hour count, recovered provider, and detail links |
-| Dashboard: providers page | `admin-ui/src/test/ProvidersPage.test.tsx` | Down/probing/traffic-up states, event timeline, and enable/disable toggle |
-| Dashboard: public page | `admin-ui/src/test/PublicDashboard.test.tsx` | Public endpoints with no admin header, demo run progress and limit errors, one single request with its headers, the empty page, tokens by model, and database-down state |
-| Dashboard: query view | `admin-ui/src/test/QueryView.test.tsx` | Keeps data on refetch error, dims data older than 15 s during an error, and shows one alert on cold start |
-| Dashboard: refusals section | `admin-ui/src/test/RefusalsSection.test.tsx` | Empty state, refusal rows by reason and key, filter query, and error state |
-| Dashboard: requests page | `admin-ui/src/test/RequestsPage.test.tsx` | Cursor paging, statuses in words, failovers, side panel and deep links (including 404), URL filters, and empty-state curl line |
-| Dashboard: API client | `admin-ui/src/test/client.test.ts` | Admin key header, OpenAI error parsing, network vs abort errors, and omitting empty query params |
-| Dashboard: formatting helpers | `admin-ui/src/test/format.test.ts` | Thousands grouping, ms/s formatting, ID truncation, and local time/timezone formatting |
-| Dashboard: lane buckets | `admin-ui/src/test/lanes.test.ts` | 60 one-minute slots, shared scale, Refused/No provider lanes, and clock skew handling |
-| Dashboard: provider status words | `admin-ui/src/test/providerStatus.test.ts` | Status precedence, breaker detail text, and singular/plural failure wording |
-| Dashboard: status words | `admin-ui/src/test/statusWords.test.ts` | Refusal count summation and missing-field handling |
 | Keys page numbers | `test_admin_read.py` | Tokens used today match the usage rows even after Redis lost the budget counter |
 
-No test calls Hugging Face or starts Sasta Ollama. Both are replaced by stand-ins. `test_mock_provider.py` only covers the parts of the mock that the gateway tests rely on.
+The tests use local stand-ins for Hugging Face and Sasta Ollama, so they cost nothing.
 
-## What I ran on 2026-12-15
+The unit tests of the UI are next to it, in `admin-ui/src/test/`, one file per page or helper: login and logout, making and disabling a key, polling, paging and filters, the state words of a provider, the live indicator, the public page during a run, and what the page shows when the API or the database is down.
 
-| Check | Result |
-|---|---|
-| `pytest -q` | passed (the 2 concurrency tests that run 50 times are deselected) |
-| `cd admin-ui && npm run lint`, `npm run typecheck`, `npm run build` | clean |
-| `npx vitest run` | passed |
-| Concurrency, 50 runs of each test | last full pass: 100 passed, saved in `loadtest/results/concurrency-20261214-175829.txt` (run on 2026-12-14, not repeated) |
-| Load, failure and shutdown runs | `load-test.md`, with a result file next to every number |
-| Image scan | CI now scans the exact image it pushes (see `.github/workflows/ci.yml`); locally I ran `trivy image --severity HIGH,CRITICAL` on the gateway image once on 2026-12-14 and did not keep the output |
-
-Checked by hand on 2026-12-15: a request with `response_format` to `small` skips `sasta` because of its capability flag and gets 503 `no_provider_available` when no other provider can serve it; a plain request to `small` reaches `sasta`; 429s show in `/admin/refusals` while a 401 and the 503s `no_provider_available`, `auth_unavailable` and `budget_unavailable` are not counted (only `limiter_unavailable` and `usage_backlog_full` are, see `BY_CODE` in `app/services/refusals.py`). The shutdown check is in `loadtest/results/shutdown-20261215-055528.txt`.
-
-## Not measured
-
-- Why the gateway returned 503 at 500 requests per second. The current-code run is `loadtest/results/20261215-083308.jsonl` (`load-test.md`); it does not record the 503 code, and I ran each rate once.
-- Anything on a server. All runs are on one laptop with the load generator on it.
-
-## Not tested
-
-- No automated test covers `scripts/backup.sh`, `scripts/restore-test.sh` or `scripts/vm-setup.sh`; I ran the first two by hand on the VM. `scripts/deploy.sh` and `ops/vm-deploy` are tested against a fake `docker`, which is not the same as a real one. Both are under "Deployment tests" below.
-- The dashboard has unit tests and a build check. There is no automated browser test; the screenshots in the README are from the running dashboard.
-- The automated tests use stand-ins for Sasta Ollama and Hugging Face. I sent a few requests to the real Sasta by hand through the gateway (`load-test.md`, shutdown section). No test reaches Hugging Face; the only record of real answers from it is the requests screenshot in the README (2026-12-15, with my own token in `.env`).
-- A failed public check that triggers the workflow's own `Roll back` step. In the failure drill the script on the VM rolled back first, so that step was skipped.
-- A certificate renewal, and a deploy that changes a migration (the pre-deploy dump).
+CI runs all of it on every push, except the 50-run concurrency check, which I run by hand. The last full pass had 100 of 100 green (`loadtest/results/concurrency-20261214-175829.txt`).
 
 ## Deployment tests
 
@@ -121,16 +81,8 @@ Checked by hand on 2026-12-15: a request with `response_format` to `small` skips
 
 To see that the cases can fail, I broke `deploy.sh` in five ways in a copy (never recreate Caddy, accept older commits, skip the `GIT_SHA` check, skip the rollback, ignore the lock), and each time the matching cases failed.
 
-What this does not show: that a real Docker does what it is told (a container that crashes on start, a pull that hangs, Compose recreating the right services), the monitoring half of `deploy.sh` (token files, `sudo chown`, the Prometheus restart, it is off in the test), the pre-deploy dump when a migration changes, the image tidy-up, and an ssh connection that drops halfway. The real runs on the VM below cover some of that.
+`tests/deploy/pull-backups.sh` does the same for the backup copy script, with a fake `ssh` that runs on the same machine. What I ran on the real server, including a release that cannot start, is in [DEPLOYMENT.md](DEPLOYMENT.md#what-i-ran).
 
-CI also runs shellcheck on `scripts/*.sh` and `ops/vm-deploy`, `docker compose config -q` on the four Compose files, `promtool check config` (with both local and VM targets), `promtool test rules`, `amtool check-config`, and `caddy validate` on the `Caddyfile`. `tests/unit/test_metrics.py` covers `gateway_build_info`, and `tests/integration/test_routing.py` checks that `/v1/status` has the keys `version` and `providers`. What else I did, and what it showed:
+## Monitoring tests
 
-- **Real runs on the VM, 2026-12-16.** The first pull-by-digest deploy of the gateway took 24 s (about 6 s of that were failed health checks while Caddy, Postgres and Redis were recreated because their image tags were pinned that day). Later forward deploys took 6 to 20 s. A commit older than the running one was refused with exit 3, for both apps. A Diablo deploy printed "waiting for the deploy lock" and continued.
-- **A bug only the real run found.** An earlier fake-`docker` harness of mine had passed, but on the VM the dispatcher checked out the old commit before a rollback, so that commit's older `deploy.sh` ran and did not know `--image`. Rollback and refused older commits now run the `deploy.sh` that is on the host.
-- **Review findings, fixed:** `RepoDigests[0]` on a runner can be the local name instead of the ghcr one; a rollback to an old image failed the version check (it is now only checked for new images); an ssh disconnect could kill a deploy halfway (HUP is ignored and output goes through `tee`); the local `sha-` tag was applied before the `GIT_SHA` check.
-- **Rollback drill with old images.** On the VM I rolled both apps back to the images I had built on the VM before (`gateway-local:<sha>`, `diablo-app:<sha>`). The site stayed healthy, and going forward again worked. `/srv/deploy/deploys.log` has the lines.
-- **Failure drill through the real pipeline.** I pushed a commit that passes CI but cannot start in production (the prod providers file pointed at a file that does not exist). CI went green and the deploy job ran. `deploy.sh` saw "gateway container is restarting", rolled back to the previous image and logged `rolled-back` after 21 s; the deploy job ended red and the public site was back on the old version. Then I reverted the commit with a normal push: CI green, the deploy job succeeded by itself, `deploys.log` shows `ok` in 14 s, and `/v1/status` showed the new version. About 4 minutes from `git push` to live.
-- **The deploy workflow.** A manual `workflow_dispatch` deploy ran green end to end (settings check, ssh, verify; the rollback steps were skipped), and the push-to-deploy run above went through the same workflow.
-- **The deploy key.** From my Mac with the gateway key's forced command: `status` worked; `id` and `ls /; id` were refused; an ssh port forward was refused ("administratively prohibited"); asking the Diablo key to deploy the gateway image was refused; wrong input exited 2.
-- **Restore drill.** `scripts/restore-test.sh` on the VM restored the newest dump into a throwaway Postgres and the counts fit: `api_keys` 1, `usage_records` 13. I did not restore into the live database.
-- **No record of a run for:** a failed public check that triggers the workflow's `Roll back` step, a certificate renewal, a deploy that changes a migration, a scheduled run of `uptime.yml`, and a rebuild of the VM from nothing.
+`promtool test rules` feeds made-up series to the alert rules in CI, and `tests/monitoring/run.sh` starts the real monitoring stack on my laptop and checks the public dashboard through Caddy ([OBSERVABILITY.md](OBSERVABILITY.md#how-it-is-checked)).

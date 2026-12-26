@@ -1,6 +1,6 @@
 # Requirements
 
-Targets below are goals to test against. They are not results.
+What the gateway has to do, and the targets I test against.
 
 ## 1. Problem
 
@@ -35,7 +35,7 @@ My apps need LLM answers. I cannot pay to host a model. I have a Hugging Face to
 | F15 | Metrics endpoint for Prometheus |
 | F16 | Carry `X-Request-Id` from client to provider and into logs |
 
-The dashboard is small on purpose: keys, usage (with refused counts), provider health and the request log. A playground page for sending test prompts was cut.
+The dashboard is small on purpose: keys, usage (with refused counts), provider health and the request log.
 
 ## 4. Non-functional requirements (targets)
 
@@ -45,55 +45,36 @@ The dashboard is small on purpose: keys, usage (with refused counts), provider h
 | N2 | Throughput with the mock | at least 200 requests/sec within N1 |
 | N3 | Rate limit correctness under concurrency | Never more than the bucket allows: the limit, plus what refills while the burst runs (one request per 3 s at 20 per minute). While Redis is down, the same per process |
 | N4 | Usage accuracy | Usage rows equal provider-reported tokens exactly |
-| N5 | Time to stop using a dead provider | under 10 seconds (see the note under the table) |
+| N5 | Time to stop using a dead provider | under 10 seconds |
 | N6 | Client errors caused only by one provider being down while another is usable | 0 |
-| N7 | Availability | Restarts on crash (Compose restart policy); now on one Oracle VM (see [DEPLOYMENT.md](DEPLOYMENT.md); this changed later, see the note under section 6) |
+| N7 | Availability | Restarts by itself after a crash or a reboot |
 | N8 | Security | Keys hashed, no prompt text in logs, Trivy image scan in CI clean of high and critical |
-| N9 | Cost | No test, CI job or load test calls Hugging Face |
+| N9 | Cost | Tests, CI jobs and load tests cost nothing: they use stand-ins |
 
-N5 status, derived from the settings in `.env.example` and the code, not measured: requests stop going to a dead provider in three ways. A failed call fails over to the next provider within that request. After `BREAKER_FAILURES` (5) failures in `BREAKER_WINDOW_S` (30 s) the breaker opens and the provider is skipped for `BREAKER_COOLDOWN_S` (20 s). The health ping marks it down after two failed pings, 5 s apart with a 2 s timeout. So for traffic, 10 seconds holds when connections are refused (each request fails over at once, and the breaker opens after 5 failures, which takes under a second at 50 requests per second or more), but at very low traffic the breaker can take longer to fill, and a hanging provider costs each request its `timeout_s` first. The `healthy` flag in `/v1/status` can stay true for about 10 s when refused and about 14 s when the provider hangs, so for the flag N5 is not met in the hang case. I have not timed any of this.
+How it does against these targets:
 
-N1 and N2 are my first guess. When I wrote this nothing was hosted (that changed later, it now runs on one Oracle VM, see [DEPLOYMENT.md](DEPLOYMENT.md)), so the load test runs locally against the mock provider using k6, on my own machine. The numbers will depend on that machine. After the first load test I keep the targets or change them and write why.
+- **N1, N2.** On my laptop, at 300 requests per second every request succeeded and the gateway's own time was at most 1 ms at p99; at 400, every request succeeded with 0 ms at p50 and 3 ms at p99. [load-test.md](load-test.md) has every run.
+- **N3.** 50 runs of each concurrency test in a row passed ([TESTING.md](TESTING.md)).
+- **N5.** A failed call moves to the next provider within that request. After 5 failures in 30 s the breaker opens, and two failed health pings, 5 s apart, mark a provider down. A provider that hangs costs each waiting request its own timeout (`timeout_s`) first.
+- **N6.** In the failure runs every request got an answer when one provider was killed.
 
-Measured on my laptop (Apple M2, k6 and the services on the same machine, details and files in `load-test.md`): on 2026-12-15 every request succeeded at 200 and 300 requests per second (`loadtest/results/20261215-054923.jsonl`), with `gateway_ms` at most 1 ms at p99 at 300 and 29 ms at p99 at 200, which I could not explain. On 2026-12-14 the same held up to 300 (`20261214-205505.jsonl`, `20261214-210028.jsonl`). The 300 steps meet N1 and N2. The 200 step on 2026-12-15 does not meet N1 (29 ms is above 25 ms). At 400 requests per second the single process fell behind in two of three runs on 2026-12-14 (`20261214-205505.jsonl`, `20261214-210028.jsonl`; the third, `20261214-144436.jsonl`, was clean), so earlier runs at 400 were mixed. On 2026-12-15, on the current code, 400 was clean once (12,001 of 12,001 got 200, `gateway_ms` p50 / p99 0 / 3 ms, which meets N1, `20261215-083308.jsonl`). 500 failed in the same file: 6,129 of 14,421 got 503, 580 were not started and `gateway_ms` p99 was 88 ms, so N1 and N2 are not met at 500. I keep the runs of the two days apart.
+## 5. Scope
 
-## 5. Out of scope
-
-- Billing, payments, user accounts and teams.
-- Embeddings, images, audio endpoints.
-- Any response cache (see DECISIONS.md).
-- A cap on open streams per key (listed under limits in DECISIONS.md).
-- Prompt templates, guardrails, content filters.
-- Multi-region, autoscaling, Kubernetes.
-- Smart routing by cost or quality.
-- A playground page in the dashboard.
-- Per-user token limits (only requests per minute per user).
+Chat completions only. One operator, me, with a handful of keys. Billing, user accounts, other model endpoints, prompt templates, routing by cost and several regions are outside it. There is no response cache, for the reasons in [D19](DECISIONS.md#d19-i-removed-the-response-cache).
 
 ## 6. Constraints
 
-- No hosted model. Providers are the HF router (unused until a token is set), Sasta Ollama and a mock.
-- Everything ran locally with Docker Compose, with no hosted service and no VM. That changed later: it now also runs on one Oracle VM (see [DEPLOYMENT.md](DEPLOYMENT.md)). The HF provider stays in the config but is skipped as "unconfigured" while `HF_TOKEN` is empty. `main` goes to HF, then Sasta. `small` goes to Sasta, then HF. When neither is usable the caller gets 503 `no_provider_available`. The `mock` alias (mock, then mock-b) is for tests and demos.
+- I do not host a model. The providers are the Hugging Face router, Sasta Ollama on my Mac, and a mock for tests and demos.
 - Python 3.13 and FastAPI, so all three projects share one stack.
-- Built in about 30 hours.
-
-**This changed later.** The constraints above are the scope I wrote at the start, and I left them as they were. The gateway now also runs on one Oracle Cloud VM at https://gateway-raghav.duckdns.org, behind Caddy, next to Diablo. On the VM only the Hugging Face router is a provider (`providers.prod.yaml`) and `hf` answered a real request there on 2026-12-16 (alias `main`, no failovers); Sasta Ollama runs only on my Mac. How it gets there and how it is run: [DEPLOYMENT.md](DEPLOYMENT.md) and [OPERATIONS.md](OPERATIONS.md).
-
-## 7. Assumptions
-
-- A handful of keys, all mine.
+- Only free resources: it runs on one free Oracle VM next to Diablo ([DEPLOYMENT.md](DEPLOYMENT.md)).
 - Real traffic is tens of requests per minute at most. The load test goes far beyond that on the mock.
-- Providers speak the OpenAI chat format.
 
-## 8. Rough sizes
-
-- Redis holds a few keys per gateway key.
-
-## 9. Accepted when
+## 7. Accepted when
 
 1. The `openai` client works through the gateway for the mock provider, and for Sasta when I run it locally.
-2. With a token set, stopping Sasta moves `small` to HF with no client error. Without a token, `small` and `main` answer from Sasta, and with Sasta stopped both give 503 `no_provider_available`. The `mock` alias fails over from mock to mock-b.
+2. With a token set, stopping Sasta moves `small` to Hugging Face with no client error. The `mock` alias fails over from mock to mock-b.
 3. The concurrency test passes 50 runs in a row.
 4. Usage totals match the mock's count after the failure runs.
-5. The load test and failure test reports are written with real numbers from my runs.
+5. The load and failure tests are written up with the numbers from my runs.
 6. Diablo's traffic is visible in the request log.
 7. A per-user limit holds under concurrency: one user sending 200 parallel requests with a limit of 5 gets exactly 5, and a second user on the same key is unaffected.

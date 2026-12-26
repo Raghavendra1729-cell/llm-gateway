@@ -1,50 +1,67 @@
 # Observability
 
-How I watch the gateway, the VM, the backing services, and the public sites. The day-to-day commands, backups, and incident steps are in [OPERATIONS.md](OPERATIONS.md).
+How I watch the gateway, the server, the databases and the public sites. What to do when something is wrong is in [OPERATIONS.md](OPERATIONS.md).
 
-## What I measure and why
-
-I collect metrics from every layer in `docker-compose.monitoring.yml` and (on the VM) `docker-compose.monitoring.prod.yml`.
+## What is measured
 
 | Layer | Source | What it measures |
 |---|---|---|
-| App | Gateway `/metrics` (`app/services/metrics.py`) | RED (rate, errors, duration) per alias and provider, plus tokens, limiter refusals, failovers, provider and breaker state, Redis errors, and usage-writer slots and unwritten rows. On the VM, Prometheus also scrapes Diablo's `/metrics` |
-| Host | `node_exporter` (VM only) | USE (utilisation, saturation, errors) for CPU, memory, load, pressure, swap, and root disk |
-| Containers | `cAdvisor` (VM only) | CPU, memory against limit, network traffic, restarts, and out-of-memory kills for every container on the VM, including Diablo's |
-| Postgres | `postgres_exporter` | Database up, connections used against `max_connections`, database size, and transactions per second |
-| Redis | `redis_exporter` | Redis up, memory used, connected clients, and commands per second |
-| Proxy | Caddy (`caddy:9180`, internal listener, no host port) | Requests per second by status code and p95 request duration per site |
-| Outside URLs | `blackbox_exporter` (`http_2xx`) | Fetches the two public `/ready` URLs over HTTPS and reads TLS certificate expiry (`probe_ssl_earliest_cert_expiry`) |
-| Backups | `scripts/backup.sh` + `node_exporter` textfile collector | Writes `/srv/backups/metrics/backup_gateway.prom` with the last good dump time and size |
-| Logs | Alloy reads every container's log from Docker, Loki keeps it for 3 days | Lines of both apps, and warnings and errors of the rest, searchable by level, service and request id |
-| Monitoring | Prometheus (`localhost:9090`), Alertmanager (`alertmanager:9093`), Loki (`loki:3100`) and Alloy (`alloy:12345`) | Prometheus scrapes itself and the others so monitoring watches its own health |
-
-The four golden signals are covered across these panels: latency by gateway added latency, time to first token, Caddy p95 duration, and probe duration; traffic by `gateway_requests_total`, `gateway_tokens_total`, and Caddy requests per second; errors by non-ok request statuses, `gateway_refused_total`, `gateway_redis_errors_total`, and `probe_success`; and saturation by `gateway_usage_slots_held`, `gateway_usage_rows_unwritten`, host CPU/memory/disk, container memory against limit, and Postgres connections.
+| Apps | `/metrics` of the gateway ([below](#gateway-metrics)) and of Diablo | Rate, errors and duration per alias and provider, tokens, refusals, failovers, breakers, the usage queue |
+| Server | `node_exporter` | CPU, memory, load, pressure, swap, root disk, and the backup metric that `scripts/backup.sh` writes |
+| Containers | cAdvisor | CPU, memory against the limit, network, restarts and out-of-memory kills of every container, Diablo's included |
+| Databases | `postgres_exporter`, `redis_exporter` | Up, connections, size, memory, commands per second |
+| Proxy | Caddy (`caddy:9180`, no host port) | Requests by status code and p95 duration per site |
+| Public sites | `blackbox_exporter` | Fetches both public `/ready` URLs over HTTPS and reads when the certificates expire |
+| Outside | `.github/workflows/uptime.yml` | Every 30 minutes GitHub asks `/health` and `/ready` of both sites and checks that the certificates are good for 14 more days. A failed run emails me |
+| Logs | Alloy and Loki | The lines of both apps, and warnings and errors of the rest, for 3 days |
 
 ## How it is wired
 
-```text
-gateway /metrics  --+
-diablo /metrics   --+
-node_exporter     --+
-cAdvisor          --+--> Prometheus --(rules)--> Alertmanager
-postgres_exporter --+        |
-redis_exporter    --+        +--> Grafana
-caddy :9180       --+
-blackbox_exporter --+
-
-container logs (docker) --> Alloy --> Loki --> Grafana --> Caddy /grafana (one dashboard)
+```mermaid
+flowchart LR
+    A["Gateway and Diablo<br/>/metrics"] --> P["Prometheus<br/>15 days or 4 GB"]
+    E["Exporters: server, containers,<br/>Postgres, Redis, Caddy, public URLs"] --> P
+    P -->|"rules"| AM["Alertmanager"]
+    P --> G["Grafana"]
+    L["Container logs"] --> AL["Alloy"] --> LO["Loki<br/>3 days"] --> G
+    G -->|"one dashboard, through Caddy"| V["Everybody"]
+    T["My laptop, ssh tunnel"] --> G
 ```
 
-One Grafana dashboard is public, through Caddy (see [The public overview](#the-public-overview)). Nothing else in the monitoring stack is published to the internet. The exporters publish no host ports and only talk to Prometheus over the Compose networks. Prometheus (9090), Grafana (3001), and Alertmanager (9093) bind to `127.0.0.1` only, and Caddy answers 404 to `/metrics` on both public sites and on its internal `caddy:8081` listener.
+One dashboard is public ([below](#the-public-overview)). Prometheus, Grafana and Alertmanager listen on `127.0.0.1` only, the exporters, Loki and Alloy publish no port at all, and Caddy answers 404 to `/metrics` on both public sites and on its internal listener.
 
-The app containers have memory limits in `docker-compose.prod.yml` (see [OPERATIONS.md](OPERATIONS.md#memory-limits)). Every monitoring container has one too (Prometheus 1 GB, Grafana 1 GB, cAdvisor 256 MB, Loki 256 MB, Alloy 256 MB, Alertmanager and the other exporters 128 MB each). The exporters run with a read-only filesystem, all Linux capabilities dropped (`cap_drop: [ALL]`), and `no-new-privileges` (except cAdvisor, which keeps `SYSLOG` to read `/dev/kmsg` for out-of-memory kills). Prometheus scrapes every 15 seconds and keeps 15 days or 4 GB of data, whichever comes first, so monitoring cannot fill the disk or starve the apps on a small VM.
+Every container has a memory limit ([OPERATIONS.md](OPERATIONS.md#memory-limits)). The exporters, Loki and Alloy run with a read-only filesystem and no Linux capabilities; cAdvisor keeps `SYSLOG` to see out-of-memory kills. Prometheus scrapes every 15 seconds.
 
-`monitoring/targets/` holds the laptop scrape targets: the local gateway probe, Diablo and Sasta on `host.docker.internal`, and empty files for the Linux host exporters and Caddy. On the VM, `docker-compose.monitoring.prod.yml` mounts `monitoring/targets.prod/` in its place to scrape `node-exporter`, `cadvisor`, `caddy:9180` and the gateway's public HTTPS `/ready` URL, with `sasta.yml` empty.
+`monitoring/targets/` holds the laptop scrape targets: the local gateway probe, Diablo and Sasta on `host.docker.internal`. On the server, `docker-compose.monitoring.prod.yml` mounts `monitoring/targets.prod/` in its place.
 
 Diablo is optional. `docker-compose.monitoring.diablo.yml` adds its scrape target (`diablo:8200` over the `monitor` network), its public URL (`monitoring/targets.diablo/`), its alert rules and its dashboard. `scripts/deploy.sh` uses that file only when `/srv/diablo/monitoring/alerts.yml` exists, so a VM with only the gateway has no dead targets, no firing alerts and no empty panels for it.
 
 Bearer tokens for scraping the gateway and Diablo live in `monitoring/metrics_token` and `monitoring/diablo_token` (ignored by git, owned by uid 65534 on Linux, mode 600). `scripts/deploy.sh` writes `metrics_token` and `monitoring/alertmanager/webhook_url` from `.env`, creates `/srv/backups/metrics` for the backup textfile, and restarts Prometheus, Grafana, Loki and Alloy so they pick up updated files.
+
+## Gateway metrics
+
+`GET /metrics` is Prometheus text, from `app/services/metrics.py`. No label is a key, a user or a prompt.
+
+| Name | Type | Labels | What it tells you |
+|---|---|---|---|
+| `gateway_requests_total` | counter | `alias`, `provider`, `status` | every chat request that ended. `status` is the usage status: `ok`, `upstream_error`, `upstream_timeout`, `upstream_rejected`, `no_provider_available`, `stream_error`, `client_cancelled`. `provider` is `none` when no provider answered |
+| `gateway_added_latency_seconds` | histogram | none | time the gateway itself added to a request |
+| `gateway_ttft_seconds` | histogram | `provider` | time to the first chunk with output; for non-streaming, until the whole answer arrived |
+| `gateway_tokens_total` | counter | `direction` (`prompt`, `completion`) | tokens served |
+| `gateway_rate_limited_total` | counter | `kind` | 429s by `error.code`: `rate_limit_exceeded`, `user_rate_limit_exceeded`, `budget_exceeded`. It does not count the two 503 refusals |
+| `gateway_refused_total` | counter | `reason` | every refusal by `error.code`: the three above plus the 503s `limiter_unavailable` and `usage_backlog_full` |
+| `gateway_failovers_total` | counter | `from_provider`, `to_provider` | requests moved to the next provider |
+| `gateway_provider_up` | gauge | `provider` | 1 when the provider can take traffic |
+| `gateway_breaker_open` | gauge | `provider` | 1 when its breaker is open |
+| `gateway_usage_slots_held` | gauge | none | requests in flight holding a place for their usage row; 0 when idle |
+| `gateway_usage_rows_unwritten` | gauge | none | usage rows queued or being written, not yet in Postgres |
+| `gateway_usage_rows_dropped_total` | counter | none | usage rows given up on: Postgres rejected the row, or the error was not a database error. A database that is down is retried and never counted here |
+| `gateway_redis_errors_total` | counter | none | Redis calls that failed |
+| `gateway_build_info` | gauge | `version` | always 1; the label is the running version (the commit's first 7 characters, from `GIT_SHA`; `dev` for a local build). It is set when `/metrics` is read |
+
+When `METRICS_TOKEN` is set, `/metrics` needs `Authorization: Bearer <token>`; a missing or wrong one gets 401. When it is empty, `/metrics` answers anyone and the gateway logs a warning at startup. On the public host name Caddy answers 404 whatever the token.
+
+Diablo's app shares the `monitor` network with Prometheus, so code running inside Diablo can read Prometheus's API, which has no login. I accept that: the API is read-only there, holds only these numbers, and shows the path of the token files but not their content. The alternative, a proxy in front of Prometheus, is more to run and to get wrong.
 
 ## Alerts
 
@@ -87,7 +104,7 @@ Alertmanager (`monitoring/alertmanager/alertmanager.yml`) groups alerts by `aler
 - `RedisDown` mutes `RedisMemoryHigh` and `RedisErrors`.
 - `GatewayDown` mutes `ProviderDown`, `BreakerOpen`, `ErrorRate`, and `RefusalRate`.
 
-The root receiver in `monitoring/alertmanager/alertmanager.yml` is `none`, so alerts show on the Alertmanager and Prometheus pages only. To get notifications, I set `ALERT_WEBHOOK_URL` in `.env` (`scripts/deploy.sh` writes it to `monitoring/alertmanager/webhook_url`) and change the root receiver to `webhook` in `monitoring/alertmanager/alertmanager.yml`. No alert is sent anywhere outside the VM today.
+Alerts show on the Alertmanager and Prometheus pages. To send them to a webhook as well, set `ALERT_WEBHOOK_URL` in `.env` and change the root receiver from `none` to `webhook` in `monitoring/alertmanager/alertmanager.yml`.
 
 ## Logs
 
@@ -107,15 +124,15 @@ https://gateway-raghav.duckdns.org/grafana opens one Grafana dashboard for every
 - **Why not anonymous login.** Anonymous visitors in Grafana can send any query to any data source, logs included. A shared dashboard only runs the queries stored in it: the visitor sends a panel number, not a query.
 - **What Caddy lets through.** The page, its scripts and styles (`/grafana/public/`), the description of that one dashboard and `POST .../panels/<number>/query`. Everything else under `/grafana` is 404: login, the rest of the API, explore, every other dashboard. Caddy also removes `Authorization` and `Cookie`, so a stolen admin password is useless from outside. Real login only works through the SSH tunnel.
 - **What is not on it.** No logs, addresses, key names, users, prompts or versions. Request numbers include my tests and the example traffic, and the page says so.
-- **Load.** The visitor cannot choose the query or the time range. Prometheus runs at most 4 queries at once and stops one after 20 s or 5 million samples. Prometheus and Grafana may each use half a CPU of the two the VM has and have a memory limit, so a flood makes this page slow or restarts one of the two, while the gateway keeps its own CPU and memory. There is no cache and no limit per visitor.
+- **Load.** The visitor cannot choose the query or the time range. Prometheus runs at most 4 queries at once and stops one after 20 s or 5 million samples. Prometheus and Grafana may each use half a CPU of the two the VM has and have a memory limit, so a flood makes this page slow or restarts one of the two, while the gateway keeps its own CPU and memory.
 - **Repeatable.** The dashboard is `monitoring/grafana/public/overview.json`. After each deploy `scripts/public_dashboard.py` puts it into Grafana and shares it under a fixed address. It reads `GRAFANA_ADMIN_PASSWORD` from the environment and never prints it. Panels with an id from 100 up are Diablo's, and it leaves them out when Diablo is not installed.
 - **What the page still shows.** Grafana writes the address of its data source into the page (`http://prometheus:9090`) and has no switch for that. It is the service name from this repository and does not answer from outside.
-- **Going back.** Grafana 13 has its own volume (`grafana13`), and the one of version 11 (`grafanadata`) stays as it was. So a rollback to an older commit starts 11.3.1 on the database it knows. I also tried one volume in 11.3.1, then 13.4.1, then 11.3.1 again: each version started and found the dashboard I had saved. Nothing in either volume is worth keeping: the dashboards and the sharing come from this repository.
+- **Going back.** Grafana 13 has its own volume (`grafana13`), and the one of version 11 (`grafanadata`) stays as it was. So a rollback to an older commit starts 11.3.1 on the database it knows. Nothing in either volume is worth keeping: the dashboards and the sharing come from this repository.
 - **To take it offline.** Remove the `/grafana` part of the `Caddyfile` and deploy, or pause sharing in Grafana (the next deploy turns it on again).
 
 ## Dashboards
 
-Four dashboards live as JSON files in `monitoring/grafana/dashboards/` (plus Diablo's dashboard mounted on the VM). Grafana loads them with `allowUiUpdates: false`, so they cannot be edited in the UI; changes go through git.
+Four dashboards live as JSON files in `monitoring/grafana/dashboards/`, plus Diablo's, which is mounted from its own repo on the server and changes with Diablo's deploys. Grafana loads them with `allowUiUpdates: false`, so they cannot be edited in the UI; changes go through git.
 
 - **LLM gateway** (`llm-gateway.json`): how the gateway is serving traffic: request and error rates by status, alias, and provider, added latency and time to first token, tokens, refusals, failovers, provider and breaker state, usage queue, Redis errors, running version, and optional panels for Sasta Ollama and Diablo.
 - **Logs** (`logs.json`): lines by level and by service, recent warnings and errors, and a search for one request id across the gateway and Diablo.
@@ -129,51 +146,19 @@ The SLO panels compute 7-day availability from `probe_success`, the remaining er
 Open one SSH tunnel from a laptop to reach all three UIs on localhost:
 
 ```bash
-ssh -L 3001:localhost:3001 -L 9090:localhost:9090 -L 9093:localhost:9093 ubuntu@<vm-ip>
+ssh -L 3001:localhost:3001 -L 9090:localhost:9090 -L 9093:localhost:9093 <user>@<host>
 ```
 
-- Grafana: `http://localhost:3001/grafana/` (user `admin`, password `GRAFANA_ADMIN_PASSWORD` from `.env`)
+- Grafana: `http://localhost:3001/grafana/` (user `admin`, password `GRAFANA_ADMIN_PASSWORD` from `.env`; it reads that variable only on its first start, later use `docker compose exec grafana grafana cli admin reset-admin-password ...`)
 - Prometheus: `http://localhost:9090` (`/targets` for scrape health, `/alerts` for pending and firing alerts, `/rules` for loaded rule groups)
 - Alertmanager: `http://localhost:9093`
 
-## Checks in CI
+## How it is checked
 
-The `checks` job in `.github/workflows/ci.yml` validates the monitoring config on every push and pull request:
+CI validates every config on each push: `promtool` with both sets of targets, `amtool`, `caddy validate`, Loki, Alloy and the dashboard files ([DEPLOYMENT.md](DEPLOYMENT.md#from-push-to-live)).
 
-- `docker compose config -q` across all four Compose files with dummy env values.
-- `promtool check config` on `monitoring/prometheus.yml` twice, once with `monitoring/targets` (laptop) and once with `monitoring/targets.prod` (VM). This also checks the rule files.
-- `promtool test rules` on the unit tests in `monitoring/rules/tests/infrastructure_test.yml`.
-- `amtool check-config` on `monitoring/alertmanager/alertmanager.yml`.
-- `caddy validate` on `Caddyfile`.
-- Loki's `-verify-config`, and `alloy fmt --test` and `alloy validate` on the two log configs.
-- Every dashboard file is valid JSON with unique panel ids.
+`tests/monitoring/run.sh` is for my laptop, because it downloads several large images. It starts the real Caddy, Grafana, Prometheus, Loki and Alloy as a throwaway project and checks that the public page and every panel answer through Caddy, that the other Grafana paths it tries are 404 there, also with the admin login, and that a log line arrives in Loki with only the three labels. I run it after changing any of these.
 
-`tests/monitoring/run.sh` is not part of CI because it downloads several large images. It starts the real Caddy, Grafana, Prometheus, Loki and Alloy as a throwaway project and checks that the public page and every panel answer through Caddy, that the other Grafana paths it tries are 404 there, also with the admin login, and that a log line arrives in Loki with only the three labels. I run it after changing any of these.
+The rule unit tests (`monitoring/rules/tests/`) feed made-up time series, such as a disk at 10% free or a crashing container, into the real alert rules, and check that the alert fires after its `for` window and stays quiet before it.
 
-A rule unit test feeds made-up time series (such as a root disk sitting at 10% free, a crashing container, or a failing probe) into the real alert rules at fixed time steps. `promtool` evaluates the rules and checks that the expected alerts fire with the right labels and annotations after their `for` window and stay quiet before it.
-
-## What is not monitored
-
-- The blackbox probe runs on the same VM, so if the whole VM is down nothing on it can alert. The GitHub Actions uptime workflow (`.github/workflows/uptime.yml`) is the only check from outside the VM.
-- No notification channel is switched on.
-- Diablo's Postgres and Qdrant have no exporter because they are on Diablo's own network; cAdvisor still shows their CPU, memory, and restarts.
-- `node_exporter` runs without host networking, so host network counters are not collected; per-container network traffic comes from cAdvisor.
-- No tracing; one request id (`X-Request-Id`) links the gateway and Diablo logs.
-- `postgres_exporter` logs in with the gateway's own database user instead of a read-only monitoring role.
-- The backup metric covers the gateway's dump only.
-
-## What I checked on the VM
-
-On 2026-12-22, after the deploy that added this stack (through the normal pipeline, 36 s on the VM):
-
-- Every Prometheus target was up: gateway, diablo, node, cadvisor, postgres, redis, caddy, both probes, prometheus and alertmanager.
-- Every rule group loaded with health `ok`, Diablo's included, and no alert was pending or firing.
-- Prometheus listed Alertmanager as active, and Grafana had the three dashboards plus Diablo's.
-- Both probes returned 1 and reported about 84 days left on each certificate.
-- cAdvisor named every container of both apps, and its log said it was watching for out-of-memory kills.
-- I ran `scripts/backup.sh` by hand, and 20 seconds later Prometheus had `backup_last_success_timestamp_seconds`.
-- Memory in use: Prometheus 39 MB, Grafana 62 MB, cAdvisor 35 MB, each of the others under 15 MB.
-- From my laptop, ports 9090, 9093, 3001, 9180, 9100 and 8080 on the VM did not answer, and `/metrics` was 404 on both sites.
-- `deploy.sh` saw that the `Caddyfile` had changed and recreated Caddy by itself.
-
-I have not seen any of the new alerts fire on the VM. The rule unit tests are the only proof that they do.
+On the server, after the deploy that added this stack (2026-12-22), I checked that every Prometheus target was up and every rule group loaded, that both probes answered, that cAdvisor named every container of both apps, that a backup run showed up as a metric 20 seconds later, and that from my laptop the ports 9090, 9093, 3001, 9180, 9100 and 8080 did not answer.

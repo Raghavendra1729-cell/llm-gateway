@@ -1,42 +1,43 @@
 # Architecture
 
-How the gateway works inside, and where it runs. How a commit gets onto the VM is in [DEPLOYMENT.md](DEPLOYMENT.md), monitoring is in [OBSERVABILITY.md](OBSERVABILITY.md), and running it day to day (backups, logs, failures) is in [OPERATIONS.md](OPERATIONS.md).
+How the gateway works inside, and where it runs. How a commit gets onto the server is in [DEPLOYMENT.md](DEPLOYMENT.md), monitoring in [OBSERVABILITY.md](OBSERVABILITY.md), and what to do when something is wrong in [OPERATIONS.md](OPERATIONS.md).
 
-## High level
-
-### Parts
-
-- HTTP layer: FastAPI, async, one shared httpx client for upstream calls. I used Python 3.13 and FastAPI so all three projects share one stack.
-- Auth: gateway key to key record.
-- Limits: one atomic Redis script for requests per minute, tokens per minute, tokens per day and an optional per-user requests per minute. I used one script and not separate checks because a request failing a later check would already be charged for the earlier ones (D1). This gateway is the one place rate limiting lives (D25).
-- Router: alias to an ordered list of providers, so I can change providers without touching Diablo (D18). It skips providers that are down, disabled, unconfigured (empty `api_key_env`, such as HF locally), have an open breaker or lack a capability the request uses.
-- Usage queue with a background writer to Postgres, and a counter for refused requests with its own writer. I did not write the row inside the request because that fails when Postgres is down (D14).
-- Provider client, stream relay and a background health checker.
-- Admin API and a small React dashboard served at `/dashboard`: a public page with example traffic only, and the admin pages under `/dashboard/admin`. The Dockerfile has three targets: `dashboard` (builds the UI), `mock` and `gateway` (the default, API plus built UI).
-- Two mock providers (OpenAI format) for tests, demos and the load test. They are real servers with runtime controls; I did not patch HTTP in the tests (D22).
-
-### One request
+## The path of one request
 
 ```mermaid
 flowchart TD
-    C[Client] --> A[Auth: key lookup]
-    A -->|bad key| E1[401]
-    A --> R[Router: targets with the needed capabilities, usable ones in order]
-    R -->|unknown model, or none usable| E4[400 or 503, no slot and no quota used]
-    R --> Q[Reserve a usage slot]
-    Q -->|queue full| E3[503]
-    Q --> L[Admit script: limits and budget]
-    L -->|over limit| E2[429 or 503, counted as refused]
-    L --> P[Provider attempt]
-    P -->|fails before first chunk: next target| P
-    P --> S[Relay to client]
-    S --> CL[Call.close: row queued, limits settled]
-    CL --> U[Usage queue]
-    U --> W[Writer]
-    W --> PG[(Postgres)]
+    C["POST /v1/chat/completions"] --> A["Auth: key from the Redis cache,<br/>else from Postgres"]
+    A -->|"bad key"| E1["401"]
+    A --> R["Router: providers of the alias that can<br/>do what the request needs and are usable"]
+    R -->|"unknown model, or none usable"| E2["400 or 503"]
+    R --> Q["Reserve a place in the usage queue"]
+    Q -->|"queue full"| E3["503"]
+    Q --> L["Admit: one Lua script checks requests,<br/>tokens, budget and the user's limit"]
+    L -->|"over a limit, or Redis unsure"| E4["429 or 503"]
+    L --> P["Call a provider"]
+    P -->|"failed before the first chunk:<br/>next provider, at most MAX_TRIES"| P
+    P -->|"all failed"| E5["error of the last failure"]
+    P --> S["Relay the answer"]
+    S --> CL["Call.close: queue the usage row,<br/>settle the limits by real usage"]
+    E5 --> CL
+    CL --> W["Background writer, in batches"]
+    W --> PG[("Postgres")]
 ```
 
-The router runs before the slot and the limits, so a request for an unknown model or with no usable provider takes no slot, uses no quota and is not counted as refused. A failure before the first chunk moves on to the next target the router picked, at most `MAX_TRIES` in all; a target that stopped being usable in the meantime is skipped.
+The router runs before the queue and the limits, so a request for an unknown model or with no usable provider takes no slot, uses no quota and is not counted as refused. A failure before the first chunk moves on to the next target the router picked, at most `MAX_TRIES` in all; a target that stopped being usable in the meantime is skipped.
+
+### The parts
+
+| Part | Responsibility |
+|---|---|
+| `app/api/` | Routes: read the request, call a service, shape the response. `chat.py` also watches for a client that leaves, because Starlette does not cancel a handler then |
+| `app/services/` | The logic. `auth` (keys), `router` (alias to usable providers), `limiter` and its Lua scripts, `proxy` (provider call and failover), `sse` (stream relay), `chat` (the life of one call), `usage` and `refusals` (writers), `status`, `health` and `breaker` (provider state), `demo` and `sim` (the public example) |
+| `app/clients/` | One HTTP client with a connection pool per provider address, the Redis client, the Postgres pool |
+| `app/repositories/` | The SQL queries |
+| `app/db/` | Numbered SQL migrations, applied when the gateway starts |
+| `admin-ui/` | React and TypeScript: the public page and the admin pages, served by the gateway at `/dashboard` |
+| `mock_provider/` | A fake OpenAI-style provider for the tests, the load tests and the public example |
+| `scripts/`, `ops/`, `monitoring/`, `loadtest/` | Deploy, backup and setup scripts, the deploy key's command, Prometheus, Grafana, Loki and Alloy config, k6 scripts and results |
 
 ### Stores
 
@@ -47,7 +48,7 @@ The router runs before the slot and the limits, so a request for an unknown mode
 | Process memory | provider health, breaker state, disable flags, usage queue, refusal counters, Redis-down fallback buckets | Per copy of the gateway |
 | YAML config | providers, aliases, capabilities | Changes rarely, reviewed in git |
 
-### Failures
+### When a part fails
 
 | What breaks | What happens |
 |---|---|
@@ -59,90 +60,28 @@ The router runs before the slot and the limits, so a request for an unknown mode
 | Provider returns another 4xx | Next target, breaker untouched. If nothing else answers, the caller gets the last failure's error; for a 4xx that is `upstream_rejected` with the provider's status |
 | Provider never answers | Fails at `timeout_s` (non-streaming) or `first_token_timeout_s` (streaming), then the next target |
 | Provider fails after first chunk | Error event, then `[DONE]`, status `stream_error`, partial usage recorded. No retry |
+| All connections to a provider are in use (500 per provider, 1 s wait) | Next target, breaker untouched. If nothing else is left, 503 `no_provider_available` with `Retry-After` |
 | All targets fail | The last failure decides: 502, 504 for a timeout, 429 for rate limiting, the provider's 4xx for a rejection |
 | No usable provider | 503 `no_provider_available`, no quota spent |
 | Client disconnects | Upstream call cancelled, status `client_cancelled`. The reservation is kept once a provider had the request, refunded if none did |
 | Redis refuses connections | Local buckets: requests capped at `FALLBACK_RPM`, the key's tpm, no budget check. Redis is skipped for `REDIS_RETRY_S` |
 | Redis times out | 503 `limiter_unavailable` with `Retry-After`, Redis skipped for `REDIS_RETRY_S` |
 | Postgres down | Auth uses cached keys while they last, else 503 `auth_unavailable`. Usage rows wait in the queue. Queue full gives 503 `usage_backlog_full` |
-| Gateway stops | Open streams are cancelled after 10 s, their rows written, usage queue and refusal counters flushed. A crash loses what is still in memory |
+| Gateway stops | Open streams are cancelled after 10 s, their rows written, usage queue and refusal counters flushed. What is only in memory does not survive a kill |
 
 Requests refused at admission (rate limit, user limit, budget, limiter unavailable, usage queue full) are counted per minute, key and reason in `refused_requests`. They write no usage row.
 
-## Low level
-
-### Module layout
-
-```
-app/
-  config.py          settings and providers YAML loader
-  main.py            FastAPI app factory, lifespan, route and dashboard mounting
-  errors.py          OpenAI-shaped error responses and handlers
-  logging.py         JSON log formatter with request id
-  middleware.py      request id, body size cap, JSON 500, per-request cleanup
-  api/
-    chat.py          /v1/chat/completions, /v1/models, disconnect watcher
-    admin.py         /admin/* keys, usage, refusals, providers, session
-    public.py        /public/* read-only demo stats and demo runner endpoints
-    system.py        /health, /ready, /v1/status, /metrics
-    deps.py          gateway key auth, admin key auth with login limit, client address
-  services/
-    auth.py          key hashing, HMAC Redis cache, lookup and revoke tombstones
-    limiter.py       Redis rate/budget admission and settle, fallback buckets, login attempts
-    bucket.lua       shared Redis token-bucket helpers
-    admit.lua        atomic check and deduction of request, token, user and budget limits
-    settle.lua       post-call token and budget adjustment (or refund)
-    attempts.lua     per-address admin login attempt bucket
-    chat.py          Call lifecycle and request orchestration
-    proxy.py         provider failure classification, failover loop, response forwarding
-    router.py        alias to usable provider targets with capability filtering
-    status.py        per-process ProviderStatus (health, disable flags, breakers)
-    health.py        background provider health checker
-    breaker.py       per-provider count-based circuit breaker
-    usage.py         bounded usage queue, slot reservation, background batch writer
-    refusals.py      in-process refusal counters and periodic upsert flusher
-    metrics.py       Prometheus registry and metric definitions
-    sse.py           SSE chunk relay and usage extraction
-    tokens.py        character-based token estimation
-    demo.py          example traffic runner and Redis demo rate limits
-    sim.py           loopback-only simulated provider mounted at /sim
-    ttl_cache.py     in-memory TTL cache with per-key lock for public stats
-  clients/
-    provider.py      shared httpx client for upstream providers
-    redis.py         Redis client setup and connection-refused vs timeout guard
-    db.py            asyncpg pool setup and DB error types
-  repositories/
-    keys.py          api_keys queries
-    usage.py         usage_records inserts, summaries and paged queries
-    refusals.py      refused_requests upserts and queries
-    provider_events.py  provider_events inserts and queries
-    public_stats.py  demo-key-only read queries and demo row expiry/deletion
-  schemas/
-    chat.py          chat completion request validation
-    admin.py         admin key create and update models
-    public.py        bodies of POST /public/demo and /public/try
-  db/
-    migrate.py       applies numbered .sql files from db/migrations/
-mock_provider/       fake OpenAI-compatible provider for tests, demos and load tests
-admin-ui/            React + TypeScript public and admin dashboard
-scripts/             seed_key.py, deploy.sh, backup.sh, restore-test.sh, vm-setup.sh
-ops/                 vm-deploy (ssh forced-command dispatcher), crontab.example
-monitoring/          prometheus.yml, blackbox.yml, rules/, targets/, targets.prod/, alertmanager/, grafana/
-caddy-sites/         extra Caddy site files written by other apps on the VM
-loadtest/            k6 scripts and saved results
-```
-
-Routes parse the request, call a service and shape the response. Services hold the logic. Clients and repositories do the I/O. The chat route is not that thin: it also runs the disconnect watcher, because Starlette does not cancel a handler when the client leaves. It runs the work and a watcher as two tasks, cancels the work if the client goes, and returns 499.
+## Details
 
 ### Tables
 
 - `api_keys`: id, name, key_hash (unique), key_prefix, rpm_limit, tpm_limit, daily_tokens, user_rpm_limit (nullable), active, created_at.
 - `usage_records`: id, request_id (unique, made by the gateway), client_request_id, key_id, alias, provider, model, prompt_tokens, completion_tokens, tokens_estimated, status, failovers, ttft_ms, total_ms, gateway_ms, created_at. Indexes on (key_id, created_at), client_request_id and created_at.
-- `refused_requests`: minute, key_id, status, count. Primary key (minute, key_id, status). Why counters and not rows: a key holder could otherwise write one row per refusal as fast as they can send requests. Counters cost at most one row per key, reason and minute.
+- `refused_requests`: minute, key_id, status, count. Primary key (minute, key_id, status). Counters and not rows ([D15](DECISIONS.md#d15-refused-requests-are-counters-not-rows)).
 - `provider_events`: id, provider, event, detail, created_at.
 - `schema_migrations`: names of applied migrations.
 
-Counters are held in process and written with one upsert every `REFUSALS_FLUSH_S` (5 s). If the write fails they stay in memory and are retried. They are flushed on shutdown and lost on a crash.
+Counters are held in process and written with one upsert every `REFUSALS_FLUSH_S` (5 s). If the write fails they stay in memory and are retried. They are flushed on shutdown.
 
 ### Redis keys
 
@@ -159,7 +98,7 @@ Counters are held in process and written with one upsert every `REFUSALS_FLUSH_S
 | `demo:tries:{minute}` | single requests from all visitors in this minute for `POST /public/try` (60, expires after 60 s) |
 | `demo:try:{address}` | per-address bucket for `POST /public/try` (10 a minute) |
 
-The `key:` name is HMAC-SHA256 of the sha256 of the key, with the secret `KEY_CACHE_SECRET` (random per process when empty, so set it when several processes share Redis). Someone who writes a record into Redis cannot place it under a token they choose. Limit: with Redis write access they can still overwrite entries or delete budgets, so Redis is published on 127.0.0.1 only. Breaker and health state are not in Redis.
+The `key:` name is HMAC-SHA256 of the sha256 of the key, with the secret `KEY_CACHE_SECRET` (random per process when empty, so set it when several processes share Redis). Someone who writes a record into Redis cannot place it under a token they choose. Redis is published on 127.0.0.1 only, and on no host port on the server. Breaker and health state are not in Redis.
 
 ### Keys
 
@@ -216,40 +155,38 @@ The relay forwards upstream SSE lines as they arrive without re-serialising them
 
 Before admit, a request reserves a slot (`UsageWriter.reserve`). If unwritten rows plus held slots are already `USAGE_BUFFER_MAX`, it gets 503 `usage_backlog_full`. This is back-pressure: with Postgres down, new requests are refused rather than run unrecorded. It also caps in-flight requests per process. The writer inserts batches with `ON CONFLICT (request_id) DO NOTHING` and retries with backoff. `/metrics` shows `gateway_usage_slots_held` (0 when idle) and `gateway_usage_rows_unwritten`.
 
-### Observability
-
-One JSON log line per output line, with the request id. One access line per chat request. No prompt or answer text, and only the key prefix, is logged. Metrics have no key or user labels. `/metrics` needs `METRICS_TOKEN` as a bearer when set. The public `/v1/status` shows the running version (the commit's first 7 characters, from `GIT_SHA`) and, per provider, only name, health and last seen. `gateway_build_info{version}` on `/metrics` carries the same version. The client's `X-Request-Id` (checked against `^[A-Za-z0-9._:-]{1,64}$`, else replaced) goes to the provider and onto every log line.
-
 ## Where it runs
 
-One Oracle Cloud Always Free VM (VM.Standard.A1.Flex, arm64, Ubuntu 24.04) runs both of my services with Docker Compose, as two Compose projects. The gateway project (`/srv/gateway`) has the gateway, its Postgres and Redis, Caddy, Prometheus, Grafana, Alertmanager and the monitoring exporters ([OBSERVABILITY.md](OBSERVABILITY.md)). The Diablo project (`/srv/diablo`) has the Diablo app, its Postgres and Qdrant. One Caddy, from the gateway project, serves both public host names with Let's Encrypt certificates: https://gateway-raghav.duckdns.org and https://diablo-raghav.duckdns.org.
+One free Oracle Cloud VM (arm64, 2 cores, 12 GB) runs both of my services with Docker Compose, as two Compose projects. The gateway project (`/srv/gateway`) has the gateway, its Postgres and Redis, Caddy, and the whole monitoring stack ([OBSERVABILITY.md](OBSERVABILITY.md)). The Diablo project (`/srv/diablo`) has the Diablo app, its Postgres and Qdrant. One Caddy, from the gateway project, serves both public host names with Let's Encrypt certificates: https://gateway-raghav.duckdns.org and https://diablo-raghav.duckdns.org.
 
 ```mermaid
 flowchart LR
-  U[Visitors] -->|HTTPS 443| C
-  subgraph VM[Oracle Cloud VM, arm64, Docker Compose]
-    C[Caddy, gateway project]
-    subgraph G[gateway project]
-      GW[gateway] --> PG1[(Postgres)]
-      GW --> R[(Redis)]
-      P[Prometheus] --> GF[Grafana]
-      P --> AM[Alertmanager]
+    U["Visitors"] -->|"HTTPS 443"| C
+    subgraph VM["Oracle Cloud VM, Docker Compose"]
+        subgraph G["gateway project"]
+            C["Caddy"] -->|"gateway host, and caddy:8081<br/>for Diablo"| GW["gateway"]
+            GW --> PG1[("Postgres")]
+            GW --> R[("Redis")]
+            P["Prometheus"] -.->|"scrapes"| GW
+            P --> AM["Alertmanager"]
+            GF["Grafana"] --> P
+            GF --> LO[("Loki")]
+            AL["Alloy: logs of all containers"] --> LO
+            C -->|"/grafana, one dashboard"| GF
+        end
+        subgraph D["diablo project"]
+            DB["diablo app"] --> PG2[("Postgres")]
+            DB --> QD[("Qdrant")]
+        end
+        C -->|"diablo host"| DB
+        DB -->|"model calls to caddy:8081"| C
+        P -.->|"scrapes"| DB
     end
-    subgraph D[diablo project]
-      DB[diablo app] --> PG2[(Postgres)]
-      DB --> Q[(Qdrant)]
-    end
-    C -->|gateway host| GW
-    C -->|diablo host| DB
-    DB -->|caddy:8081| C
-    P -.->|scrape| GW
-    P -.->|monitor network| DB
-  end
-  GW -->|HTTPS| HF[Hugging Face router]
+    GW -->|"HTTPS"| HF["Hugging Face router"]
 ```
 
-- **Request path.** Visitor, then Caddy, then the Diablo app, then `caddy:8081`, then the gateway, then the Hugging Face router. Diablo does not call the gateway directly. The gateway is not on the `edge` network; Diablo reaches it through a second Caddy listener, `caddy:8081` (see the end of the `Caddyfile`), which publishes no host port. That way the gateway only sees Caddy's address and the `X-Forwarded-For` header that Caddy writes (`TRUST_X_FORWARDED_FOR` is forced on in `docker-compose.prod.yml`), not one a container made up. `/metrics` answers 404 on both Caddy listeners.
+- **A question to Diablo** goes visitor, Caddy, Diablo, `caddy:8081`, gateway, Hugging Face router. Diablo reaches the gateway through a second Caddy listener that publishes no host port. That way the gateway only sees Caddy's address and the `X-Forwarded-For` header that Caddy writes (`TRUST_X_FORWARDED_FOR` is forced on in `docker-compose.prod.yml`), not one a container made up. `/metrics` answers 404 on both Caddy listeners.
 - **Networks.** `edge` has Caddy and the Diablo app only. `monitor` has Prometheus and the Diablo app only, so Prometheus can scrape `diablo:8200`. Each project also has its own default network. Postgres, Redis and the gateway are on the gateway project's default network only.
-- **Ports.** Only 22, 80 and 443 answer from outside. From outside I checked that 3001, 9090, 5432, 6379, 6333, 8100 and 8200 are closed. Prometheus, Grafana and Alertmanager are bound to 127.0.0.1; the exporters, Loki and Alloy publish no host ports. Caddy passes one public Grafana dashboard on under `/grafana` and answers 404 for the rest of Grafana.
-- **Models.** Only the Hugging Face router is a provider on the VM (`providers.prod.yaml`). Sasta Ollama runs only on my Mac and is not deployed. Diablo's own Hugging Face fallback is off on the VM, so if the gateway is down the chat answers `model_unavailable`.
+- **Ports.** Only 22, 80 and 443 answer from outside. Prometheus, Grafana and Alertmanager are bound to 127.0.0.1; the exporters, Loki and Alloy publish no host ports. Caddy passes one public Grafana dashboard on under `/grafana` and answers 404 for the rest of Grafana.
+- **Models.** The Hugging Face router is the provider for real requests on the VM (`providers.prod.yaml`); the simulated ones answer the public example. Sasta Ollama runs only on my Mac. Diablo's own Hugging Face fallback is off on the VM, so if the gateway is down the chat answers `model_unavailable`.
 - **The same picture in Diablo's repo:** [ARCHITECTURE.md](https://github.com/Raghavendra1729-cell/Diablo/blob/main/docs/ARCHITECTURE.md#where-it-runs).
