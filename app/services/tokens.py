@@ -3,8 +3,14 @@ import math
 
 
 def body_chars(payload: dict) -> int:
-    """Characters of the whole request, so tools, schemas and images count too."""
-    return len(json.dumps(payload, separators=(",", ":"), ensure_ascii=False))
+    """Characters of the whole request, so tools, schemas and images count too.
+
+    ValueError when the body cannot be sent on as JSON: Python reads 1e999 as infinity and accepts
+    half of a surrogate pair, but the HTTP client can write neither.
+    """
+    text = json.dumps(payload, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    text.encode()
+    return len(text)
 
 
 def chars_to_tokens(chars: int) -> int:

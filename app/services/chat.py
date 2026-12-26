@@ -156,7 +156,13 @@ async def handle(call: Call, body: ChatRequest) -> Reply:
     targets = router.targets_for(
         state.providers, body.model, state.provider_status, router.capabilities_used(payload)
     )
-    prompt_chars = tokens.body_chars(payload)
+    try:
+        prompt_chars = tokens.body_chars(payload)
+    except ValueError as exc:
+        # Must stop here: further on it would look like the provider's fault and count against it.
+        raise GatewayError(
+            400, "invalid_request", "the body has a number or a character that JSON cannot carry"
+        ) from exc
     estimate = tokens.estimate_request(prompt_chars, cap, body.n or 1)
     if body.max_tokens is None and body.max_completion_tokens is None:
         payload["max_tokens"] = cap

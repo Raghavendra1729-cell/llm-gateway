@@ -10,6 +10,7 @@ from app.services.metrics import Metrics
 from app.services.proxy import (
     TargetFailed,
     check_status,
+    complete,
     first_working,
     open_stream,
     relay_stream,
@@ -174,3 +175,31 @@ async def test_half_open_trial_abandoned_before_it_is_read_gives_the_trial_back(
         await opened.stack.aclose()
     assert status.breakers["a"].state == "half_open"
     assert status.begin("a") is not None
+
+
+async def test_a_provider_that_drips_bytes_for_ever_still_times_out():
+    """Each byte resets the read timeout of the HTTP client, so only a total time stops this."""
+
+    async def drip(reader, writer):
+        try:
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
+            while True:
+                writer.write(b" ")
+                await writer.drain()
+                await asyncio.sleep(0.05)
+        except OSError:
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(drip, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    status, _, _ = setup()
+    config = ProviderConfig(base_url=f"http://127.0.0.1:{port}", timeout_s=0.3)
+    async with httpx.AsyncClient(trust_env=False) as client, asyncio.timeout(3):
+        with pytest.raises(GatewayError) as caught:
+            await complete(client, [Target("a", config, "m")], {}, "r", CallRecord(), 1, status)
+    server.close()
+    assert (caught.value.status, caught.value.code) == (504, "upstream_timeout")
+    assert status.breakers["a"].state == "open"

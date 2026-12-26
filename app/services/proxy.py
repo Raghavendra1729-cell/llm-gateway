@@ -201,12 +201,14 @@ async def complete(
 ) -> dict:
     async def attempt(target: Target) -> dict:
         try:
-            response = await provider.post_json(
-                client, target, upstream_body(body, target, False), request_id
-            )
+            # httpx only limits the wait between two reads, so a slow drip needs a total as well.
+            async with asyncio.timeout(target.config.timeout_s):
+                response = await provider.post_json(
+                    client, target, upstream_body(body, target, False), request_id
+                )
             check_status(target, response)
             payload = response.json()
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, TimeoutError) as exc:
             raise as_target_failure(exc) from exc
         except ValueError as exc:
             raise TargetFailed("bad json") from exc

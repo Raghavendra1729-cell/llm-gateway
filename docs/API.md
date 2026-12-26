@@ -50,7 +50,7 @@ When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 20
 
 | Status | `error.code` | When |
 |---|---|---|
-| 400 | `invalid_request` | bad body, unknown alias (the message lists the ones that exist), cost fields out of range, request bigger than the key's tpm or budget, or no provider in the alias supports a capability the request uses |
+| 400 | `invalid_request` | bad body (also a number like `1e999` or half of a surrogate pair, which cannot be sent on as JSON), unknown alias (the message lists the ones that exist), cost fields out of range, request bigger than the key's tpm or budget, or no provider in the alias supports a capability the request uses |
 | provider's 4xx | `upstream_rejected` | see above |
 | 401 | `invalid_api_key` | missing, unknown or revoked key. A token that is not `gw_` plus 32 characters of `A-Z a-z 0-9 _ -` is refused before Redis or Postgres is asked; a well-shaped key Postgres does not know is remembered as unknown for 10 s |
 | 404 / 405 | `not_found` / `method_not_allowed` | unknown path / wrong method |

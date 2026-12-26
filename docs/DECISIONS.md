@@ -46,7 +46,7 @@ Each entry says what I chose, the main alternative I rejected, and why.
 ## D8. What counts against the breaker
 - **Choice:** Only provider faults: connection errors, timeouts, 5xx, empty or broken answers, a 200 with a provider-side `error`, a stream cut mid-way. A 429 means busy: fail over, no count. A 404 fails over without counting and logs an error. Any other 4xx (and a 200 whose error the request caused) fails over without counting; if nothing else answers, the caller gets `upstream_rejected` with that status. The caller gets the error of the last failure.
 - **Rejected:** Counting every non-2xx (one caller sending bad bodies could take the provider from everyone).
-- **Why:** The breaker is shared by all keys.
+- **Why:** The breaker is shared by all keys. For the same reason a body that cannot be sent on as JSON is a 400 before a provider is chosen ([incidents.md](incidents.md#a-bad-number-in-one-request-opened-the-breaker-for-everyone)).
 
 ## D9. Credential errors keep a provider down
 - **Choice:** A 401, 402 or 403 marks the provider down, fails over and logs an error. It works even without a health URL. It stays down until I enable it in the admin API or restart; pings do not bring it back.
@@ -92,7 +92,7 @@ Each entry says what I chose, the main alternative I rejected, and why.
 - **Why:** At most one row per key, reason and minute.
 
 ## D16. Graceful shutdown
-- **Choice:** uvicorn `--timeout-graceful-shutdown 10`, Compose `stop_grace_period: 30s`. Open streams are cancelled after 10 s, their rows written, the usage queue and refusal counters flushed. `tests/integration/test_shutdown.py` covers it.
+- **Choice:** uvicorn `--timeout-graceful-shutdown 10`, Compose `stop_grace_period: 30s`. Open streams are cancelled after 10 s, the gateway waits up to 2 s for them to end and queue their rows, the usage queue and refusal counters flushed. `tests/integration/test_shutdown.py` covers it.
 - **Rejected:** uvicorn's default, which waits for every stream to end. Docker kills the container after its own 10 s, so a long stream was killed before its row was written.
 - **Why:** A normal restart should lose no accounting.
 
@@ -117,7 +117,7 @@ Each entry says what I chose, the main alternative I rejected, and why.
 - **Why:** Diablo visitors type free text; I do not want it in a second system.
 
 ## D21. Public endpoints
-- **Choice:** `/v1/status` is open and shows the running version and, per provider, only name, usable and last seen. `/metrics` needs `Authorization: Bearer <METRICS_TOKEN>` (scheme in any case) when it is set and is open when it is empty, with a warning at startup.
+- **Choice:** `/v1/status` is open and shows the running version and, per provider, only name, usable, state and last seen. `/metrics` needs `Authorization: Bearer <METRICS_TOKEN>` (scheme in any case) when it is set and is open when it is empty, with a warning at startup.
 - **Rejected:** Full admin view on public status. Closing `/metrics` when the token is empty: on a laptop Prometheus and the tests scrape it without one, and closing it would need a second setting to open it again.
 - **Why:** Public endpoints show nothing per key. Metrics have no key or user labels either.
 - **Note:** Set `METRICS_TOKEN` on a public host. As a second layer, the `Caddyfile` answers 404 for `/metrics`.

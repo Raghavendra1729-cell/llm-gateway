@@ -63,3 +63,9 @@ Real problems I hit while building the gateway. Each one says what I saw, why it
 - **Seen:** While reading the relay code I asked what happens when a provider sends `{"error": ...}` as an event after some text. A test showed that the event went to the caller with the provider's own text.
 - **Cause:** Only the first event of a stream was checked for an error, so the rest of the stream was relayed and counted as a good one.
 - **Fix:** Every event is checked, also one that carries text or usage next to the error. The caller gets the gateway's own error event and `[DONE]`, and the row says `stream_error`.
+
+## A bad number in one request opened the breaker for everyone
+
+- **Seen:** While reviewing the code I sent `"temperature": 1e999`. The caller got a 502, and after five of these the breaker of a healthy provider was open, so every key lost it for 20 seconds. With `"stream": true` the same body gave a 500.
+- **Cause:** Python reads `1e999` as infinity, and the HTTP client refuses to write infinity as JSON. That `ValueError` was raised in the same block that catches a broken answer from the provider, so my own failed send was counted as the provider's fault. Half of a surrogate pair (`"\ud800"`) in a message did the same.
+- **Fix:** The gateway checks that the body can be written as JSON when it counts the characters for the estimate, before any limit or provider, and answers 400. A test sends six such requests and checks that no provider was called and the breaker is closed.

@@ -31,7 +31,7 @@ The router runs before the queue and the limits, so a request for an unknown mod
 | Part | Responsibility |
 |---|---|
 | `app/api/` | Routes: read the request, call a service, shape the response. `chat.py` also watches for a client that leaves, because Starlette does not cancel a handler then |
-| `app/services/` | The logic. `auth` (keys), `router` (alias to usable providers), `limiter` and its Lua scripts, `proxy` (provider call and failover), `sse` (stream relay), `chat` (the life of one call), `usage` and `refusals` (writers), `status`, `health` and `breaker` (provider state), `demo` and `sim` (the public example) |
+| `app/services/` | The logic. `auth` (keys), `router` (alias to usable providers), `limiter` and its Lua scripts, `proxy` (provider call, failover, stream relay), `sse` (reads stream events), `chat` (the life of one call), `usage` and `refusals` (writers), `status`, `health` and `breaker` (provider state), `demo` and `sim` (the public example) |
 | `app/clients/` | One HTTP client with a connection pool per provider address, the Redis client, the Postgres pool |
 | `app/repositories/` | The SQL queries |
 | `app/db/` | Numbered SQL migrations, applied when the gateway starts |
@@ -143,7 +143,7 @@ Each attempt gets a generation number. When the breaker changes state the genera
 
 `kind_of(status)` names each provider failure once: busy (429), credentials (401, 402, 403), not_found (404), rejected (other 4xx), fault (5xx, transport errors, timeouts, broken answers). `BREAKER_ACTION` and `failure_error` both read from it. Only faults count against the breaker. A 200 whose body or first event carries an `error` is classed by its type: provider-side is a fault, request-side is rejected.
 
-Failover is allowed only before the first chunk goes to the client. For a stream the proxy pulls the first chunk before it starts the response, so the headers name the provider that really answered. `first_token_timeout_s` covers connect, headers and the first event; `timeout_s` is the read timeout for a non-streaming call and the idle time between chunks.
+Failover is allowed only before the first chunk goes to the client. For a stream the proxy pulls the first chunk before it starts the response, so the headers name the provider that really answered. `first_token_timeout_s` covers connect, headers and the first event; `timeout_s` is the time limit for a whole non-streaming call, and for a stream the idle time between chunks.
 
 The relay forwards upstream SSE lines as they arrive without re-serialising them; it parses a copy to read usage. It reads upstream only after the client took the previous chunk, so nothing is buffered without bound. The gateway sets `stream_options.include_usage`; without provider usage, tokens are estimated from the characters of content, reasoning and tool calls, and `tokens_estimated` is true. `ok` is set only after `[DONE]`; an unexpected end is `stream_error`. `STREAM_MAX_SECONDS` is a hard limit. `ttft_ms` is the time to the first chunk with content, tool calls or reasoning, not the role chunk.
 

@@ -45,7 +45,7 @@ Bearer tokens for scraping the gateway and Diablo live in `monitoring/metrics_to
 | Name | Type | Labels | What it tells you |
 |---|---|---|---|
 | `gateway_requests_total` | counter | `alias`, `provider`, `status` | every chat request that ended. `status` is the usage status: `ok`, `upstream_error`, `upstream_timeout`, `upstream_rejected`, `no_provider_available`, `stream_error`, `client_cancelled`. `provider` is `none` when no provider answered |
-| `gateway_added_latency_seconds` | histogram | none | time the gateway itself added to a request |
+| `gateway_added_latency_seconds` | histogram | none | time the gateway itself added to a request. For a stream this includes waiting for a client that reads slowly |
 | `gateway_ttft_seconds` | histogram | `provider` | time to the first chunk with output; for non-streaming, until the whole answer arrived |
 | `gateway_tokens_total` | counter | `direction` (`prompt`, `completion`) | tokens served |
 | `gateway_rate_limited_total` | counter | `kind` | 429s by `error.code`: `rate_limit_exceeded`, `user_rate_limit_exceeded`, `budget_exceeded`. It does not count the two 503 refusals |
