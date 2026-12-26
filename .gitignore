@@ -22,14 +22,6 @@ htmlcov/
 .vscode/
 *.swp
 
-# personal notes
-READ_TO_UNDERSTAND*
-read_to_understand*
-*_to_understand*
-build-status.md
-morning-summary.md
-notes.local/
-scratch/
 monitoring/metrics_token
 monitoring/diablo_token
 monitoring/alertmanager/webhook_url

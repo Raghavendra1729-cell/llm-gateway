@@ -12,7 +12,7 @@ What to try there:
 
 The public page shows only example data. The real traffic, from my chat agent [Diablo](https://github.com/Raghavendra1729-cell/Diablo) (https://diablo-raghav.duckdns.org), is on the admin pages.
 
-![The public page on the live site during an example run: 27 of 45 requests sent, with totals, tokens and latency filling in](docs/images/public-live.png)
+![The public page on the live site after an example run: 1 ms added by the gateway, 683 ms waiting for the provider, with failovers, refusals and tokens below](docs/images/public-live.png)
 
 ## What I measured
 
@@ -94,21 +94,4 @@ Every push to `main` runs CI. When it passes, CI builds one image, scans it and 
 | [Observability](docs/OBSERVABILITY.md) | metrics, dashboards, alerts, logs |
 | [API](docs/API.md), [Testing](docs/TESTING.md), [Requirements](docs/REQUIREMENTS.md) | endpoints and errors, what each test proves, what it must do |
 
-<details>
-<summary>More pictures: the admin pages and the phone view</summary>
-
-The admin pages, from my laptop with test data.
-
-![Request log filtered to one provider, with the detail panel open on one request](docs/images/requests.png)
-
-![Keys with their limits and today's tokens against the daily budget](docs/images/keys.png)
-
-![Providers with state, breaker, health check and recent events](docs/images/providers.png)
-
-![Refused requests per minute, key and reason](docs/images/refusals.png)
-
-The public page on a phone.
-
-![The public page at 390 pixels wide](docs/images/phone.png)
-
-</details>
+![The public page on a phone](docs/images/phone.png)
