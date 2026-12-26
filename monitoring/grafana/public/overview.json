@@ -32,7 +32,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "Live numbers from one small server that runs my LLM gateway and the apps next to it. They cover the last 24 hours unless a title says otherwise. **The traffic is small and includes my own tests and the example traffic from the gateway's public page.** Hover over the (i) on a panel to see what it means."
+        "content": "Live numbers from the one small server that runs my projects, for the last 24 hours unless a title says otherwise. **The traffic is small and includes my own tests and example traffic.**"
       },
       "fieldConfig": {
         "defaults": {},
@@ -142,7 +142,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (site) (label_replace(avg_over_time(probe_success[7d]), \"site\", \"$1\", \"instance\", \"https?://([a-z]+).*\"))",
+          "expr": "min by (site) (label_replace(avg_over_time(probe_success[7d]), \"site\", \"$1\", \"instance\", \"https?://([a-z]+).*\"))",
           "legendFormat": "{{site}}",
           "instant": true,
           "range": false,
@@ -173,7 +173,7 @@
               }
             ]
           },
-          "decimals": 2
+          "decimals": 3
         },
         "overrides": []
       },
@@ -470,7 +470,7 @@
     {
       "id": 8,
       "type": "stat",
-      "title": "Requests that ended in an error",
+      "title": "Errors",
       "description": "Share of finished requests, example traffic left out. A caller who hangs up is not an error.",
       "datasource": {
         "type": "prometheus",
@@ -543,7 +543,7 @@
       "id": 9,
       "type": "stat",
       "title": "Time the gateway adds",
-      "description": "95% of requests got less than this added on top of the AI provider's own time.",
+      "description": "What the gateway puts on top of the AI provider's own time. Half of the requests got less than the first number, 95% less than the second.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -557,6 +557,18 @@
       "targets": [
         {
           "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (increase(gateway_added_latency_seconds_bucket[24h]))) >= 0",
+          "legendFormat": "Half under",
+          "instant": true,
+          "range": false,
+          "interval": ""
+        },
+        {
+          "refId": "B",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -583,7 +595,8 @@
                 "value": null
               }
             ]
-          }
+          },
+          "decimals": 1
         },
         "overrides": []
       },
@@ -1202,7 +1215,7 @@
         "x": 0,
         "y": 34,
         "w": 24,
-        "h": 7
+        "h": 5
       },
       "targets": [
         {
@@ -1235,7 +1248,8 @@
             ]
           },
           "decimals": 0,
-          "min": 0
+          "min": 0,
+          "displayName": "${__field.labels.tool}"
         },
         "overrides": []
       },
@@ -1252,7 +1266,10 @@
         "valueMode": "color",
         "showUnfilled": true,
         "minVizHeight": 16,
-        "sizing": "auto"
+        "sizing": "manual",
+        "namePlacement": "left",
+        "maxVizHeight": 28,
+        "minVizWidth": 8
       }
     }
   ]
