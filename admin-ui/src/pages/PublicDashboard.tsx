@@ -14,7 +14,7 @@ import { PublicFooter } from "../components/public/PublicFooter";
 import { PublicHeader } from "../components/public/PublicHeader";
 import { RequestsPanel } from "../components/public/RequestsPanel";
 import { Section } from "../components/public/Section";
-import { TimingPanel } from "../components/public/TimingPanel";
+import { SpeedPanel } from "../components/public/SpeedPanel";
 import { TryPanel } from "../components/public/TryPanel";
 import { PUBLIC_POLL_MS, useDemoProgress, usePublicProviders, usePublicRequests, usePublicSummary, usePublicTimeseries } from "../hooks/usePublic";
 import { DIABLO_URL } from "../lib/links";
@@ -50,8 +50,8 @@ type NumbersProps = {
 function Numbers({ summary, points, requests, providers }: NumbersProps) {
   return (
     <>
+      <SpeedPanel summary={summary} requests={requests} />
       <KpiStrip summary={summary} />
-      <TimingPanel summary={summary} requests={requests} />
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel
           title="Requests over time"
@@ -112,7 +112,7 @@ export function PublicDashboard() {
 
   function placeholder() {
     if (running) return "The first requests are on their way.";
-    if (summary.data) return "No traffic in the last 30 minutes. Run example traffic to send 45 requests over 25 seconds and watch the numbers fill in.";
+    if (summary.data) return "No traffic in the last 30 minutes. Run example traffic to send 45 requests over 25 seconds and see how little time the gateway adds.";
     return summary.isError ? "No numbers to show yet." : "Loading the numbers.";
   }
 

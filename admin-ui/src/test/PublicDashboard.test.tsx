@@ -74,9 +74,7 @@ it("shows the figures from the public endpoints without sending any admin header
   const totals = within(await screen.findByRole("region", { name: "Totals" }));
   expect(totals.getByText("1,532")).toBeInTheDocument();
   expect(totals.getByText("1,500 answered, 32 failed")).toBeInTheDocument();
-  const timing = within(screen.getByRole("region", { name: "Where the time goes" }));
-  expect(timing.getByText("420 ms")).toBeInTheDocument();
-  expect(timing.getByText("4 ms")).toBeInTheDocument();
+  expect(screen.getByText(/95% of the 1,532 example requests: under 9 ms in the gateway, under 1.8 s in total/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Code on GitHub" })).toHaveAttribute("href", expect.stringContaining("llm-gateway"));
   await screen.findByText("support-bot");
   expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(4);
@@ -252,14 +250,16 @@ it("counts down when the example key itself is limited", async () => {
   expect(pathOf()[2]).toContain("No room right now.");
 });
 
-it("separates the gateway's time from the provider's and says how it was measured", async () => {
+it("puts the time the gateway added first, next to the provider's time, and says what was measured", async () => {
   serve();
   renderPublic();
-  const timing = within(await screen.findByRole("region", { name: "Where the time goes" }));
-  expect(await timing.findByText("0.3%")).toBeInTheDocument();
-  expect(timing.getByText("Gateway 3 ms")).toBeInTheDocument();
-  expect(timing.getByText("Providers 897 ms")).toBeInTheDocument();
-  expect(timing.getByText(/after the key check/)).toBeInTheDocument();
+  const speed = within(await screen.findByRole("region", { name: "What the gateway adds to a request" }));
+  expect(await speed.findByText("added by the gateway")).toBeInTheDocument();
+  expect(speed.getByText("3 ms")).toBeInTheDocument();
+  expect(speed.getByText("897 ms")).toBeInTheDocument();
+  expect(speed.getByText("Gateway 0.3% of the time")).toBeInTheDocument();
+  expect(speed.getByText(/The newest example request\. Measured on example traffic with simulated providers/)).toBeInTheDocument();
+  expect(speed.getByRole("link", { name: "load tests" })).toHaveAttribute("href", expect.stringContaining("/docs/load-test.md"));
 });
 
 it("shows what a limited caller gets, also before there is any traffic", async () => {
