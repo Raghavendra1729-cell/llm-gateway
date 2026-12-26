@@ -26,7 +26,10 @@ def targets_for(
     config: ProvidersConfig, alias: str, status: ProviderStatus, used: set[str] = frozenset()
 ) -> list[Target]:
     if alias not in config.aliases:
-        raise GatewayError(400, "invalid_request", f"unknown model alias: {alias}")
+        known = ", ".join(sorted(config.aliases))
+        raise GatewayError(
+            400, "invalid_request", f"unknown model: {alias[:60]}. This gateway has: {known}"
+        )
     capable = [
         entry
         for entry in config.aliases[alias]

@@ -299,6 +299,8 @@ async def relay_stream(
                 if piece and result.ttft_ms is None:
                     result.ttft_ms = result.elapsed_ms()
                 usage = found or usage
+                if not piece and not found:
+                    check_error(error_in_event(data))
                 yield sse.event_bytes(data)
                 if data == "[DONE]":
                     status = "ok"
@@ -311,11 +313,12 @@ async def relay_stream(
                     raise StreamEnded from None
                 finally:
                     result.upstream_s += time.monotonic() - began
-    except (TimeoutError, httpx.HTTPError, StreamEnded) as exc:
-        status = "stream_error"
-        if not isinstance(exc, TimeoutError):
+    except (TimeoutError, httpx.HTTPError, StreamEnded, TargetFailed) as exc:
+        # Our own time limit, or an error event the request caused, does not count against it.
+        caused_by_request = isinstance(exc, TargetFailed) and exc.kind != "fault"
+        if not isinstance(exc, TimeoutError) and not caused_by_request:
             providers.failed(result.provider, result.generation)
-        log.warning("stream failed", extra={"reason": type(exc).__name__})
+        log.warning("stream failed", extra={"reason": str(exc) or type(exc).__name__})
         yield error_event("the provider stream failed")
         yield sse.event_bytes("[DONE]")
     except (asyncio.CancelledError, GeneratorExit):

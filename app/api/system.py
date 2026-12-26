@@ -53,6 +53,7 @@ async def provider_states(request: Request) -> dict:
             {
                 "name": name,
                 "healthy": status.usable(name),
+                "state": status.public_state(name),
                 "last_seen": status.health[name].last_seen,
             }
             for name in request.app.state.providers.providers

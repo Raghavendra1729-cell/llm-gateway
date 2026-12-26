@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import pytest
 
 from app.config import AliasTarget, ProviderConfig, ProvidersConfig
@@ -154,3 +156,14 @@ def test_capabilities_used():
     assert capabilities_used({"response_format": {"type": "json_object"}}) == {"response_format"}
     plain = {"tools": [], "tool_choice": "none", "response_format": {"type": "text"}}
     assert capabilities_used(plain) == set()
+
+
+def test_public_state_says_when_the_last_good_sign_is_old():
+    providers = status()
+    assert providers.public_state("mock") == "idle"
+    providers.health["mock"].seen()
+    assert providers.public_state("mock") == "up"
+    providers.health["mock"].last_seen -= timedelta(minutes=11)
+    assert providers.public_state("mock") == "idle"
+    providers.set_enabled("mock", False)
+    assert providers.public_state("mock") == "down"

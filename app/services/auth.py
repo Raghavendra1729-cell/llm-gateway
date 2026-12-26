@@ -44,9 +44,15 @@ def bearer_token(header: str | None) -> str | None:
 async def authenticate(state, authorization: str | None) -> ApiKey:
     token = bearer_token(authorization)
     if token is None:
-        raise GatewayError(401, "invalid_api_key", "missing or malformed Authorization header")
+        raise GatewayError(
+            401, "invalid_api_key", "no API key: send the header Authorization: Bearer gw_..."
+        )
     if not ISSUED_SHAPE.fullmatch(token):
-        raise GatewayError(401, "invalid_api_key", "invalid API key")
+        raise GatewayError(
+            401,
+            "invalid_api_key",
+            "not a gateway key: they start with gw_ and are 35 characters long",
+        )
     key_hash = hash_key(token)
     cached = await _cached(state.redis, state.guard, key_hash, state.key_cache_secret)
     if isinstance(cached, str):

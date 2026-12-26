@@ -1,18 +1,34 @@
 import os
+from collections.abc import Iterable
 from contextlib import AbstractAsyncContextManager
 
 import httpx
 
-from app.config import Target
+from app.config import ProviderConfig, Target
 
 HEALTH_TIMEOUT_S = 2
+# Per provider. A request that cannot get a connection within the wait moves to the next provider.
+MAX_CONNECTIONS = 500
+POOL_WAIT_S = 1
+# Long enough that a caller with a request every few seconds skips the TLS handshake.
+KEEPALIVE_S = 30
 
 
-def create_http_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        timeout=httpx.Timeout(10, connect=3),
-        limits=httpx.Limits(max_connections=500, max_keepalive_connections=50),
+def _origin(config: ProviderConfig) -> str:
+    url = httpx.URL(config.base_url)
+    return f"{url.scheme}://{url.netloc.decode()}"
+
+
+def create_http_client(providers: Iterable[ProviderConfig]) -> httpx.AsyncClient:
+    """One client, but a connection pool per provider address. With a shared pool a provider that
+    hangs takes every connection, and the healthy one behind it times out waiting for its own."""
+    limits = httpx.Limits(
+        max_connections=MAX_CONNECTIONS,
+        max_keepalive_connections=MAX_CONNECTIONS,
+        keepalive_expiry=KEEPALIVE_S,
     )
+    pools = {_origin(p): httpx.AsyncHTTPTransport(limits=limits) for p in providers}
+    return httpx.AsyncClient(timeout=httpx.Timeout(10, connect=3), limits=limits, mounts=pools)
 
 
 def upstream_headers(target: Target, request_id: str) -> dict[str, str]:
@@ -25,7 +41,7 @@ def upstream_headers(target: Target, request_id: str) -> dict[str, str]:
 
 
 def _timeout(target: Target) -> httpx.Timeout:
-    return httpx.Timeout(connect=3, read=target.config.timeout_s, write=10, pool=5)
+    return httpx.Timeout(connect=3, read=target.config.timeout_s, write=10, pool=POOL_WAIT_S)
 
 
 def _url(target: Target) -> str:

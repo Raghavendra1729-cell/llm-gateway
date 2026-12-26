@@ -2,7 +2,7 @@ import logging
 import os
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from app.config import ProviderConfig, ProvidersConfig, Target
 from app.services.breaker import Breaker
@@ -10,6 +10,7 @@ from app.services.health import Health
 from app.services.metrics import Metrics
 
 log = logging.getLogger(__name__)
+RECENT = timedelta(minutes=10)
 
 
 def is_unconfigured(provider: ProviderConfig) -> bool:
@@ -51,6 +52,14 @@ class ProviderStatus:
 
     def usable(self, name: str) -> bool:
         return self.state(name) in ("up", "unknown") and self.breakers[name].allows()
+
+    def public_state(self, name: str) -> str:
+        """`up` needs a good answer or ping in the last ten minutes. Without one the provider is
+        only `idle`: it may be tried, but nothing recent shows that it works."""
+        if not self.usable(name):
+            return "down"
+        seen = self.health[name].last_seen
+        return "up" if seen and datetime.now(UTC) - seen <= RECENT else "idle"
 
     def begin(self, name: str) -> int | None:
         if self.state(name) not in ("up", "unknown"):

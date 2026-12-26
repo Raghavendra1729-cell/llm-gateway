@@ -106,7 +106,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.db = await create_pool(settings.database_url)
             stack.push_async_callback(close_pool, app.state.db)
             await run_migrations(app.state.db)
-            app.state.http = create_http_client()
+            app.state.http = create_http_client(app.state.providers.providers.values())
             stack.push_async_callback(app.state.http.aclose)
             app.state.metrics = Metrics()
             app.state.guard = RedisGuard(settings.redis_retry_s, app.state.metrics)

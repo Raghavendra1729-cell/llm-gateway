@@ -40,7 +40,7 @@ With `"stream": true` the response is `text/event-stream`, relayed chunk by chun
     data: {"error": {"message": "the provider stream failed", "type": "upstream_error", "code": "upstream_error"}}
     data: [DONE]
 
-and is not retried.
+and is not retried. An error event the provider itself sends in the middle of a stream ends it the same way, without the provider's own text.
 
 When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 200 whose `error` the request caused), the gateway tries the next provider first. Only if nothing else answers does the caller get an error, and it is the error of the last failure: a 400 then a 5xx gives 502. If the last failure was the 4xx, the caller gets `upstream_rejected` with the provider's status.
 
@@ -77,9 +77,11 @@ When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 20
 
 `/docs`, `/redoc` and `/openapi.json` are off unless `API_DOCS=true`.
 
-`/v1/status` returns `{"version": "0d5a0dd", "providers": [{"name": "mock", "healthy": true, "last_seen": "2026-12-14T08:49:10Z"}]}`. `version` is the first 7 characters of the commit the image was built from (`GIT_SHA`), or `dev` for a local build; `deploy.sh` and the deploy workflow compare it with the commit they deployed. `last_seen` is the last successful check or request, `null` if never.
+`/v1/status` returns `{"version": "0d5a0dd", "providers": [{"name": "mock", "healthy": true, "state": "up", "last_seen": "2026-12-14T08:49:10Z"}]}`. `version` is the first 7 characters of the commit the image was built from (`GIT_SHA`), or `dev` for a local build; `deploy.sh` and the deploy workflow compare it with the commit they deployed. `last_seen` is the last successful check or request, `null` if never.
 
-`healthy` is not live. A provider is marked down after two failed pings in a row, one every `HEALTH_INTERVAL_S` (5 s by default, `.env.example`) with a 2 s ping timeout. After a provider dies it can still show `healthy: true` for about 10 s when connections are refused, and up to about 14 s when it hangs instead. A failed chat request does not change `healthy` by itself; it only counts toward the breaker, which makes `healthy` false after 5 failures in 30 s. Compare `last_seen` with the current time to see how old the last good sign is.
+`state` is `up` when the last good answer or ping is at most 10 minutes old, `idle` when nothing recent shows that the provider works, and `down` when the gateway will not use it. A provider without a health URL, like the Hugging Face router, goes to `idle` when nobody sends it a request: the gateway does not spend tokens to check it.
+
+`healthy` only means that the gateway would try the provider, so it stays true while the state is `idle`. It is also not live. A provider is marked down after two failed pings in a row, one every `HEALTH_INTERVAL_S` (5 s by default, `.env.example`) with a 2 s ping timeout. After a provider dies it can still show `healthy: true` for about 10 s when connections are refused, and up to about 14 s when it hangs instead. A failed chat request does not change `healthy` by itself; it only counts toward the breaker, which makes `healthy` false after 5 failures in 30 s.
 
 `/metrics` series (no key or user labels):
 

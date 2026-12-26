@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 
@@ -6,6 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 
+from app.clients import provider
 from tests.conftest import (
     ADMIN_KEY,
     HTTP_TIMEOUT,
@@ -332,3 +334,41 @@ async def test_tools_request_is_a_400_when_no_provider_supports_tools(
     assert r.json()["error"]["code"] == "invalid_request"
     assert "no provider for model mock supports tools" in r.json()["error"]["message"]
     assert only.stats()["requests"] == 0
+
+
+async def test_a_hung_provider_does_not_use_up_the_connections_of_the_next_one(
+    start_mocks, make_gateway, monkeypatch
+):
+    monkeypatch.setattr(provider, "MAX_CONNECTIONS", 5)
+    monkeypatch.setattr(provider, "POOL_WAIT_S", 0.5)
+    first, second = start_mocks(2)
+    first.set_behaviour(hang=True)
+    gw = make_gateway([first.url, second.url])
+    key = (await create_key(gw))["key"]
+    answers = await asyncio.gather(*(post(gw, key) for _ in range(15)))
+    assert [r.status_code for r in answers] == [200] * 15
+    assert {r.headers["x-gateway-provider"] for r in answers} == {"mock1"}
+    assert await breaker_of(gw, "mock1") == "closed"
+
+
+def error_after_text_app(error: bytes) -> FastAPI:
+    return first_event_app(b'data: {"choices": [{"delta": {"content": "Hel"}}]}\n\n' + error)
+
+
+@pytest.mark.parametrize(
+    ("kind", "breaker"), [("server_error", "open"), ("invalid_request_error", "closed")]
+)
+async def test_an_error_event_in_the_middle_of_a_stream_is_a_failed_stream(
+    mock, make_gateway, start_upstream, kind, breaker
+):
+    error = b'data: {"error": {"message": "secret detail", "type": "%s"}}\n\n' % kind.encode()
+    gw = make_gateway([start_upstream(error_after_text_app(error)), mock.url])
+    key = (await create_key(gw))["key"]
+    for _ in range(gw.settings.breaker_failures):
+        _, lines = await stream_lines(gw, key, max_tokens=2)
+    assert "Hel" in lines[0]
+    assert json.loads(lines[-2][6:])["error"]["code"] == "upstream_error"
+    assert lines[-1] == "data: [DONE]"
+    assert not any("secret detail" in line for line in lines)
+    assert {row["status"] for row in await usage_rows(5)} == {"stream_error"}
+    assert await breaker_of(gw, "mock") == breaker
