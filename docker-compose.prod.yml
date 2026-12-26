@@ -36,6 +36,10 @@ services:
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
     ports: !reset []
+    # Everything here can be rebuilt, so at 192 MB Redis drops the keys used least recently instead of
+    # being killed at 256 MB, and it writes no dump that a restart would load straight back.
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--save", "",
+              "--maxmemory", "192mb", "--maxmemory-policy", "allkeys-lru"]
     mem_limit: 256m
     logging: *logging
 
