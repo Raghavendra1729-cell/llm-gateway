@@ -120,7 +120,7 @@ app/
   schemas/
     chat.py          chat completion request validation
     admin.py         admin key create and update models
-    public.py        body of POST /public/demo
+    public.py        bodies of POST /public/demo and /public/try
   db/
     migrate.py       applies numbered .sql files from db/migrations/
 mock_provider/       fake OpenAI-compatible provider for tests, demos and load tests
@@ -156,6 +156,8 @@ Counters are held in process and written with one upsert every `REFUSALS_FLUSH_S
 | `budget:{key_id}:{yyyymmdd}` | tokens used today, expires after 48 hours |
 | `demo:ip:{address}` | per-address cooldown for `POST /public/demo` (1 run per minute, expires after 60 s) |
 | `demo:day:{yyyymmdd}` | UTC daily run counter for `POST /public/demo` (50 runs a day, expires after 24 hours) |
+| `demo:tries:{minute}` | single requests from all visitors in this minute for `POST /public/try` (60, expires after 60 s) |
+| `demo:try:{address}` | per-address bucket for `POST /public/try` (10 a minute) |
 
 The `key:` name is HMAC-SHA256 of the sha256 of the key, with the secret `KEY_CACHE_SECRET` (random per process when empty, so set it when several processes share Redis). Someone who writes a record into Redis cannot place it under a token they choose. Limit: with Redis write access they can still overwrite entries or delete budgets, so Redis is published on 127.0.0.1 only. Breaker and health state are not in Redis.
 

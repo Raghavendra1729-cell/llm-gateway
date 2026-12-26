@@ -64,7 +64,7 @@ Dashboard:
 | Dashboard: overview page | `admin-ui/src/test/OverviewPage.test.tsx` | Empty state, daily summary, refusal totals in words, and one alert when the API is unreachable |
 | Dashboard: provider lanes UI | `admin-ui/src/test/ProviderLanes.test.tsx` | Per-provider lane states, strip label, hour count, recovered provider, and detail links |
 | Dashboard: providers page | `admin-ui/src/test/ProvidersPage.test.tsx` | Down/probing/traffic-up states, event timeline, and enable/disable toggle |
-| Dashboard: public page | `admin-ui/src/test/PublicDashboard.test.tsx` | Public endpoints with no admin header, demo run progress and limit errors, first-visit tour, token split, and database-down state |
+| Dashboard: public page | `admin-ui/src/test/PublicDashboard.test.tsx` | Public endpoints with no admin header, demo run progress and limit errors, one single request with its headers, the empty page, tokens by model, and database-down state |
 | Dashboard: query view | `admin-ui/src/test/QueryView.test.tsx` | Keeps data on refetch error, dims data older than 15 s during an error, and shows one alert on cold start |
 | Dashboard: refusals section | `admin-ui/src/test/RefusalsSection.test.tsx` | Empty state, refusal rows by reason and key, filter query, and error state |
 | Dashboard: requests page | `admin-ui/src/test/RequestsPage.test.tsx` | Cursor paging, statuses in words, failovers, side panel and deep links (including 404), URL filters, and empty-state curl line |

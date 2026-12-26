@@ -64,6 +64,12 @@ Each entry: what I chose, the main alternative I rejected, and why. Limits I acc
 - **Choice:** Send an error event and `[DONE]`, record partial usage.
 - **Rejected:** Continue on another provider (mixed text from a different model).
 - **Why:** Failover is only safe while the client has seen nothing.
+- An error event the provider sends in the middle of a stream ends it the same way, and the row says `stream_error`. The breaker counts it only when the provider was at fault.
+
+## D11b. A connection pool per provider
+- **Choice:** Every provider address has its own 500 connections. A request that gets none within 1 second goes to the next provider, and gets 503 with `Retry-After` when there is none. A full pool is our own limit, so it never counts against the breaker or the health check.
+- **Rejected:** One shared pool, which is what I had. A provider that hangs takes every connection, and the healthy one behind it times out while waiting for its own ([incidents.md](incidents.md)).
+- **Limit:** There is no cap per key. What bounds one key is its requests and tokens per minute, and `USAGE_BUFFER_MAX` (1000) bounds all requests in flight together.
 
 ## D12. A client that leaves is cancelled upstream, but still pays
 - **Choice:** On disconnect I cancel the provider call. If the provider had the request and nothing reached the client, the whole reservation is kept. A stream that relayed text is charged what was streamed, at least the prompt estimate. Only a request that never reached a provider is refunded, including its request and per-user allowance. Row status `client_cancelled`.
@@ -193,7 +199,7 @@ How a commit reaches the VM is in [DEPLOYMENT.md](DEPLOYMENT.md). These are the 
 
 ## The public dashboard
 
-The site's root (the bare domain redirects to `/dashboard/`) is a working example anyone can open without logging in. It starts empty, with a button that starts a run of 45 requests, spread over about 25 seconds, through the real gateway path (key check, limits, routing, failover, usage rows, metrics). A simulated provider answers them, so the page then fills with totals, success rate, latency percentiles, tokens by model, traffic over 24 hours or 7 days, the two simulated providers and their events, refused requests and a request list. It only reads. My real traffic, Diablo's, is visible only on the admin pages behind the admin key. The page reads `GET /public/summary`, `/public/timeseries?range=24h|7d`, `/public/providers` and `/public/requests?limit=&cursor=`, and the button calls `POST /public/demo` and then follows `GET /public/demo/{run_id}` for progress; [API.md](API.md#public-no-auth) has the fields.
+The site's root (the bare domain redirects to `/dashboard/`) is a working example anyone can open without logging in. It starts empty, with a button that starts a run of 45 requests, spread over about 25 seconds, through the real gateway path (key check, limits, routing, failover, usage rows, metrics). A simulated provider answers them, so the page then fills with totals, latency, the time the gateway itself added, tokens by model, a chart in 5 second slots, the two simulated providers and their events, refused requests and a request list. A second panel sends one request at a time and shows the exact status, headers and JSON, also for a broken provider, a wrong model and a wrong key. It only reads. My real traffic, Diablo's, is visible only on the admin pages behind the admin key. The page reads `GET /public/summary`, `/public/timeseries`, `/public/providers` and `/public/requests?limit=&cursor=`, the button calls `POST /public/demo` and then follows `GET /public/demo/{run_id}` for progress, and the single requests are `POST /public/try`; [API.md](API.md#public-no-auth) has the fields.
 
 Why it looks like this:
 
@@ -202,9 +208,11 @@ Why it looks like this:
 - **A run looks like real traffic.** Each request is labelled as one of four made-up apps (`support-bot`, `search`, `summarizer`, `chat-app`) with prompts and lengths that differ per app, and `chat-app` sends a burst so a per-user limit on the demo key shows up as refused requests. The run starts in the background and the page follows its progress; nothing waits on the 25 seconds.
 - **Nothing is seeded by itself.** Loading the page does not start a run, because every crawler or passer-by would otherwise spend a run and a slot of the daily cap.
 - **Each run replaces the last.** The page sends the previous `run_id` with the next press, and that run's rows (and only the demo key's rows) are deleted. Anything older than 30 minutes is deleted too, at most once a minute, when the summary loads or a run starts, so cleanup has no job of its own.
+- **The chart covers two minutes, not a day.** Example rows live 30 minutes, so a 24 hour chart was one bar and 23 empty slots.
+- **The single requests have one limit for all visitors together**, 60 a minute, next to 10 a minute per address, because a limit per address alone does not hold against many addresses. It refuses when Redis cannot count. They drop the cached numbers at most every 2 seconds, so they cannot switch the cache off.
 - **Demo limits.** One run per address per minute and 50 runs a day, both counted in Redis, and the button refuses to run when Redis cannot be read. Without `DEMO_KEY` it answers 503 `demo_disabled`.
 - **Nothing sensitive is stored.** The gateway never saves prompts or answers, only counts and timings. Rows show the key as `demo`; there are no IP addresses, no request ids (the client request id is chosen by the caller) and no provider event `detail`, which can hold upstream error text.
 - **Answers are cached in memory for 20 seconds (10 for the request list), or 2 seconds while a run is going.** The VM has 2 CPUs and the page is open to everyone, so many visitors share one query per endpoint.
-- **The request list goes back 500 rows and no further**, and the longest chart range is 7 days, so no reader can walk the whole table.
+- **The request list goes back 500 rows and no further**, so no reader can walk the whole table.
 - **No new index.** Every public query filters on the demo key, and the existing indexes cover that: on my local copy with 260,000 rows, the all-time count used `usage_records_key_created` (0.9 ms) and the 24-hour query used `usage_records_created` (0.1 ms), checked with `EXPLAIN ANALYZE`. The paged list uses the primary key.
 - **Postgres down gives a 503** (`stats_unavailable`) instead of old or made-up numbers.

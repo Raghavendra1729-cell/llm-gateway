@@ -66,7 +66,7 @@ Rules live in `monitoring/rules/gateway.yml` (app) and `monitoring/rules/infrast
 | `PostgresDown` | `postgres_exporter` cannot log in to the gateway's Postgres | `1m` | `critical` |
 | `PostgresConnectionsHigh` | More than 80% of Postgres `max_connections` are in use | `5m` | `warning` |
 | `RedisDown` | `redis_exporter` cannot reach Redis | `1m` | `critical` |
-| `RedisMemoryHigh` | Redis uses more than 128 MB, half its container limit | `10m` | `warning` |
+| `RedisMemoryHigh` | Redis uses more than 128 MB; it starts to drop keys at 192 MB | `10m` | `warning` |
 | `SiteDown` | A public `/ready` probe does not answer HTTP 200 | `2m` | `critical` |
 | `SiteSlow` | Average `/ready` probe duration over 5 minutes is above 2 s | `10m` | `warning` |
 | `CertificateExpiring` | A TLS certificate expires in less than 14 days | `1h` | `warning` |

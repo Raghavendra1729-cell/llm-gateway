@@ -6,7 +6,7 @@ Every model call in my projects goes through this one service. It takes OpenAI-s
 
 It runs on one Oracle Cloud Always Free VM behind Caddy, next to [Diablo](https://github.com/Raghavendra1729-cell/Diablo), the chat agent that calls it (https://diablo-raghav.duckdns.org). A push to `main` goes through CI, one image build, a scan, and a deploy by digest that rolls itself back when the new version is not healthy.
 
-**Try it:** open the live link and press **Run example traffic**. About 45 requests go through the real gateway path (key check, rate limits, routing, failover, usage records) to a simulated provider, and the page fills in within a few seconds. It costs no AI tokens, the rows delete themselves after 30 minutes, and everything on the public page is example data. My real traffic is only on the admin pages behind the admin key.
+**Try it:** open the live link and press **Run example traffic**, or send one request and see exactly what a caller gets back, also when a provider is broken or the key is wrong. The requests go through the real gateway path (key check, rate limits, routing, failover, usage records) to a simulated provider, so they cost no AI tokens, and the rows are deleted after 30 minutes. Everything on the public page is example data. My real traffic is only on the admin pages behind the admin key.
 
 ![The public dashboard on the live site, 12 seconds into an example run: 27 of 45 requests sent, with totals, tokens and latency filling in](docs/images/public-live.png)
 
@@ -48,8 +48,15 @@ The decisions that shaped it, one line each. The reasons and what I gave up are 
 
 All five containers (gateway, postgres, redis, mock, mock-b) should say `healthy` after about 40 seconds. Then:
 
-    curl localhost:8100/health
-    curl localhost:8100/v1/status
+    KEY=$(docker compose exec -T gateway python -m scripts.seed_key --name me --rpm 60 --tpm 20000 --daily 300000)
+    curl localhost:8100/v1/chat/completions -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+      -d '{"model": "mock", "messages": [{"role": "user", "content": "hi"}]}'
+
+Any OpenAI client works the same way, only the address, the key and the model name change:
+
+    from openai import OpenAI
+    client = OpenAI(base_url="http://localhost:8100/v1", api_key="gw_...")
+    print(client.chat.completions.create(model="mock", messages=[{"role": "user", "content": "hi"}]))
 
 The public page is at http://localhost:8100 and the admin pages at http://localhost:8100/dashboard/admin, which ask for the `ADMIN_KEY`. It needs Docker with Compose and nothing else. The alias `mock` goes to two fake providers, so nothing calls a paid model. [`docs/API.md`](docs/API.md#a-walk-through-it-on-a-laptop) walks through making a key, hitting a rate limit and watching a failover, with the real output. Host ports and the other settings are in `.env.example`, and connecting it to Diablo, Sasta Ollama or Hugging Face is in [`docs/OPERATIONS.md`](docs/OPERATIONS.md#running-it-on-a-laptop-and-connected-to-the-other-projects).
 
@@ -64,7 +71,7 @@ CI runs both suites on every push. [`docs/TESTING.md`](docs/TESTING.md) lists wh
 
 ## How it ships
 
-1. I push to `main`. CI runs the tests, the dashboard checks, shellcheck, tests of the deploy scripts against a fake `docker`, `docker compose config`, `promtool` (config, rules and rule unit tests), `amtool`, `caddy validate` and a Trivy scan of the repo.
+1. I push to `main`. CI runs the tests, the dashboard checks, shellcheck, actionlint, tests of the deploy scripts against a fake `docker`, `docker compose config`, `promtool` (config, rules and rule unit tests), `amtool`, `caddy validate` and a Trivy scan of the repo.
 2. If everything passes, one job builds the image once on an arm64 runner (the VM is arm64), starts it once to import the app, scans that exact image with Trivy and pushes it to ghcr.io.
 3. A deploy job connects to the VM over ssh with a key that can run one forced command, which pulls the image by digest and replaces the gateway container.
 4. The VM checks health and the running version (`/v1/status` has a `version` field), and rolls back to the previous image by itself if that fails. The workflow then checks the public URL and rolls back if that fails.
@@ -80,6 +87,8 @@ On my laptop (Apple M2, k6 and the whole Compose stack on the same machine, one 
 
 - At 400 requests per second all 12,001 requests got 200, with p50 / p99 of 23.5 / 43.2 ms through the gateway against 21.5 / 22.5 ms direct.
 - At 500 the gateway fell behind: in the run where I recorded the cause, 8,862 requests got 200 and 5,454 got 503, all of them `usage_backlog_full`, which is the usage queue refusing new work.
+- On 2026-12-26 I moved the server from pure Python libraries to uvloop, httptools and hiredis. Compared side by side, old and new and new and old again, a request at 400 per second costs about 15% less CPU (1.55 instead of 1.8 ms).
+- First provider hangs during 100 requests per second: with one connection pool per provider the median stayed at 25 ms, before it was 2.6 s. The requests already waiting on the hung provider still wait out its 10 s timeout.
 - Provider killed during 50 requests per second: 1,501 of 1,501 answered 200.
 - Redis stopped: 521 answered 200, 724 got 429 from the in-memory fallback limit and 256 got 503 while the gateway was unsure whether Redis was down.
 - `docker compose stop` with a stream open: the stream finished with `[DONE]` and its usage row was kept.
@@ -98,7 +107,7 @@ admin-ui/           React + TypeScript: the public page and the admin pages
 mock_provider/      fake OpenAI-compatible provider for tests, load tests and the public demo
 tests/              unit/, integration/ (real Postgres and Redis), deploy/ (deploy scripts against a fake docker)
 loadtest/           k6 scripts and the saved results
-scripts/            deploy.sh, backup.sh, restore-test.sh, vm-setup.sh, seed_key.py
+scripts/            deploy.sh, backup.sh, pull-backups.sh, restore-test.sh, vm-setup.sh, seed_key.py
 ops/                vm-deploy (the only command the deploy key can run), crontab.example
 monitoring/         prometheus.yml, rules/ (+ tests/), targets/, targets.prod/, alertmanager/, blackbox.yml, grafana/
 docker-compose.yml             local stack
@@ -123,8 +132,7 @@ The docs:
 
 ## Screenshots
 
-![The first-visit tour on the public page](docs/images/public-tour.png)
-The tour a visitor sees on the first visit. The admin screenshots below are from the dashboard on my laptop on 2026-12-15, with test data.
+The admin screenshots below are from the dashboard on my laptop on 2026-12-15, with test data.
 
 ![Request log](docs/images/requests.png)
 Request log filtered to provider `hf` and status ok, with the detail panel open on one request.
@@ -145,7 +153,7 @@ The public page at 390 pixels wide, on the live site.
 
 - One VM: every deploy restarts the gateway container, so requests fail for a few seconds. No blue/green, no canary, no staging environment.
 - Pull requests and branch protection are not enforced. I push to `main` on a solo repo; CI still gates the image and the deploy.
-- Alertmanager runs with receiver `none`, so alerts show on the Alertmanager and Prometheus pages only and nothing is sent outside the VM. Database backups are on the same VM unless I copy them off by hand.
+- Alertmanager runs with receiver `none`, so alerts show on the Alertmanager and Prometheus pages only and nothing is sent outside the VM. Database backups are on the same VM until I run `scripts/pull-backups.sh` on my Mac by hand.
 - The container images on ghcr.io are public. Whether Oracle reclaims an almost idle instance on a Pay As You Go account is not verified.
 - Sasta Ollama runs only on my Mac and is not deployed; on the VM the Hugging Face router is the only provider.
 - No automated test calls the real Hugging Face router. The tests use a local stand-in; the only record of real answers is the requests screenshot above and one question through the live site.

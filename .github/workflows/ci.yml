@@ -68,10 +68,16 @@ jobs:
       - name: shellcheck
         run: |
           files=()
-          for f in scripts/*.sh ops/vm-deploy tests/deploy/run.sh tests/deploy/fake-bin/*; do
+          for f in scripts/*.sh loadtest/*.sh ops/vm-deploy tests/deploy/*.sh tests/deploy/fake-bin/*; do
             if [ -f "$f" ]; then files+=("$f"); fi
           done
           shellcheck "${files[@]}"
+
+      - name: Workflow files (actionlint)
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo mirror.gcr.io/rhysd/actionlint:1.7.7 -color
+
+      - name: Backup copy script test
+        run: tests/deploy/pull-backups.sh
 
       # The real deploy.sh and vm-deploy against a throwaway git repo and a fake docker: refusals,
       # rollback, the state file, the Caddy recreate and the host lock.

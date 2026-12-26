@@ -57,3 +57,15 @@ Real problems I hit while building the gateway. Each one says what I saw, why it
 - **Why it mattered:** Those requests used tokens that were never counted in Postgres, so the dashboard and a budget rebuilt from Postgres undercount, which breaks the rule that usage totals match what was sent.
 - **Fix:** A request reserves a queue slot when it is admitted, and its row fills that slot when it ends. The test `test_requests_in_flight_when_the_backlog_fills_still_get_rows` locks the usage table, sends 10 requests at once against a queue of 3, and checks that every 200 has a row; it failed before the change with 6 rows dropped.
 - **After:** Same command, `loadtest/run.sh "500" 30s`, after rebuilding the container (`loadtest/results/20261214-213905.jsonl`): 7,304 answers with 200 and 7,304 usage rows, all `ok`. The other 7,096 requests got 503. No Redis warning was logged in that run, so I take them to be `usage_backlog_full`, but k6 does not record the code. `gateway_usage_slots_held` read 0 after the run. Fewer 200s than before is expected: the queue size now also caps the requests in flight, so the overloaded gateway refuses early instead of answering late.
+
+## A hung provider also took down the healthy one behind it
+
+- **Seen:** A test with a pool of 5 connections, a hung first provider and 15 requests at once gave 504 to every one of them, although the second provider was fine.
+- **Cause:** All providers shared one pool of 500 connections. The hung provider kept them all, so the failover request to the healthy provider timed out while waiting for a connection. That timeout even counted against the healthy provider's breaker.
+- **Fix:** One pool per provider address, a wait of 1 second instead of 5, and a full pool is no longer treated as a provider failure. Tests: `test_a_hung_provider_does_not_use_up_the_connections_of_the_next_one` and `test_a_burst_that_fills_our_own_pool_is_a_retryable_503_and_not_a_provider_failure`.
+
+## A stream that broke in the middle was recorded as ok
+
+- **Seen:** While reading the relay code I asked what happens when a provider sends `{"error": ...}` as an event after some text. A test showed that the event went to the caller with the provider's own text.
+- **Cause:** Only the first event of a stream was checked for an error, so the rest of the stream was relayed and counted as a good one.
+- **Fix:** Every event is checked, also one that carries text or usage next to the error. The caller gets the gateway's own error event and `[DONE]`, and the row says `stream_error`.
