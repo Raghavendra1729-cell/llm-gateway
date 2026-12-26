@@ -4,13 +4,13 @@ import type { ApiKey, CreatedKey } from "../api/types";
 import { CreatedKeyNotice } from "../components/CreatedKeyNotice";
 import { DataTable } from "../components/DataTable";
 import { EmptyState } from "../components/EmptyState";
-import { EditKeyForm, editButtonId, keyColumns } from "../components/KeyRow";
+import { DisableKeyPanel, EditKeyForm, actionButtonId, keyColumns, type RowAction } from "../components/KeyRow";
 import { TableSkeleton } from "../components/TableSkeleton";
 import { NewKeyForm } from "../components/NewKeyForm";
 import { PageTitle } from "../components/PageTitle";
 import { QueryView } from "../components/QueryView";
 import { useKeys } from "../hooks/useKeys";
-import { formatNumber } from "../lib/format";
+import { formatCount, formatNumber } from "../lib/format";
 
 const newestFirst = (a: ApiKey, b: ApiKey) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id);
 
@@ -25,21 +25,26 @@ export function KeysPage() {
   const search = params.get("q") ?? "";
   const [created, setCreated] = useState<CreatedKey | null>(null);
   const [newId, setNewId] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [open, setOpen] = useState<{ id: string; action: RowAction } | null>(null);
   const sorted = useMemo(() => [...(keys.data ?? [])].sort(newestFirst), [keys.data]);
   const highlighted = useMemo(() => new Set<string | number>(newId ? [newId] : []), [newId]);
 
   const setSearch = (value: string) => setParams(value ? { q: value } : {}, { replace: true });
-  const closeEditor = (id: string) => {
-    setEditingId(null);
-    document.getElementById(editButtonId(id))?.focus();
+  const rowPanel = (apiKey: ApiKey) => {
+    if (apiKey.id !== open?.id) return null;
+    const close = () => {
+      setOpen(null);
+      document.getElementById(actionButtonId(open.id, open.action))?.focus();
+    };
+    const Panel = open.action === "edit" ? EditKeyForm : DisableKeyPanel;
+    return <Panel apiKey={apiKey} onDone={close} />;
   };
   const onCreated = (key: CreatedKey) => {
     setCreated(key);
     setNewId(key.id);
     if (search) setSearch("");
   };
-  const columns = keyColumns((apiKey) => setEditingId(apiKey.id));
+  const columns = keyColumns(({ id }, action) => setOpen({ id, action }));
 
   return (
     <>
@@ -68,8 +73,8 @@ export function KeysPage() {
                 </label>
                 <p className="text-sm text-ink-2" aria-live="polite">
                   {shown.length === sorted.length
-                    ? `${formatNumber(sorted.length)} keys, newest first`
-                    : `${formatNumber(shown.length)} of ${formatNumber(sorted.length)} keys`}
+                    ? `${formatCount(sorted.length, "key")}, newest first`
+                    : `${formatNumber(shown.length)} of ${formatCount(sorted.length, "key")}`}
                 </p>
               </div>
               {shown.length === 0 ? (
@@ -80,9 +85,7 @@ export function KeysPage() {
                   rows={shown}
                   rowKey={(apiKey) => apiKey.id}
                   newKeys={highlighted}
-                  expandedRow={(apiKey) =>
-                    apiKey.id === editingId ? <EditKeyForm apiKey={apiKey} onDone={() => closeEditor(apiKey.id)} /> : null
-                  }
+                  expandedRow={rowPanel}
                 />
               )}
             </>

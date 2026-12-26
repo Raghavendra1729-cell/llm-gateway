@@ -82,18 +82,19 @@ it("shows the error when a key update fails", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("key is locked");
 });
 
-it("disables the row buttons while an update is pending", async () => {
+it("sends one update when Disable key is clicked twice", async () => {
   let finish: (response: Response) => void = () => {};
   const fetchMock = stubKeys(() => new Promise((resolve) => (finish = resolve)));
   renderPage(<KeysPage />);
   await userEvent.click(await screen.findByRole("button", { name: "Disable diablo" }));
   await userEvent.click(screen.getByRole("button", { name: "Disable key" }));
-  const disable = screen.getByRole("button", { name: "Disable diablo" });
-  await waitFor(() => expect(disable).toBeDisabled());
-  expect(screen.getByRole("button", { name: "Edit diablo" })).toBeDisabled();
-  await userEvent.click(disable);
+  const confirm = screen.getByRole("button", { name: "Disable key" });
+  await waitFor(() => expect(confirm).toBeDisabled());
+  await userEvent.click(confirm);
   expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(1);
-  finish(json(existing));
+  finish(json({ ...existing, active: false }));
+  await waitFor(() => expect(confirm).not.toBeInTheDocument());
+  expect(screen.getByRole("button", { name: /^(Disable|Enable) diablo$/ })).toHaveFocus();
 });
 
 it("shows the limit hint on the edit row and keeps Save disabled", async () => {

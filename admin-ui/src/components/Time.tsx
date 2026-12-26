@@ -1,9 +1,9 @@
-import { formatTime, fullTime } from "../lib/format";
+import { formatMinute, formatTime, fullTime } from "../lib/format";
 
-export function Time({ value }: { value: string }) {
+export function Time({ value, minute = false }: { value: string; minute?: boolean }) {
   return (
     <time dateTime={value} title={fullTime(value)} className="whitespace-nowrap">
-      {formatTime(value)}
+      {minute ? formatMinute(value) : formatTime(value)}
     </time>
   );
 }

@@ -57,12 +57,12 @@ export function OverviewPage() {
   const columns: Column<UsageRecord>[] = [
     { header: "Time", cell: (r) => <Time value={r.created_at} /> },
     { header: "Key", cell: (r) => keyName(r.key_id) },
-    { header: "Alias", cell: (r) => r.alias },
+    { header: "Alias", hideOnPhone: true, cell: (r) => r.alias },
     { header: "Provider", cell: (r) => r.provider ?? DASH },
     { header: "Status", cell: (r) => <RequestStatusChip status={r.status} /> },
-    { header: "Tokens in → out", align: "right", cell: (r) => `${formatNumber(r.prompt_tokens)} → ${formatNumber(r.completion_tokens)}` },
-    { header: "Gateway", align: "right", cell: (r) => formatAdded(r.gateway_ms) },
-    { header: "Total", align: "right", cell: (r) => formatMs(r.total_ms) },
+    { header: "Tokens in → out", hideOnPhone: true, align: "right", cell: (r) => `${formatNumber(r.prompt_tokens)} → ${formatNumber(r.completion_tokens)}` },
+    { header: "Gateway", hideOnPhone: true, align: "right", cell: (r) => formatAdded(r.gateway_ms) },
+    { header: "Total", hideOnPhone: true, align: "right", cell: (r) => formatMs(r.total_ms) },
   ];
 
   return (

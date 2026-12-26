@@ -15,7 +15,7 @@ export function BudgetBar({ used, budget }: { used: number | null; budget: numbe
       aria-valuemax={budget}
       aria-valuenow={used ?? undefined}
       data-tone={used === null ? undefined : tone}
-      className="mt-1 h-1 w-[120px] overflow-hidden rounded-sm bg-rule"
+      className="mt-1 h-1 w-[120px] max-md:w-full overflow-hidden rounded-sm bg-rule"
     >
       {used !== null && (
         <div data-fill className={`h-full ${fillColor[tone]}`} style={{ width: `${Math.min(ratio, 1) * 100}%` }} />

@@ -18,7 +18,7 @@ export function RefusalsPage() {
   const keyName = useKeyName();
 
   const columns: Column<Refusal>[] = [
-    { header: "Minute", cell: (row) => <Time value={row.minute} /> },
+    { header: "Minute", cell: (row) => <Time value={row.minute} minute /> },
     { header: "Key", cell: (row) => keyName(row.key_id) },
     { header: "Reason", cell: (row) => <Chip tone="warn" dot="filled" label={refusalReason(row.status).label} /> },
     { header: "Count", cell: (row) => formatNumber(row.count), align: "right" },

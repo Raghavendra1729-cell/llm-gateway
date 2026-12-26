@@ -19,8 +19,8 @@ export function Shell() {
       <SkipLink />
       <header className="sticky top-0 z-20 border-b border-rule bg-panel">
         <div className="grid grid-cols-[1fr_auto_auto] items-center gap-x-3 px-4 md:h-12 md:grid-cols-[auto_1fr_auto_auto] md:gap-x-6 md:px-6">
-          <p className="flex items-baseline gap-2 py-2 text-lg font-semibold md:py-0">
-            LLM Gateway <span className="text-sm font-medium text-ink-3">admin</span>
+          <p className="flex items-baseline gap-2 whitespace-nowrap py-2 text-lg font-semibold md:py-0">
+            LLM Gateway <span className="text-sm font-medium text-ink-3 max-md:sr-only">admin</span>
           </p>
           <nav aria-label="Main" className="col-span-full row-start-2 pb-2 md:col-span-1 md:col-start-2 md:row-start-1 md:pb-0">
             <ul className="flex justify-between gap-1 md:justify-start">
@@ -39,9 +39,9 @@ export function Shell() {
               ))}
             </ul>
           </nav>
-          <LiveIndicator />
+          <LiveIndicator shortOnPhone />
           <span className="flex items-center">
-            <Link to="/" className="rounded-sm px-2 text-sm font-medium text-ink-2 hover:text-ink hover:underline">
+            <Link to="/" className="whitespace-nowrap rounded-sm px-2 text-sm font-medium text-ink-2 hover:text-ink hover:underline">
               Public page
             </Link>
             <Button variant="quiet" onClick={logout}>

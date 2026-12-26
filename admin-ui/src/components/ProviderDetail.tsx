@@ -33,7 +33,7 @@ export function ProviderDetail({ provider }: { provider: Provider }) {
       <div className="flex flex-wrap items-center gap-3">
         <h2 id={`${provider.name}-title`} className="min-w-0 break-all text-md font-semibold">{provider.name}</h2>
         <StatusChip status={status} />
-        <span className="ml-auto">
+        <div className="ml-auto has-[[role=group]]:basis-full">
           {provider.enabled ? (
             <ConfirmAction
               label="Disable"
@@ -49,7 +49,7 @@ export function ProviderDetail({ provider }: { provider: Provider }) {
               Enable
             </Button>
           )}
-        </span>
+        </div>
       </div>
       {status.detail && <p className="mt-2 text-sm text-ink-2">{status.detail}</p>}
       <dl className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 text-sm sm:grid-cols-2">

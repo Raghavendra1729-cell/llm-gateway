@@ -7,7 +7,7 @@ import { Button } from "./Button";
 import type { Column } from "./DataTable";
 import { FormError } from "./FormError";
 import { LimitFields, LimitHint, limitsFrom } from "./LimitFields";
-import { ConfirmAction } from "./ConfirmAction";
+import { ConfirmPanel } from "./ConfirmPanel";
 import { Chip } from "./StatusChip";
 import { Time } from "./Time";
 
@@ -17,40 +17,49 @@ function KeyStatus({ active }: { active: boolean }) {
   return active ? <Chip tone="ok" dot="filled" label="Active" /> : <Chip tone="off" dot="ring" label="Disabled" />;
 }
 
-export const editButtonId = (id: string) => `edit-key-${id}`;
+/** What is open under a row of the table. */
+export type RowAction = "edit" | "disable";
+export const actionButtonId = (id: string, action: RowAction) => `${action}-key-${id}`;
 
-function KeyActions({ apiKey, onEdit }: { apiKey: ApiKey; onEdit: () => void }) {
+function KeyActions({ apiKey, onOpen }: { apiKey: ApiKey; onOpen: (action: RowAction) => void }) {
   const patch = usePatchKey();
-  const setActive = (active: boolean) => patch.mutate({ id: apiKey.id, body: { active } });
+  // One button for both states, so the focus stays on it when the key changes.
+  const toggle = () => (apiKey.active ? onOpen("disable") : patch.mutate({ id: apiKey.id, body: { active: true } }));
+  const label = apiKey.active ? "Disable" : "Enable";
   return (
     <>
-      <div className="flex min-w-36 flex-wrap justify-end gap-1">
-        <Button id={editButtonId(apiKey.id)} variant="quiet" disabled={patch.isPending} aria-label={`Edit ${apiKey.name}`} onClick={onEdit}>
+      <div className="flex justify-end gap-1 max-md:flex-col max-md:items-end">
+        <Button id={actionButtonId(apiKey.id, "edit")} variant="quiet" disabled={patch.isPending} aria-label={`Edit ${apiKey.name}`} onClick={() => onOpen("edit")}>
           Edit
         </Button>
-        {apiKey.active ? (
-          <ConfirmAction
-            label="Disable"
-            accessibleLabel={`Disable ${apiKey.name}`}
-            question={`Disable ${apiKey.name}? Its requests get 401 at once.`}
-            confirmLabel="Disable key"
-            disabled={patch.isPending}
-            onConfirm={() => setActive(false)}
-          />
-        ) : (
-          <Button variant="quiet" disabled={patch.isPending} aria-label={`Enable ${apiKey.name}`} onClick={() => setActive(true)}>
-            Enable
-          </Button>
-        )}
+        <Button id={actionButtonId(apiKey.id, "disable")} variant="quiet" disabled={patch.isPending} aria-label={`${label} ${apiKey.name}`} onClick={toggle}>
+          {label}
+        </Button>
       </div>
       <FormError error={patch.error} className="ml-auto mt-1 max-w-52 whitespace-normal" />
     </>
   );
 }
 
+export function DisableKeyPanel({ apiKey, onDone }: { apiKey: ApiKey; onDone: () => void }) {
+  const patch = usePatchKey();
+  return (
+    <>
+      <ConfirmPanel
+        question={`Disable ${apiKey.name}? Its requests get 401 at once.`}
+        confirmLabel="Disable key"
+        disabled={patch.isPending}
+        onConfirm={() => patch.mutate({ id: apiKey.id, body: { active: false } }, { onSuccess: onDone })}
+        onCancel={onDone}
+      />
+      <FormError error={patch.error} />
+    </>
+  );
+}
+
 const perMinute = (value: number | null) => (value === null ? "–" : formatNumber(value));
 
-export const keyColumns = (onEdit: (apiKey: ApiKey) => void): Column<ApiKey>[] => [
+export const keyColumns = (onOpen: (apiKey: ApiKey, action: RowAction) => void): Column<ApiKey>[] => [
   {
     header: "Name",
     cell: (apiKey) => (
@@ -60,10 +69,10 @@ export const keyColumns = (onEdit: (apiKey: ApiKey) => void): Column<ApiKey>[] =
       </>
     ),
   },
-  { header: "Created", cell: (apiKey) => <Time value={apiKey.created_at} /> },
-  { header: "Requests/min", align: "right", cell: (apiKey) => formatNumber(apiKey.rpm_limit) },
-  { header: "Tokens/min", align: "right", cell: (apiKey) => formatNumber(apiKey.tpm_limit) },
-  { header: "Per user/min", align: "right", cell: (apiKey) => perMinute(apiKey.user_rpm_limit) },
+  { header: "Created", hideOnPhone: true, cell: (apiKey) => <Time value={apiKey.created_at} /> },
+  { header: "Requests/min", hideOnPhone: true, align: "right", cell: (apiKey) => formatNumber(apiKey.rpm_limit) },
+  { header: "Tokens/min", hideOnPhone: true, align: "right", cell: (apiKey) => formatNumber(apiKey.tpm_limit) },
+  { header: "Per user/min", hideOnPhone: true, align: "right", cell: (apiKey) => perMinute(apiKey.user_rpm_limit) },
   {
     header: "Tokens today",
     align: "right",
@@ -71,7 +80,7 @@ export const keyColumns = (onEdit: (apiKey: ApiKey) => void): Column<ApiKey>[] =
       const { tokens_used_today: used, daily_tokens: budget } = apiKey;
       const over = used !== null && used >= budget;
       return (
-        <div title={used === null ? UNKNOWN_USAGE_TITLE : undefined} className="inline-block text-right">
+        <div title={used === null ? UNKNOWN_USAGE_TITLE : undefined} className="inline-block text-right max-md:whitespace-normal">
           <span className={over ? "text-bad" : ""}>
             {used === null ? "–" : formatNumber(used)} of {formatNumber(budget)}
           </span>
@@ -81,7 +90,7 @@ export const keyColumns = (onEdit: (apiKey: ApiKey) => void): Column<ApiKey>[] =
     },
   },
   { header: "Status", cell: (apiKey) => <KeyStatus active={apiKey.active} /> },
-  { header: "Actions", hideHeader: true, align: "right", cell: (apiKey) => <KeyActions apiKey={apiKey} onEdit={() => onEdit(apiKey)} /> },
+  { header: "Actions", hideHeader: true, align: "right", cell: (apiKey) => <KeyActions apiKey={apiKey} onOpen={(action) => onOpen(apiKey, action)} /> },
 ];
 
 const asText = (value: number | null) => (value === null ? "" : String(value));

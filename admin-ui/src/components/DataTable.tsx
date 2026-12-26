@@ -31,7 +31,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, rowLabel, sele
               <th
                 key={index}
                 scope="col"
-                className={`h-8 whitespace-nowrap bg-bg px-3 text-xs font-medium text-ink-2 ${column.align === "right" ? "text-right" : ""} ${column.hideOnPhone ? "max-md:hidden" : ""}`}
+                className={`h-8 whitespace-nowrap bg-bg px-2 text-xs md:px-3 font-medium text-ink-2 ${column.align === "right" ? "text-right" : ""} ${column.hideOnPhone ? "max-md:hidden" : ""}`}
               >
                 {column.hideHeader ? <span className="sr-only">{column.header}</span> : column.header}
               </th>
@@ -57,7 +57,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, rowLabel, sele
                   onClick={onRowClick && (() => onRowClick(row))}
                 >
                   {columns.map((column, index) => (
-                    <td key={index} className={`px-3 py-2 text-sm ${column.align === "right" ? "whitespace-nowrap text-right" : ""} ${column.hideOnPhone ? "max-md:hidden" : ""}`}>
+                    <td key={index} className={`px-2 py-2 text-sm md:px-3 ${column.align === "right" ? "whitespace-nowrap text-right" : ""} ${column.hideOnPhone ? "max-md:hidden" : ""}`}>
                       {index === 0 && onRowClick ? (
                         <button
                           type="button"
@@ -75,7 +75,10 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, rowLabel, sele
                 </tr>
                 {expanded && (
                   <tr className={`bg-bg ${rowBorder}`}>
-                    <td colSpan={columns.length} className="px-3 py-3 text-sm">{expanded}</td>
+                    <td colSpan={columns.length} className="px-2 py-3 text-sm md:px-3">
+                      {/* On a phone the table can be wider than the screen. This part stays in view. */}
+                      <div className="max-md:sticky max-md:left-2 max-md:w-[calc(100vw-3.25rem)]">{expanded}</div>
+                    </td>
                   </tr>
                 )}
               </Fragment>

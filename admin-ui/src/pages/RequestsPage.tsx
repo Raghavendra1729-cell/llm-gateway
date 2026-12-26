@@ -23,7 +23,7 @@ function ProviderCell({ provider, failovers }: { provider: string | null; failov
   const name = provider ?? "–";
   if (failovers <= 0) return <>{name}</>;
   return (
-    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 md:flex-nowrap">
       <span>{name}</span>
       <Chip tone="warn" dot="filled" label={`Failover ${formatNumber(failovers)}`} />
     </span>
@@ -66,17 +66,18 @@ export function RequestsPage() {
   const columns: Column<UsageRecord>[] = [
     { header: "Time", cell: (record) => <Time value={record.created_at} /> },
     { header: "Key", cell: (record) => keyName(record.key_id) },
-    { header: "Alias", cell: (record) => record.alias },
+    { header: "Alias", hideOnPhone: true, cell: (record) => record.alias },
     { header: "Provider", cell: (record) => <ProviderCell provider={record.provider} failovers={record.failovers} /> },
     { header: "Status", cell: (record) => <RequestStatusChip status={record.status} /> },
     {
       header: "Tokens in → out",
+      hideOnPhone: true,
       cell: (record) => `${formatNumber(record.prompt_tokens)} → ${formatNumber(record.completion_tokens)}`,
       align: "right",
     },
-    { header: "First token", cell: (record) => formatMs(record.ttft_ms), align: "right" },
-    { header: "Gateway", cell: (record) => formatAdded(record.gateway_ms), align: "right" },
-    { header: "Total", cell: (record) => formatMs(record.total_ms), align: "right" },
+    { header: "First token", hideOnPhone: true, cell: (record) => formatMs(record.ttft_ms), align: "right" },
+    { header: "Gateway", hideOnPhone: true, cell: (record) => formatAdded(record.gateway_ms), align: "right" },
+    { header: "Total", hideOnPhone: true, cell: (record) => formatMs(record.total_ms), align: "right" },
   ];
 
   function changeFilters(next: RequestQuery) {
