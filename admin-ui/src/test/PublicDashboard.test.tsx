@@ -74,7 +74,7 @@ it("shows the figures from the public endpoints without sending any admin header
   const totals = within(await screen.findByRole("region", { name: "Totals" }));
   expect(totals.getByText("1,532")).toBeInTheDocument();
   expect(totals.getByText("1,500 answered, 32 failed")).toBeInTheDocument();
-  expect(screen.getByText(/95% of the 1,532 example requests: under 9 ms in the gateway, under 1.8 s in total/)).toBeInTheDocument();
+  expect(screen.getByText(/95% of the 1,532 example requests spent at most 9 ms in the gateway and at most 1.8 s in total/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Code on GitHub" })).toHaveAttribute("href", expect.stringContaining("llm-gateway"));
   await screen.findByText("support-bot");
   expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(4);
@@ -282,7 +282,7 @@ it("splits the time of the one request when the answer carries it, and leaves it
     await panel.findByText("Response in 412 ms");
   };
   await send();
-  expect(panel.getByText(/396 ms waiting for the/)).toHaveTextContent("4 ms added by the gateway, 396 ms waiting for the simulated provider.");
+  expect(panel.getByText(/396 ms waiting for the/)).toHaveTextContent("4 ms added by the gateway, 396 ms waiting for the simulated provider. The total also covers the key check and the connection.");
   expect(panel.getByText("Gateway 1% of the time")).toBeInTheDocument();
   await send();
   expect(panel.queryByText(/added by the gateway/)).not.toBeInTheDocument();

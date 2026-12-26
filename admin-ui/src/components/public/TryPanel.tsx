@@ -49,7 +49,7 @@ function RequestTiming({ result }: { result: TryResult }) {
     <div className="space-y-2">
       <p className="text-md">
         <strong className="font-semibold text-accent">{formatAdded(gateway)}</strong> added by the gateway, {formatMs(provider)} waiting for the
-        simulated provider.
+        simulated provider. The total also covers the key check and the connection.
       </p>
       <SplitBar share={gateway / (gateway + provider)} />
     </div>
@@ -105,7 +105,7 @@ export function TryPanel({ onSent }: { onSent: () => void }) {
         <RoutePath key={data?.headers["x-request-id"] ?? "idle"} steps={data ? stepsFor(data) : idleSteps} />
         {data && <RequestTiming result={data} />}
         <div className="grid items-start gap-4 lg:grid-cols-2">
-          <Code label="Request">{curl(chosen)}</Code>
+          <Code label="Request ($KEY is the example key, it stays on the server)">{curl(chosen)}</Code>
           {data && <Code label={`Response in ${formatMs(data.took_ms)}`}>{responseText(data)}</Code>}
         </div>
       </div>

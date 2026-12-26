@@ -5,10 +5,10 @@ import { Code } from "./Code";
 import { Section } from "./Section";
 
 const LIMITS: { field: keyof KeyLimits; name: string; scope: string; code: string; wait: string }[] = [
-  { field: "rpm", name: "Requests per minute", scope: "Each key", code: "rate_limit_exceeded", wait: "Until the next request fits." },
-  { field: "user_rpm", name: "Requests per minute, per user", scope: "Each user inside a key", code: "user_rate_limit_exceeded", wait: "Only that user waits, the others go on." },
-  { field: "tpm", name: "Tokens per minute", scope: "Each key", code: "rate_limit_exceeded", wait: "The prompt and max_tokens are reserved first, the unused part comes back." },
-  { field: "daily_tokens", name: "Tokens per day", scope: "Each key", code: "budget_exceeded", wait: "Until 00:00 UTC." },
+  { field: "rpm", name: "Requests per minute", scope: "Each key", code: "rate_limit_exceeded", wait: "Over it, the key waits until the next request fits." },
+  { field: "user_rpm", name: "Requests per minute, per user", scope: "Each user inside a key", code: "user_rate_limit_exceeded", wait: "Over it, only that user waits and the others go on." },
+  { field: "tpm", name: "Tokens per minute", scope: "Each key", code: "rate_limit_exceeded", wait: "The prompt and max_tokens are reserved first, and the unused part comes back after the answer." },
+  { field: "daily_tokens", name: "Tokens per day", scope: "Each key", code: "budget_exceeded", wait: "Over it, the key waits until 00:00 UTC." },
 ];
 
 const UNDER = `HTTP 200

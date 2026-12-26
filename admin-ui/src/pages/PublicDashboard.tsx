@@ -28,7 +28,7 @@ function Intro() {
     <div className="space-y-4 pt-4 md:pt-8">
       <h1 className="max-w-[18ch] text-display font-extrabold text-balance">Every AI call my apps make goes through here.</h1>
       <p className="max-w-[62ch] text-lead text-ink-2">
-        One OpenAI-style API in front of several AI providers. It checks the key, applies limits, moves to the next provider when one fails,
+        One OpenAI-style API in front of the AI providers. It checks the key, applies limits, moves to the next provider when one fails,
         and records what each request used. My chat agent{" "}
         <a href={DIABLO_URL} className="text-accent underline underline-offset-4 hover:text-accent-strong">Diablo</a> runs on it.
       </p>
@@ -112,7 +112,7 @@ export function PublicDashboard() {
 
   function placeholder() {
     if (running) return "The first requests are on their way.";
-    if (summary.data) return "No traffic in the last 30 minutes. Run example traffic to send 45 requests over 25 seconds and see how little time the gateway adds.";
+    if (summary.data) return "No traffic in the last 30 minutes. Run example traffic to send 45 requests over 25 seconds and see what the gateway adds to each of them.";
     return summary.isError ? "No numbers to show yet." : "Loading the numbers.";
   }
 
@@ -125,7 +125,7 @@ export function PublicDashboard() {
         <TryPanel onSent={() => setTimeout(refresh, ROW_WRITTEN_MS)} />
         <Section
           title="Example traffic"
-          note="Four made-up apps send 45 requests. Some of them hit a failing provider and some go over a limit."
+          note="Four made-up apps send 45 requests. Some can meet a failing provider or go over a limit."
           actions={hasNumbers && <LiveIndicator />}
         >
           <DemoButton onStart={startRun} progress={progress} running={running} />

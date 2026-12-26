@@ -11,6 +11,9 @@ const ENOUGH_FOR_P95 = 20;
 const sample = (count: number) =>
   count === 1 ? "The newest example request." : `Median of the newest ${formatNumber(count)} example requests.`;
 
+// Whole milliseconds are rounded down, so 0 means under one.
+const atMost = (value: number | null) => (value === 0 ? "under 1 ms" : `at most ${formatMs(value)}`);
+
 function Split({ split }: { split: TimeSplit }) {
   return (
     <div className="space-y-4">
@@ -47,8 +50,8 @@ export function SpeedPanel({ summary, requests }: Props) {
           </p>
           {w.requests >= ENOUGH_FOR_P95 && (
             <p className="text-sm">
-              95% of the {formatNumber(w.requests)} example requests: under {formatAdded(w.gateway_p95_ms)} in the gateway, under{" "}
-              {formatMs(w.p95_ms)} in total.
+              95% of the {formatNumber(w.requests)} example requests spent {atMost(w.gateway_p95_ms)} in the gateway and {atMost(w.p95_ms)} in
+              total.
             </p>
           )}
           <p className="text-sm">The clock starts after the key check and counts whole milliseconds.</p>
