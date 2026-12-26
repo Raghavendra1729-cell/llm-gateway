@@ -102,6 +102,15 @@ class UsageWriter:
         self.reserved += 1
         return Slot(self)
 
+    async def calls_ended(self, timeout: float = 2) -> None:
+        """At shutdown: uvicorn cancels open requests but does not wait for them, and each one
+        still has to put its row in the queue."""
+        deadline = time.monotonic() + timeout
+        while self.reserved and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
+        if self.reserved:
+            log.error("requests still open at shutdown", extra={"requests": self.reserved})
+
     async def stop(self, timeout: float = 5) -> None:
         try:
             await asyncio.wait_for(self.queue.join(), timeout)

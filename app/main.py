@@ -137,6 +137,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             flushing = asyncio.create_task(app.state.refusals.run(settings.refusals_flush_s))
             stack.push_async_callback(cancel, flushing)
             stack.push_async_callback(settle_background, app.state.background)
+            stack.push_async_callback(app.state.usage.calls_ended)
             checks = asyncio.create_task(
                 run_checks(app.state.http, app.state.provider_status, settings.health_interval_s)
             )

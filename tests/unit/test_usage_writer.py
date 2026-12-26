@@ -1,3 +1,5 @@
+import asyncio
+
 import asyncpg
 import pytest
 
@@ -116,6 +118,31 @@ async def test_stop_writes_every_queued_row_before_it_returns(monkeypatch):
     await writer.stop()
     assert written == [str(i) for i in range(250)]
     assert writer.task.done()
+
+
+async def test_shutdown_waits_for_a_request_that_is_still_ending(monkeypatch):
+    monkeypatch.undo()  # this one needs the real sleep
+    written = []
+
+    async def insert(pool, rows):
+        written.extend(row.request_id for row in rows)
+
+    monkeypatch.setattr(usage_repo, "insert_rows", insert)
+    writer = UsageWriter(None, 10)
+    writer.start()
+    slot = writer.reserve()
+    asyncio.get_running_loop().call_later(0.1, slot.fill, a_row("late"))
+    await writer.calls_ended()
+    await writer.stop()
+    assert written == ["late"]
+
+
+async def test_shutdown_does_not_wait_for_ever_for_a_request_that_never_ends(monkeypatch):
+    monkeypatch.undo()
+    writer = UsageWriter(None, 10)
+    writer.reserve()
+    await asyncio.wait_for(writer.calls_ended(timeout=0.05), 1)
+    assert writer.reserved == 1
 
 
 def test_admission_is_refused_once_queued_and_promised_rows_fill_the_buffer():
