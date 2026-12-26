@@ -7,7 +7,8 @@
 #   rollback                          go back to the previous= entry of the state file
 #   status                            print the state file and the running containers
 # Anything else exits 2. Exit 3 means a precondition failed (sha not on origin/main, dirty tree, ...).
-# deploy.sh passes its own exit codes through (0 ok, 1 rolled back, 2 rollback failed, 3 refused).
+# deploy.sh passes its own exit codes through (0 ok, 1 rolled back, 2 rollback failed, 3 refused, and from
+# Diablo 4: the new version is running but the Caddy site step failed, nothing was rolled back).
 # Test only: VM_DEPLOY_ROOT (default /srv), IMAGE_PREFIX (default ghcr.io/raghavendra1729-cell/),
 # STATE_DIR (default /srv/deploy).
 set -euo pipefail
