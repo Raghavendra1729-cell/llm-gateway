@@ -1,11 +1,10 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   getDemoProgress,
   getPublicProviders,
   getPublicRequests,
   getPublicSummary,
   getPublicTimeseries,
-  type PublicRange,
 } from "../api/public";
 
 // The server is small, so the public page refreshes slowly. Hidden tabs do not poll.
@@ -19,13 +18,8 @@ const live = (fast: boolean) =>
 export const usePublicSummary = (fast = false) =>
   useQuery({ queryKey: ["public", "summary"], queryFn: ({ signal }) => getPublicSummary(signal), ...live(fast) });
 
-export const usePublicTimeseries = (range: PublicRange, fast = false) =>
-  useQuery({
-    queryKey: ["public", "timeseries", range],
-    queryFn: ({ signal }) => getPublicTimeseries(range, signal),
-    placeholderData: keepPreviousData,
-    ...live(fast),
-  });
+export const usePublicTimeseries = (fast = false) =>
+  useQuery({ queryKey: ["public", "timeseries"], queryFn: ({ signal }) => getPublicTimeseries(signal), ...live(fast) });
 
 export const usePublicProviders = (fast = false) =>
   useQuery({ queryKey: ["public", "providers"], queryFn: ({ signal }) => getPublicProviders(signal), ...live(fast) });

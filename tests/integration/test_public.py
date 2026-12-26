@@ -473,3 +473,13 @@ async def test_the_public_error_names_only_example_models(with_sims):
     with_sims.app.state.providers.aliases["main"] = []
     message = (await try_case(with_sims, "unknown_model")).json()["body"]["error"]["message"]
     assert message == "unknown model: gpt-4o. This gateway has: demo-failover, demo-fast"
+
+
+async def test_repeating_the_broken_provider_opens_its_breaker_and_then_skips_it(with_sims):
+    failures = with_sims.settings.breaker_failures
+    answers = [(await try_case(with_sims, "failover")).json() for _ in range(failures + 1)]
+    assert {a["headers"]["x-gateway-provider"] for a in answers} == {"sim-b"}
+    failovers = [a["headers"]["x-gateway-failovers"] for a in answers]
+    assert failovers == ["1"] * failures + ["0"]
+    (first, _) = (await get(with_sims, "/public/providers")).json()["providers"]
+    assert (first["name"], first["breaker"]) == ("sim-a", "open")

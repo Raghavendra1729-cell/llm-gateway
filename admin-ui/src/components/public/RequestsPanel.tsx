@@ -13,34 +13,17 @@ const DASH = "–";
 
 const columns: Column<PublicRequest>[] = [
   { header: "Time", cell: (r) => <Time value={r.created_at} /> },
-  {
-    header: "Key",
-    cell: (r) =>
-      r.key === "demo" ? (
-        <span className="rounded-sm bg-accent-soft px-1.5 py-0.5 text-xs text-accent" title="Sent by the Send 10 test requests button">demo</span>
-      ) : (
-        <span className="whitespace-nowrap font-mono text-xs">{r.key}</span>
-      ),
-  },
   { header: "App", cell: (r) => r.app ?? DASH },
-  {
-    header: "Model",
-    cell: (r) => (
-      <span title={r.model ?? undefined}>
-        {r.alias}
-        {r.model && <span className="block max-w-48 truncate text-xs text-ink-3">{r.model}</span>}
-      </span>
-    ),
-  },
+  { header: "Model", hideOnPhone: true, cell: (r) => r.alias },
   { header: "Provider", cell: (r) => r.provider ?? DASH },
   { header: "Status", cell: (r) => <RequestStatusChip status={r.status} /> },
   {
     header: "Tokens in → out",
     align: "right",
+    hideOnPhone: true,
     cell: (r) => `${r.tokens_estimated ? "~" : ""}${formatNumber(r.prompt_tokens)} → ${formatNumber(r.completion_tokens)}`,
   },
-  { header: "Failovers", align: "right", cell: (r) => (r.failovers > 0 ? formatNumber(r.failovers) : DASH) },
-  { header: "First token", align: "right", cell: (r) => formatMs(r.ttft_ms) },
+  { header: "Failovers", align: "right", hideOnPhone: true, cell: (r) => (r.failovers > 0 ? formatNumber(r.failovers) : DASH) },
   { header: "Total", align: "right", cell: (r) => formatMs(r.total_ms) },
 ];
 
@@ -77,7 +60,7 @@ export function RequestsPanel({ fast = false }: { fast?: boolean }) {
   }
 
   return (
-    <Panel title="Recent requests" note="Live, newest first. Prompts are never stored. First token: time until the answer starts.">
+    <Panel title="Recent requests" note="Newest first. Prompts and answers are never stored.">
       {rows === undefined ? (
         <Unavailable>{first.isError ? "Recent requests are unavailable right now." : "Loading requests."}</Unavailable>
       ) : rows.length === 0 ? (

@@ -1,7 +1,5 @@
 import { NetworkError, errorFrom } from "./client";
 
-export type PublicRange = "24h" | "7d";
-
 export type ModelTokens = { model: string; prompt_tokens: number; completion_tokens: number };
 
 export type PublicSummary = {
@@ -35,15 +33,11 @@ export type TimePoint = {
   t: string;
   requests: number;
   errors: number;
-  tokens: number;
-  prompt_tokens: number;
-  completion_tokens: number;
   p50_ms: number | null;
   p95_ms: number | null;
-  refused: number;
 };
 
-export type PublicTimeseries = { range: PublicRange; bucket: "hour" | "day"; points: TimePoint[] };
+export type PublicTimeseries = { bucket_s: number; points: TimePoint[] };
 
 export type PublicProvider = {
   name: string;
@@ -100,8 +94,7 @@ async function get<T>(path: string, query: Record<string, string | number | unde
 
 export const getPublicSummary = (signal?: AbortSignal) => get<PublicSummary>("/public/summary", {}, signal);
 
-export const getPublicTimeseries = (range: PublicRange, signal?: AbortSignal) =>
-  get<PublicTimeseries>("/public/timeseries", { range }, signal);
+export const getPublicTimeseries = (signal?: AbortSignal) => get<PublicTimeseries>("/public/timeseries", {}, signal);
 
 export const getPublicProviders = (signal?: AbortSignal) => get<PublicProviders>("/public/providers", {}, signal);
 
@@ -121,20 +114,35 @@ export type DemoProgress = {
   finished: boolean;
 };
 
-export async function startPublicDemo(previousRunId?: string): Promise<DemoStart> {
+async function post<T>(path: string, body: unknown): Promise<T> {
   let response: Response;
   try {
-    response = await fetch("/public/demo", {
+    response = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(previousRunId ? { previous_run_id: previousRunId } : {}),
+      body: JSON.stringify(body),
     });
   } catch {
     throw new NetworkError();
   }
   if (!response.ok) throw await errorFrom(response);
-  return (await response.json()) as DemoStart;
+  return (await response.json()) as T;
 }
+
+export const startPublicDemo = (previousRunId?: string) =>
+  post<DemoStart>("/public/demo", previousRunId ? { previous_run_id: previousRunId } : {});
+
+export type TryCase = "answer" | "failover" | "unknown_model" | "wrong_key";
+
+export type TryResult = {
+  request: { model: string };
+  status: number;
+  took_ms: number;
+  headers: Record<string, string>;
+  body: unknown;
+};
+
+export const tryOne = (name: TryCase) => post<TryResult>("/public/try", { case: name });
 
 export const getDemoProgress = (runId: string, signal?: AbortSignal) =>
   get<DemoProgress>(`/public/demo/${encodeURIComponent(runId)}`, {}, signal);

@@ -1,6 +1,6 @@
 import type { PublicSummary } from "../../api/public";
-import { formatNumber } from "../../lib/format";
 import { REFUSAL_REASONS } from "../../lib/refusals";
+import { CountList } from "./CountList";
 import { Panel, Unavailable } from "./Panel";
 
 const explanations: Record<string, string> = {
@@ -12,30 +12,18 @@ const explanations: Record<string, string> = {
 };
 
 export function RefusalsPanel({ summary }: { summary: PublicSummary | undefined }) {
-  const counts = summary?.refused ?? {};
-  const max = Math.max(0, ...REFUSAL_REASONS.map((r) => counts[r.value] ?? 0));
+  const reasons = REFUSAL_REASONS.map((reason) => ({
+    key: reason.value,
+    label: reason.label,
+    help: explanations[reason.value],
+    count: summary?.refused[reason.value] ?? 0,
+  })).filter((reason) => reason.count > 0);
   return (
-    <Panel title="Refused requests" note="Turned away before reaching any provider, last 24 hours.">
-      {summary === undefined ? (
-        <Unavailable />
+    <Panel title="Refused requests" note="Turned away by a limit, so they cost nothing.">
+      {reasons.length === 0 ? (
+        <Unavailable>{summary ? "Nothing was refused." : undefined}</Unavailable>
       ) : (
-        <ul className="divide-y divide-rule">
-          {REFUSAL_REASONS.map((reason) => {
-            const count = counts[reason.value] ?? 0;
-            return (
-              <li key={reason.value} className="relative grid gap-x-6 gap-y-1 px-4 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3rem] md:items-center">
-                <div>
-                  <p className="font-medium">{reason.label}</p>
-                  <p className="text-xs text-ink-3">{explanations[reason.value]}</p>
-                </div>
-                <div aria-hidden className="h-1 rounded-full bg-off-soft max-md:order-last">
-                  <div className="h-1 rounded-full bg-warn" style={{ width: `${max > 0 ? (count / max) * 100 : 0}%` }} />
-                </div>
-                <p className={`font-semibold max-md:absolute max-md:right-4 max-md:top-3 md:text-right ${count > 0 ? "text-warn" : "text-ink-3"}`}>{formatNumber(count)}</p>
-              </li>
-            );
-          })}
-        </ul>
+        <CountList items={reasons} tone="warn" />
       )}
     </Panel>
   );

@@ -54,7 +54,7 @@ export function ProviderPanel({ data }: { data: PublicProviders | undefined }) {
   const now = useNow();
   const max = Math.max(0, ...(data?.providers.map((p) => p.requests_24h) ?? []));
   return (
-    <Panel title="Providers" note="Each provider's health. If one fails, traffic moves to the other.">
+    <Panel title="Providers" note="If one fails, the request moves to the other.">
       {data === undefined ? (
         <Unavailable />
       ) : data.providers.length === 0 ? (
@@ -73,11 +73,11 @@ export function ProviderPanel({ data }: { data: PublicProviders | undefined }) {
 export function EventsPanel({ data }: { data: PublicProviders | undefined }) {
   const now = useNow();
   return (
-    <Panel title="Failover and health events" note="Newest first: providers going down, recovering or taking over.">
+    <Panel title="Provider events" note="Newest first: going down, coming back, breaker opening.">
       {data === undefined ? (
         <Unavailable />
       ) : data.events.length === 0 ? (
-        <Unavailable>No events yet. Everything has stayed up.</Unavailable>
+        <Unavailable>No provider has gone down.</Unavailable>
       ) : (
         <ul className="max-h-80 divide-y divide-rule overflow-y-auto">
           {data.events.map((event, index) => (

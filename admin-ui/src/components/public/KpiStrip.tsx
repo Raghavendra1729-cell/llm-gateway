@@ -1,63 +1,38 @@
-import type { ReactNode } from "react";
 import type { PublicSummary } from "../../api/public";
-import { formatCompact, formatMs, formatNumber, formatPercent } from "../../lib/format";
+import { formatCompact, formatMs, formatNumber } from "../../lib/format";
 
 const DASH = "–";
 
-function Kpi({ label, value, sub, help, tone }: { label: string; value: string; sub: ReactNode; help: string; tone?: "warn" }) {
+// gateway_ms is stored in whole milliseconds, so 0 means under one.
+const formatAdded = (value: number | null) => (value === 0 ? "< 1 ms" : formatMs(value));
+
+function Kpi({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
     <div className="bg-panel px-4 py-3">
       <p className="text-sm text-ink-2">{label}</p>
-      <p className={`text-fig font-semibold ${tone === "warn" ? "text-warn" : ""}`}>{value}</p>
+      <p className="text-fig font-semibold">{value}</p>
       <p className="text-xs text-ink-2">{sub}</p>
-      <p className="mt-1 text-xs text-ink-3">{help}</p>
     </div>
   );
 }
 
 export function KpiStrip({ summary }: { summary: PublicSummary | undefined }) {
   const w = summary?.window;
-  const since = summary?.all_time.first_request_at
-    ? ` since ${new Date(summary.all_time.first_request_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`
-    : "";
   return (
-    <section aria-label="Last 24 hours" className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-rule bg-rule md:grid-cols-3">
+    <section aria-label="Totals" className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-rule bg-rule md:grid-cols-3">
+      <Kpi label="Requests" value={w ? formatNumber(w.requests) : DASH} sub={w ? `${formatNumber(w.ok)} answered, ${formatNumber(w.errors)} failed` : " "} />
+      <Kpi label="Median latency" value={w ? formatMs(w.p50_ms) : DASH} sub={w ? `95% under ${formatMs(w.p95_ms)}` : " "} />
       <Kpi
-        label="Requests, 24 h"
-        help="Calls handled in the last 24 hours."
-        value={w ? formatCompact(w.requests) : DASH}
-        sub={summary ? `${formatCompact(summary.all_time.requests)} all time${since}` : " "}
+        label="Added by the gateway"
+        value={w ? formatAdded(w.gateway_p50_ms) : DASH}
+        sub={w ? `median, 95% under ${formatAdded(w.gateway_p95_ms)}` : " "}
       />
+      <Kpi label="Failovers" value={w ? formatNumber(w.failovers) : DASH} sub="a provider failed, the next one was asked" />
+      <Kpi label="Refused" value={summary ? formatNumber(summary.refused_total) : DASH} sub="stopped by a limit before any provider" />
       <Kpi
-        label="Success rate"
-        help="Share of requests that got an answer."
-        value={w ? formatPercent(w.success_rate) : DASH}
-        sub={w ? `${formatNumber(w.ok)} ok, ${formatNumber(w.errors)} errors` : " "}
-      />
-      <Kpi
-        label="Latency p50"
-        help="p95: 95% of requests were faster than this."
-        value={w ? formatMs(w.p50_ms) : DASH}
-        sub={w ? `p95 ${formatMs(w.p95_ms)}, first token ${formatMs(w.ttft_p50_ms)}` : " "}
-      />
-      <Kpi
-        label="Tokens, 24 h"
-        help="Units of text the AI read and wrote."
+        label="Tokens"
         value={w ? formatCompact(w.prompt_tokens + w.completion_tokens) : DASH}
-        sub={w ? `${formatCompact(w.prompt_tokens)} in, ${formatCompact(w.completion_tokens)} out` : " "}
-      />
-      <Kpi
-        label="Failovers"
-        help="Failover: a provider failed, the gateway retried on another."
-        value={w ? formatNumber(w.failovers) : DASH}
-        sub={w ? `across ${formatNumber(w.requests_with_failover)} requests` : " "}
-      />
-      <Kpi
-        label="Refused"
-        help="Refused: turned away by a limit before reaching any provider."
-        value={summary ? formatNumber(summary.refused_total) : DASH}
-        sub="stopped before any provider"
-        tone={summary && summary.refused_total > 0 ? "warn" : undefined}
+        sub={w ? `${formatCompact(w.prompt_tokens)} read, ${formatCompact(w.completion_tokens)} written` : " "}
       />
     </section>
   );
