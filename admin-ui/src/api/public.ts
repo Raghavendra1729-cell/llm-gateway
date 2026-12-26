@@ -2,6 +2,8 @@ import { NetworkError, errorFrom } from "./client";
 
 export type ModelTokens = { model: string; prompt_tokens: number; completion_tokens: number };
 
+export type KeyLimits = { rpm: number; tpm: number; daily_tokens: number; user_rpm: number | null };
+
 export type PublicSummary = {
   generated_at: string;
   window_hours: number;
@@ -27,6 +29,9 @@ export type PublicSummary = {
   };
   refused: Partial<Record<string, number>>;
   refused_total: number;
+  // Missing on a gateway older than this page.
+  limits?: KeyLimits | null;
+  try_limits?: { per_address_rpm: number; all_visitors_rpm: number };
 };
 
 export type TimePoint = {
@@ -138,6 +143,9 @@ export type TryResult = {
   request: { model: string };
   status: number;
   took_ms: number;
+  // Null when no provider was asked, missing on an older gateway.
+  gateway_ms?: number | null;
+  provider_ms?: number | null;
   headers: Record<string, string>;
   body: unknown;
 };

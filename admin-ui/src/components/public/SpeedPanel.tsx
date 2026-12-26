@@ -1,9 +1,9 @@
 import type { PublicRequest, PublicSummary } from "../../api/public";
-import { formatAdded, formatMs, formatNumber, formatShare } from "../../lib/format";
+import { formatAdded, formatMs, formatNumber } from "../../lib/format";
 import { LOAD_TESTS_URL } from "../../lib/links";
 import { timeSplit, type TimeSplit } from "../../lib/timing";
-import { Legend } from "./Charts";
 import { Panel, Unavailable } from "./Panel";
+import { SplitBar } from "./SplitBar";
 
 // With fewer requests the slowest one alone would decide the 95% value.
 const ENOUGH_FOR_P95 = 20;
@@ -24,20 +24,7 @@ function Split({ split }: { split: TimeSplit }) {
           <span className="text-md text-ink-2">waiting for the provider</span>
         </p>
       </div>
-      <div>
-        <div aria-hidden className="flex h-4 gap-0.5">
-          <span className="min-w-1 rounded-l-xs bg-chart" style={{ width: `${split.share * 100}%` }} />
-          <span className="flex-1 rounded-r-xs bg-chart-context" />
-        </div>
-        <div className="mt-2">
-          <Legend
-            items={[
-              { label: `Gateway ${formatShare(split.share)} of the time`, className: "bg-chart" },
-              { label: "Providers, the rest", className: "bg-chart-context" },
-            ]}
-          />
-        </div>
-      </div>
+      <SplitBar share={split.share} />
     </div>
   );
 }

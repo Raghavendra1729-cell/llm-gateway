@@ -270,3 +270,52 @@ it("shows what a limited caller gets, also before there is any traffic", async (
   expect(limits.getByText("429 budget_exceeded")).toBeInTheDocument();
   expect(screen.getByText("Loading the numbers.")).toBeInTheDocument();
 });
+
+it("splits the time of the one request when the answer carries it, and leaves it out when not", async () => {
+  const answer = { request: { model: "demo-fast" }, status: 200, took_ms: 412, headers: { "x-gateway-provider": "sim-a", "x-gateway-failovers": "0" }, body: {} };
+  const answers = [{ ...answer, gateway_ms: 4, provider_ms: 396 }, { ...answer, gateway_ms: null, provider_ms: null }, answer];
+  serveTry(async () => json(answers.shift()));
+  renderPublic();
+  const panel = within(screen.getByRole("region", { name: "Send one request" }));
+  const send = async () => {
+    await userEvent.click(panel.getByRole("button", { name: "Get an answer" }));
+    await panel.findByText("Response in 412 ms");
+  };
+  await send();
+  expect(panel.getByText(/396 ms waiting for the/)).toHaveTextContent("4 ms added by the gateway, 396 ms waiting for the simulated provider.");
+  expect(panel.getByText("Gateway 1% of the time")).toBeInTheDocument();
+  await send();
+  expect(panel.queryByText(/added by the gateway/)).not.toBeInTheDocument();
+  await send();
+  expect(panel.queryByText(/added by the gateway/)).not.toBeInTheDocument();
+});
+
+it("shows the example key's real limits only when the gateway sends them", async () => {
+  const fetchMock = serve();
+  const base = fetchMock.getMockImplementation()!;
+  const { unmount } = renderPublic();
+  await screen.findByRole("region", { name: "Totals" });
+  expect(screen.queryByText(/limits of the example key/)).not.toBeInTheDocument();
+  unmount();
+  fetchMock.mockImplementation(async (url: string) =>
+    url.startsWith("/public/summary")
+      ? json({ ...summary, limits: { rpm: 41, tpm: 4200, daily_tokens: 43000, user_rpm: null }, try_limits: { per_address_rpm: 7, all_visitors_rpm: 70 } })
+      : base(url),
+  );
+  renderPublic();
+  const limits = within(screen.getByRole("region", { name: "Limits" }));
+  expect(await limits.findByText("43,000")).toBeInTheDocument();
+  expect(limits.getAllByRole("term").map((term) => term.textContent)).toEqual([
+    "Requests per minute41", "Requests per minute, per userNo limit", "Tokens per minute4,200", "Tokens per day43,000",
+  ]);
+  expect(limits.getByText(/7 a minute from one address and 70 from all visitors/)).toBeInTheDocument();
+});
+
+it("marks bars with failures by a sign and counts them in the table, not by colour alone", async () => {
+  serve();
+  const { container } = renderPublic();
+  await screen.findByRole("img", { name: /36 in total, 3 failed/ });
+  expect(container.querySelectorAll("[data-failed]")).toHaveLength(2);
+  await userEvent.click(screen.getByText("Show both charts as a table"));
+  expect(screen.getAllByRole("columnheader", { name: "Failed" })).toHaveLength(1);
+});

@@ -2,13 +2,14 @@ import { useMutation } from "@tanstack/react-query";
 import { ApiError } from "../../api/client";
 import { tryOne, type TryCase, type TryResult } from "../../api/public";
 import { useWait } from "../../hooks/useWait";
-import { formatMs, sentence } from "../../lib/format";
+import { formatAdded, formatMs, sentence } from "../../lib/format";
 import { idleSteps, stepsFor } from "../../lib/route";
 import { Button } from "../Button";
 import { WaitMessage } from "../WaitMessage";
 import { Code } from "./Code";
 import { RoutePath } from "./RoutePath";
 import { Section } from "./Section";
+import { SplitBar } from "./SplitBar";
 
 const CASES: { name: TryCase; label: string; model: string; key: string }[] = [
   { name: "answer", label: "Get an answer", model: "demo-fast", key: "$KEY" },
@@ -39,6 +40,20 @@ function explain(name: TryCase, { status, headers }: TryResult): string {
 function responseText({ status, headers, body }: TryResult): string {
   const lines = Object.entries(headers).map(([name, value]) => `${name}: ${value}`);
   return [`HTTP ${status}`, ...lines, "", JSON.stringify(body, null, 2)].join("\n");
+}
+
+function RequestTiming({ result }: { result: TryResult }) {
+  const { gateway_ms: gateway, provider_ms: provider } = result;
+  if (gateway == null || provider == null || gateway + provider === 0) return null;
+  return (
+    <div className="space-y-2">
+      <p className="text-md">
+        <strong className="font-semibold text-accent">{formatAdded(gateway)}</strong> added by the gateway, {formatMs(provider)} waiting for the
+        simulated provider.
+      </p>
+      <SplitBar share={gateway / (gateway + provider)} />
+    </div>
+  );
 }
 
 export function TryPanel({ onSent }: { onSent: () => void }) {
@@ -88,6 +103,7 @@ export function TryPanel({ onSent }: { onSent: () => void }) {
           <p role="status" className="text-md">{message()}</p>
         </div>
         <RoutePath key={data?.headers["x-request-id"] ?? "idle"} steps={data ? stepsFor(data) : idleSteps} />
+        {data && <RequestTiming result={data} />}
         <div className="grid items-start gap-4 lg:grid-cols-2">
           <Code label="Request">{curl(chosen)}</Code>
           {data && <Code label={`Response in ${formatMs(data.took_ms)}`}>{responseText(data)}</Code>}

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { PublicProviders, PublicRequest, PublicSummary, TimePoint } from "../api/public";
 import { LiveIndicator } from "../components/LiveIndicator";
 import { SkipLink } from "../components/SkipLink";
-import { ChartTable, LatencyChart, Legend, TrafficChart } from "../components/public/Charts";
+import { ChartTable, FAILED_MARK, LatencyChart, Legend, TrafficChart } from "../components/public/Charts";
 import { DemoButton } from "../components/public/DemoButton";
 import { KpiStrip } from "../components/public/KpiStrip";
 import { LimitsPanel } from "../components/public/LimitsPanel";
@@ -56,7 +56,7 @@ function Numbers({ summary, points, requests, providers }: NumbersProps) {
         <Panel
           title="Requests over time"
           note="Every 5 seconds"
-          actions={<Legend items={[{ label: "Answered", className: "bg-chart" }, { label: "Failed", className: "bg-bad" }]} />}
+          actions={<Legend items={[{ label: "Answered", className: "bg-chart" }, { label: "Failed", className: "bg-bad", mark: FAILED_MARK }]} />}
         >
           <div className="p-4">{points ? <TrafficChart points={points} /> : <Unavailable />}</div>
         </Panel>

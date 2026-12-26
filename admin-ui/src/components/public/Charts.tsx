@@ -7,6 +7,8 @@ const HEIGHT = "h-40";
 const LOCALE = "en-GB";
 // About 2 pixels between the answered and the failed part of a bar.
 const STACK_GAP = 1.25;
+// Stands on every bar with a failure, so a failure is not shown by colour alone.
+export const FAILED_MARK = "×";
 
 export function niceMax(value: number): number {
   if (value <= 0) return 1;
@@ -33,9 +35,10 @@ type FrameProps = {
   label: string;
   plot: ReactNode;
   tip: (point: TimePoint) => ReactNode;
+  marks?: ReactNode;
 };
 
-function Frame({ points, max, format, label, plot, tip }: FrameProps) {
+function Frame({ points, max, format, label, plot, tip, marks }: FrameProps) {
   const [hover, setHover] = useState<number | null>(null);
   const n = points.length;
   if (n === 0) return <p className={`flex ${HEIGHT} items-center justify-center text-sm text-ink-3`}>No data in this range yet.</p>;
@@ -63,6 +66,7 @@ function Frame({ points, max, format, label, plot, tip }: FrameProps) {
         <svg role="img" aria-label={label} viewBox={`0 0 ${n} 100`} preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible">
           {plot}
         </svg>
+        {marks}
         {hover !== null && (
           <>
             <span aria-hidden className="pointer-events-none absolute inset-y-0 w-px bg-ink-3" style={{ left: `${fraction * 100}%` }} />
@@ -109,6 +113,20 @@ export function TrafficChart({ points }: ChartProps) {
           </g>
         );
       })}
+      marks={points.map(
+        (p, i) =>
+          p.errors > 0 && (
+            <span
+              key={p.t}
+              aria-hidden
+              data-failed
+              className="pointer-events-none absolute -translate-x-1/2 text-sm leading-none font-bold text-bad"
+              style={{ left: `${((i + 0.5) / points.length) * 100}%`, bottom: `${(p.requests / max) * 100}%` }}
+            >
+              {FAILED_MARK}
+            </span>
+          ),
+      )}
       tip={(p) => (
         <p className="text-ink-2">
           {formatNumber(p.requests)} requests, {formatNumber(p.errors)} failed
@@ -174,12 +192,13 @@ export function ChartTable({ points }: ChartProps) {
   );
 }
 
-export function Legend({ items }: { items: { label: string; className: string }[] }) {
+export function Legend({ items }: { items: { label: string; className: string; mark?: string }[] }) {
   return (
     <ul className="flex gap-3 text-xs text-ink-2">
       {items.map((item) => (
         <li key={item.label} className="flex items-center gap-1.5">
           <span aria-hidden className={`inline-block size-2 rounded-[2px] ${item.className}`} />
+          {item.mark && <span aria-hidden className="font-bold text-bad">{item.mark}</span>}
           {item.label}
         </li>
       ))}
