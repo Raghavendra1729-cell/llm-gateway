@@ -147,7 +147,7 @@ The `checks` job in `.github/workflows/ci.yml` validates the monitoring config o
 - Loki's `-verify-config`, and `alloy fmt --test` and `alloy validate` on the two log configs.
 - Every dashboard file is valid JSON with unique panel ids.
 
-`tests/monitoring/run.sh` is not part of CI because it downloads about 1 GB of images. It starts the real Caddy, Grafana, Prometheus, Loki and Alloy as a throwaway project and checks that the public page and every panel answer through Caddy, that about twenty other Grafana paths are 404 there, also with the admin login, and that a log line arrives in Loki with only the three labels. I run it after changing any of these.
+`tests/monitoring/run.sh` is not part of CI because it downloads several large images. It starts the real Caddy, Grafana, Prometheus, Loki and Alloy as a throwaway project and checks that the public page and every panel answer through Caddy, that the other Grafana paths it tries are 404 there, also with the admin login, and that a log line arrives in Loki with only the three labels. I run it after changing any of these.
 
 A rule unit test feeds made-up time series (such as a root disk sitting at 10% free, a crashing container, or a failing probe) into the real alert rules at fixed time steps. `promtool` evaluates the rules and checks that the expected alerts fire with the right labels and annotations after their `for` window and stay quiet before it.
 
