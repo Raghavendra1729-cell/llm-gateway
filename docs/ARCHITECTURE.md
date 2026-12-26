@@ -145,7 +145,7 @@ Each attempt gets a generation number. When the breaker changes state the genera
 
 Failover is allowed only before the first chunk goes to the client. For a stream the proxy pulls the first chunk before it starts the response, so the headers name the provider that really answered. `first_token_timeout_s` covers connect, headers and the first event; `timeout_s` is the time limit for a whole non-streaming call, and for a stream the idle time between chunks.
 
-The relay forwards upstream SSE lines as they arrive without re-serialising them; it parses a copy to read usage. It reads upstream only after the client took the previous chunk, so nothing is buffered without bound. The gateway sets `stream_options.include_usage`; without provider usage, tokens are estimated from the characters of content, reasoning and tool calls, and `tokens_estimated` is true. `ok` is set only after `[DONE]`; an unexpected end is `stream_error`. `STREAM_MAX_SECONDS` is a hard limit. `ttft_ms` is the time to the first chunk with content, tool calls or reasoning, not the role chunk.
+The relay forwards upstream SSE lines as they arrive without re-serialising them; it parses a copy to read usage. It reads upstream only after the client took the previous chunk, so nothing is buffered without bound. The gateway sets `stream_options.include_usage`; without provider usage, tokens are estimated from the characters of content, reasoning and tool calls, and `tokens_estimated` is true. `ok` is set only after `[DONE]`; an unexpected end is `stream_error`. `STREAM_MAX_SECONDS` is a limit, checked before each new chunk is read. `ttft_ms` is the time to the first chunk with content, tool calls or reasoning, not the role chunk.
 
 ### Who ends a call
 
