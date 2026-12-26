@@ -46,6 +46,27 @@ die() {
 
 compose() { "${COMPOSE_BIN[@]}" "${FILES[@]}" "$@"; }
 
+monitoring_on() { [ -n "$(env_get GRAFANA_ADMIN_PASSWORD)" ]; }
+
+diablo_dir() {
+  local dir
+  dir=$(env_get DIABLO_DIR)
+  printf '%s' "${dir:-/srv/diablo}"
+}
+
+diablo_installed() { [ -f "$(diablo_dir)/monitoring/alerts.yml" ]; }
+
+# The compose files of the commit that is checked out now. Called again after every checkout, because
+# an older commit may not have docker-compose.monitoring.diablo.yml.
+choose_compose_files() {
+  FILES=("${BASE_FILES[@]}")
+  monitoring_on || return 0
+  FILES+=(-f docker-compose.monitoring.yml -f docker-compose.monitoring.prod.yml)
+  if diablo_installed && [ -f docker-compose.monitoring.diablo.yml ]; then
+    FILES+=(-f docker-compose.monitoring.diablo.yml)
+  fi
+}
+
 # Reads one value from .env without sourcing it and without printing it.
 env_get() {
   { grep -E "^$1=" .env || true; } | tail -n1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'\$//"
@@ -215,12 +236,23 @@ hand_secret_files_to_monitoring() {
     say "WARN could not change the owner of the secret files (needs sudo without a password), Prometheus may not be able to read them"
 }
 
-# Prometheus mounts the token files one by one, so it keeps reading the old copy when a file was
-# replaced. Restarting it is quick and its data stays in the promdata volume.
-restart_prometheus() {
+# These read their config files only when they start, and Compose does not notice that a mounted file
+# changed. Restarting them is quick and their data is in volumes.
+restart_monitoring() {
+  local services=()
+  mapfile -t services < <(compose config --services | grep -xE 'prometheus|grafana|loki|alloy')
   if [ -n "$(compose ps -q prometheus 2>/dev/null)" ]; then
-    compose restart prometheus >/dev/null && say "restarted prometheus so it reads the token files"
+    compose restart "${services[@]}" >/dev/null && say "restarted ${services[*]} so they read their config files"
   fi
+}
+
+# The app is already up at this point, so a problem here only gives a warning.
+publish_dashboard() {
+  local options=()
+  [ -x scripts/public_dashboard.py ] || return 0
+  diablo_installed || options=(--without-diablo)
+  GRAFANA_ADMIN_PASSWORD=$(env_get GRAFANA_ADMIN_PASSWORD) GRAFANA_PORT=$(env_get GRAFANA_PORT) \
+    scripts/public_dashboard.py ${options[@]+"${options[@]}"}
 }
 
 utc_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -350,6 +382,7 @@ roll_back() {
   fi
   say "rolling back to $CUR_REF"
   if [ -n "$CUR_SHA" ]; then git checkout --quiet --detach "$CUR_SHA" || return 1; fi
+  choose_compose_files
   have_image "$CUR_REF" || return 1
   # A local ghcr.io image must still be the commit it claims to be; if not, get it from the registry again.
   if [[ "$CUR_REF" == ghcr.io/* ]] && [ -n "$CUR_SHA" ] && [ "$(image_version "$CUR_REF")" != "${CUR_SHA:0:7}" ]; then
@@ -415,9 +448,8 @@ main() {
   if ! git cat-file -e "$TARGET^{commit}" 2>/dev/null; then git fetch --quiet origin || true; fi
   TARGET=$(git rev-parse --verify --quiet "$TARGET^{commit}") || die "commit $TARGET not found, even after a fetch"
 
-  FILES=("${BASE_FILES[@]}")
-  if [ -n "$(env_get GRAFANA_ADMIN_PASSWORD)" ]; then
-    FILES+=(-f docker-compose.monitoring.yml -f docker-compose.monitoring.prod.yml)
+  choose_compose_files
+  if monitoring_on; then
     say "monitoring: on (GRAFANA_ADMIN_PASSWORD is set)"
   else
     say "monitoring: off"
@@ -467,6 +499,7 @@ main() {
   ensure_network "$(env_get EDGE_NETWORK)" edge
   ensure_network "$(env_get MONITOR_NETWORK)" monitor
   git checkout --quiet --detach "$TARGET"
+  choose_compose_files
   say "deploying ${TARGET:0:7}"
 
   if ! pull_other_images; then
@@ -482,10 +515,13 @@ main() {
     fi
   fi
 
-  if [ -n "$(env_get GRAFANA_ADMIN_PASSWORD)" ]; then prepare_monitoring; fi
+  if monitoring_on; then prepare_monitoring; fi
 
   if start_new; then
-    if [ -n "$(env_get GRAFANA_ADMIN_PASSWORD)" ]; then restart_prometheus || say "WARN prometheus did not restart"; fi
+    if monitoring_on; then
+      restart_monitoring || say "WARN the monitoring containers did not restart"
+      publish_dashboard || say "WARN the public dashboard was not updated"
+    fi
     write_state "$TARGET" "$TARGET_REF"
     log_result ok "$TARGET" "$TARGET_REF"
     tidy_images || say "WARN tidying old images failed"

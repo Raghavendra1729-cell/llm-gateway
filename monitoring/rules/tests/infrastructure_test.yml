@@ -77,3 +77,36 @@ tests:
             exp_annotations:
               summary: "The last good gateway database dump is 1d 4h 0m 0s old."
               action: "Read /srv/backups/backups.log and cron.log, then run scripts/backup.sh by hand."
+
+  # Loki or Alloy down is caught by the general TargetDown.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="loki",instance="loki:3100"}'
+        values: "0+0x10"
+      - series: 'up{job="alloy",instance="alloy:12345"}'
+        values: "1+0x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TargetDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: loki, instance: "loki:3100"}
+            exp_annotations:
+              summary: "Prometheus cannot scrape loki (loki:3100)."
+              action: "docker compose ps and docker compose logs for that service on the VM. Until it is back, the alerts that use its metrics are blind."
+
+  # Lines that Alloy gave up on.
+  - interval: 1m
+    input_series:
+      - series: 'loki_write_dropped_entries_total{job="alloy",reason="ingester_error"}'
+        values: "0 0 0 5 5 5 5 5 5 5 5 5"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: LogLinesDropped
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: LogLinesDropped
+        exp_alerts:
+          - exp_labels: {severity: warning, job: alloy, reason: ingester_error}
+            exp_annotations:
+              summary: "Alloy could not deliver some log lines to Loki, so they are missing from the Logs dashboard."
+              action: "docker compose logs alloy loki. The lines are still in docker logs of the container itself."

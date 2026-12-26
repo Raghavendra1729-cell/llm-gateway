@@ -1,0 +1,26 @@
+# Used by tests/monitoring/run.sh on top of the normal files: throwaway names, no fixed ports.
+services:
+  postgres: {ports: !reset []}
+  redis: {ports: !reset []}
+  mock: {ports: !reset []}
+  mock-b: {ports: !reset []}
+  gateway:
+    image: ${TEST_IMAGE}
+    ports: !reset []
+    environment:
+      PROVIDERS_FILE: providers.prod.yaml
+      # The simulated providers only answer when the public demo is on.
+      DEMO_KEY: gw_00000000000000000000000000000000
+  caddy:
+    image: caddy:2.11.9
+    environment: {SITE_ADDRESS: ":80"}
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
+    ports: ["127.0.0.1:${CADDY_PORT}:80"]
+  prometheus:
+    ports: !override ["127.0.0.1:${PROMETHEUS_PORT}:9090"]
+    volumes: ["./tests/monitoring/targets:/etc/prometheus/targets:ro"]
+  fixtures:
+    image: ${TEST_IMAGE}
+    command: ["python", "-u", "/fixtures.py"]
+    volumes: ["./tests/monitoring/fixtures.py:/fixtures.py:ro"]
+  alertmanager: {ports: !reset []}

@@ -1,0 +1,68 @@
+// Reads the logs of the gateway's and Diablo's containers from Docker and sends them to Loki.
+// Labels are only project, service and level: each combination of labels is its own stream in Loki, so a
+// request id or a user as a label would make thousands of them. Search for those inside the line.
+
+logging {
+	level = "warn"
+}
+
+discovery.docker "containers" {
+	host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "containers" {
+	targets = discovery.docker.containers.targets
+
+	// Any other container on the machine is ignored.
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+		regex         = sys.env("LOG_PROJECTS")
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+		target_label  = "project"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		target_label  = "service"
+	}
+}
+
+loki.source.docker "containers" {
+	host       = "unix:///var/run/docker.sock"
+	targets    = discovery.relabel.containers.output
+	forward_to = [loki.process.level.receiver]
+}
+
+loki.process "level" {
+	forward_to = [loki.write.loki.receiver]
+
+	// Finds the level in the formats these containers use: JSON ("level": "INFO"), key=value
+	// (level=info) and Postgres (ERROR:). Later stages turn it into one of four words.
+	stage.regex {
+		expression = "(?i)(?:\"level\":\\s*\"|\\blevel=|\\[\\d+\\] |^\\S+\\s+)(?P<level>debug|info|warn(?:ing)?|error|fatal|panic|critical)\\b"
+	}
+
+	stage.template {
+		source   = "level"
+		template = "{{ $l := ToLower .Value }}{{ if hasPrefix \"warn\" $l }}warning{{ else if or (eq $l \"error\") (eq $l \"fatal\") (eq $l \"panic\") (eq $l \"critical\") }}error{{ else if eq $l \"debug\" }}debug{{ else }}info{{ end }}"
+	}
+
+	stage.labels {
+		values = {level = ""}
+	}
+
+	// Labels the Docker source adds by itself.
+	stage.label_keep {
+		values = ["project", "service", "level"]
+	}
+}
+
+loki.write "loki" {
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+	}
+}

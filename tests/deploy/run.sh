@@ -33,7 +33,7 @@ FAILED=0
 OUT="$WORK/out"
 CODE=0
 
-# --- a throwaway origin with three commits, and the "VM" clone of it -------------------------
+# --- a throwaway origin with four commits, and the "VM" clone of it -------------------------
 
 commit_tree() { # message
   git -C "$WORK/origin" add -A
@@ -52,6 +52,8 @@ echo "a change that is not the Caddyfile" >"$WORK/origin/notes.txt"
 B=$(commit_tree "B")
 echo "second Caddyfile" >"$WORK/origin/Caddyfile"
 C=$(commit_tree "C")
+for f in monitoring monitoring.prod monitoring.diablo; do echo "services: {}" >"$WORK/origin/docker-compose.$f.yml"; done
+D=$(commit_tree "D")
 
 git clone --quiet "$WORK/origin" "$APP_DIR"
 git -C "$APP_DIR" checkout --quiet --detach "$A"
@@ -60,11 +62,12 @@ chmod 600 "$APP_DIR/.env"
 
 # One image per commit, by digest, the way CI hands them to the VM.
 digest() { printf '%s@sha256:%064d' "$REPO" "$1"; }
-IMG_A=$(digest 1) IMG_B=$(digest 2) IMG_C=$(digest 3)
+IMG_A=$(digest 1) IMG_B=$(digest 2) IMG_C=$(digest 3) IMG_D=$(digest 4)
 {
   echo "$IMG_A ${A:0:7}"
   echo "$IMG_B ${B:0:7}"
   echo "$IMG_C ${C:0:7}"
+  echo "$IMG_D ${D:0:7}"
 } >"$FAKE/registry"
 : >"$FAKE/calls"
 : >"$FAKE/bad"
@@ -215,6 +218,22 @@ check "refused with exit 3" exit_is 3
 check "nothing was started" not_called "up "
 check "the tree is back on B" tree_is "$B"
 rm "$FAKE/fail_compose_pull"
+
+echo "# monitoring on, first without Diablo on the machine"
+BASE="files docker-compose.yml docker-compose.prod.yml"
+MONITORING="$BASE docker-compose.monitoring.yml docker-compose.monitoring.prod.yml"
+printf 'GRAFANA_ADMIN_PASSWORD=x\nDIABLO_DIR=%s\n' "$WORK/diablo" >>"$APP_DIR/.env"
+vm_deploy "deploy $D $IMG_D"
+check "exit 0" exit_is 0
+check "Diablo's compose file is left out" grep -qxF "$MONITORING" "$FAKE/calls"
+mkdir -p "$WORK/diablo/monitoring" && touch "$WORK/diablo/monitoring/alerts.yml"
+vm_deploy "deploy $D $IMG_D"
+check "with Diablo installed it is used" grep -qxF "$MONITORING docker-compose.monitoring.diablo.yml" "$FAKE/calls"
+printf 'SITE_ADDRESS=example.com\n' >"$APP_DIR/.env"
+git -C "$APP_DIR" checkout --quiet --detach "$B"
+# Put B back for the next cases.
+echo "$IMG_B" >"$FAKE/running"
+printf 'current=%s %s\nprevious=%s %s\n' "$B" "$IMG_B" "$C" "$IMG_C" >"$STATE_DIR/gateway.state"
 
 echo "# .env that others can read"
 chmod 644 "$APP_DIR/.env"

@@ -2,8 +2,7 @@
 # Prometheus joins the external network `monitor`, which only Prometheus and Diablo's app are on
 # (MONITOR_NETWORK renames it; deploy.sh creates it), so it can scrape Diablo as diablo:8200.
 # Prometheus has no login, so it is deliberately not on `edge`. Its targets come from
-# monitoring/targets.prod in place of monitoring/targets. It also loads Diablo's alert rules and its
-# Grafana dashboard from DIABLO_DIR (default /srv/diablo).
+# monitoring/targets.prod in place of monitoring/targets.
 # node_exporter and cAdvisor only run here: they read the Linux host through read-only mounts, which
 # a laptop with Docker Desktop does not have.
 x-logging: &logging
@@ -15,13 +14,13 @@ services:
     networks: [default, monitor]
     volumes:
       - ./monitoring/targets.prod:/etc/prometheus/targets:ro
-      - ${DIABLO_DIR:-/srv/diablo}/monitoring/alerts.yml:/etc/prometheus/rules.d/diablo.yml:ro
 
+  # Caddy passes the one public dashboard on under /grafana (see the Caddyfile).
   grafana:
-    volumes:
-      # The folder below must already exist in ./monitoring/grafana/dashboards (diablo/.gitkeep), so the
-      # read-only mount point is there. The dashboard provider reads subfolders.
-      - ${DIABLO_DIR:-/srv/diablo}/monitoring/grafana/dashboards:/etc/grafana/dashboards/diablo:ro
+    environment:
+      # No fallback password here: with public paths in front, the stack must not start without one.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_SERVER_ROOT_URL: https://${SITE_ADDRESS}/grafana/
 
   # Host CPU, memory, disk and load. pid: host lets it read the host's mount table. It stays on the
   # Compose network with no published port, so its network counters are the container's own, not the

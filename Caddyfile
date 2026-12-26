@@ -5,6 +5,24 @@
 	}
 }
 
+# A visitor cannot log in through the public paths: whatever login they send is removed.
+(grafana) {
+	request_body {
+		max_size 16KB
+	}
+	reverse_proxy grafana:3000 {
+		header_up -Authorization
+		header_up -Cookie
+		header_up -X-Grafana-*
+		header_down -Set-Cookie
+		# Grafana sends what it does not know to its login page, and that is closed here.
+		@redirect status 3xx
+		handle_response @redirect {
+			respond 404
+		}
+	}
+}
+
 {$SITE_ADDRESS} {
 	# Headers on the public site only. Deleting Server hides "uvicorn"; the others replace what the app sends.
 	header {
@@ -14,10 +32,38 @@
 		-Server
 	}
 
+	# In a handle block like the rest below: Caddy runs handle before respond, so a plain respond here
+	# would never be reached.
 	@metrics path /metrics /metrics/*
-	respond @metrics 404
+	handle @metrics {
+		respond 404
+	}
 
-	reverse_proxy gateway:8100
+	# One Grafana dashboard is public (scripts/public_dashboard.py shares it, with this id in its
+	# address). Only the page, its scripts and styles, and its stored panel queries pass. The login, the
+	# rest of the API, explore and every other dashboard are 404 here.
+	redir /grafana /grafana/public-dashboards/3bf68bd36ee8427c41bc405386b0476a 302
+	@overview {
+		method GET HEAD
+		path /grafana/public-dashboards/3bf68bd36ee8427c41bc405386b0476a /grafana/public/* /grafana/api/public/dashboards/3bf68bd36ee8427c41bc405386b0476a
+	}
+	@overview_query {
+		method POST
+		path_regexp ^/grafana/api/public/dashboards/3bf68bd36ee8427c41bc405386b0476a/panels/[0-9]+/query$
+	}
+	handle @overview {
+		import grafana
+	}
+	handle @overview_query {
+		import grafana
+	}
+	handle /grafana/* {
+		respond 404
+	}
+
+	handle {
+		reverse_proxy gateway:8100
+	}
 }
 
 # Site blocks for other apps on this VM, one file each (Diablo writes diablo.caddy here).

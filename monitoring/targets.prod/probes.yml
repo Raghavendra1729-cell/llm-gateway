@@ -1,4 +1,3 @@
-# The public URLs, fetched over HTTPS the way a visitor would: DNS, the certificate, Caddy, the app.
+# The public URL, fetched over HTTPS the way a visitor would: DNS, the certificate, Caddy, the app.
 - targets:
     - https://gateway-raghav.duckdns.org/ready
-    - https://diablo-raghav.duckdns.org/ready

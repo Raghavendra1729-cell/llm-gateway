@@ -1,0 +1,3 @@
+# Diablo's public URL, next to the gateway's in targets.prod/probes.yml.
+- targets:
+    - https://diablo-raghav.duckdns.org/ready

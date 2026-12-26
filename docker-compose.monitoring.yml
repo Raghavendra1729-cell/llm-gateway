@@ -28,6 +28,11 @@ services:
       # Whichever limit is reached first: the data can never fill the disk.
       - --storage.tsdb.retention.time=15d
       - --storage.tsdb.retention.size=4GB
+      # The public dashboard lets strangers start queries, so a query has a time and a size limit, only
+      # four run at once, and the container gets half a CPU of the VM's two (cpus below, for Grafana too).
+      - --query.max-concurrency=4
+      - --query.timeout=20s
+      - --query.max-samples=5000000
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./monitoring/rules:/etc/prometheus/rules:ro
@@ -38,10 +43,11 @@ services:
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
     mem_limit: 1g
+    cpus: 0.5
     logging: *logging
 
   grafana:
-    image: grafana/grafana:11.3.1
+    image: grafana/grafana:13.4.1
     restart: unless-stopped
     environment:
       # Local default "admin-local" is only safe because the port is bound to 127.0.0.1.
@@ -49,15 +55,67 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin-local}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
+      # Visitors of the public dashboard do not need to know the version.
+      GF_AUTH_ANONYMOUS_HIDE_VERSION: "true"
+      GF_USERS_DEFAULT_THEME: system
+      GF_LOG_LEVEL: warn
+      # Everything is under /grafana, so the public dashboard can share the gateway's host name.
+      GF_SERVER_ROOT_URL: http://localhost:${GRAFANA_PORT:-3001}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      # Nothing here needs a plugin from the internet.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
-      - grafanadata:/var/lib/grafana
+      # Only a cache: every dashboard comes from this repository. The name changed with version 13, so
+      # a rollback to 11 still finds the database it can read (grafanadata).
+      - grafana13:/var/lib/grafana
     ports: ["127.0.0.1:${GRAFANA_PORT:-3001}:3000"]
-    depends_on: [prometheus]
+    depends_on: [prometheus, loki]
+    # Version 13 used up to 450 MB while it set up its database.
+    mem_limit: 1g
+    cpus: 0.5
+    logging: *logging
+
+  # Keeps the logs of both apps for 7 days. No login, so no port.
+  loki:
+    image: grafana/loki:3.7.11
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./monitoring/loki:/etc/loki:ro
+      - lokidata:/loki
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     mem_limit: 512m
+    logging: *logging
+
+  # Reads every container's log through the Docker socket and sends it to Loki. The mount is read-only,
+  # but that only protects the file: a program that can talk to the socket can control Docker, which is
+  # as good as root on the machine. So it publishes no port, and its image is pinned.
+  alloy:
+    image: grafana/alloy:v1.23.0
+    restart: unless-stopped
+    command: ["run", "--server.http.listen-addr=0.0.0.0:12345", "--storage.path=/data",
+              "--disable-reporting", "/etc/alloy/config.alloy"]
+    environment:
+      # Compose projects to collect, as a regular expression.
+      LOG_PROJECTS: ${LOG_PROJECTS:-gateway|diablo}
+    volumes:
+      - ./monitoring/alloy:/etc/alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Remembers how far it read, so a restart neither loses nor repeats lines.
+      - alloydata:/data
+    depends_on: [loki]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
     logging: *logging
 
   # Groups alerts, mutes follow-on alerts and sends the rest to a receiver. The receiver is "none"
@@ -106,5 +164,7 @@ services:
 
 volumes:
   promdata:
-  grafanadata:
+  grafana13:
+  lokidata:
+  alloydata:
   alertmanagerdata:

@@ -1,0 +1,14 @@
+# scripts/deploy.sh adds this last, and only when Diablo is installed next to the gateway (its rules
+# exist in DIABLO_DIR, default /srv/diablo). It gives Prometheus Diablo's targets and alert rules, and
+# Grafana Diablo's own dashboard. Without Diablo nothing here is loaded, so nothing is down or empty.
+services:
+  prometheus:
+    volumes:
+      - ./monitoring/targets.diablo:/etc/prometheus/targets.diablo:ro
+      - ${DIABLO_DIR:-/srv/diablo}/monitoring/alerts.yml:/etc/prometheus/rules.d/diablo.yml:ro
+
+  grafana:
+    volumes:
+      # The folder must already exist in ./monitoring/grafana/dashboards (diablo/.gitkeep), so the
+      # read-only mount point is there. The dashboard provider reads subfolders.
+      - ${DIABLO_DIR:-/srv/diablo}/monitoring/grafana/dashboards:/etc/grafana/dashboards/diablo:ro

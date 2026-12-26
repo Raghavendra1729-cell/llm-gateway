@@ -13,6 +13,17 @@ groups:
           summary: "Prometheus cannot scrape {{ $labels.job }} ({{ $labels.instance }})."
           action: "docker compose ps and docker compose logs for that service on the VM. Until it is back, the alerts that use its metrics are blind."
 
+  - name: logs
+    rules:
+      # Loki or Alloy being down fires TargetDown. This is for when both run but lines get lost.
+      - alert: LogLinesDropped
+        expr: increase(loki_write_dropped_entries_total[15m]) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Alloy could not deliver some log lines to Loki, so they are missing from the Logs dashboard."
+          action: "docker compose logs alloy loki. The lines are still in docker logs of the container itself."
+
   - name: host
     rules:
       - alert: HostDiskFilling

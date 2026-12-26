@@ -1,0 +1,1 @@
+- targets: ["http://caddy/health"]

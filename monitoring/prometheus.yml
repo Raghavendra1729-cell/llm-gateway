@@ -4,7 +4,7 @@ global:
 
 rule_files:
   - /etc/prometheus/rules/*.yml
-  # Empty locally. The prod overlay mounts Diablo's rules here.
+  # Empty unless docker-compose.monitoring.diablo.yml mounts Diablo's rules here.
   - /etc/prometheus/rules.d/*.yml
 
 alerting:
@@ -14,7 +14,7 @@ alerting:
 
 # Targets that differ between a laptop and the VM come from files in /etc/prometheus/targets:
 # monitoring/targets locally, monitoring/targets.prod on the VM (docker-compose.monitoring.prod.yml
-# swaps the folder).
+# swaps the folder). monitoring/targets.diablo is added when Diablo is on the VM too.
 scrape_configs:
   # The token file is empty when METRICS_TOKEN is empty (local default); the gateway then
   # ignores the header.
@@ -39,7 +39,7 @@ scrape_configs:
       type: Bearer
       credentials_file: /etc/prometheus/diablo_token
     file_sd_configs:
-      - files: [/etc/prometheus/targets/diablo.yml]
+      - files: [/etc/prometheus/targets/diablo.yml, /etc/prometheus/targets.diablo/diablo.yml]
 
   # node_exporter (job node) and cAdvisor (job cadvisor). The file sets the job label of each target.
   - job_name: host
@@ -65,7 +65,7 @@ scrape_configs:
     params:
       module: [http_2xx]
     file_sd_configs:
-      - files: [/etc/prometheus/targets/probes.yml]
+      - files: [/etc/prometheus/targets/probes.yml, /etc/prometheus/targets.diablo/probes.yml]
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
@@ -73,6 +73,15 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: blackbox-exporter:9115
+
+  # Logs: Loki stores them, Alloy collects them from Docker.
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]
+
+  - job_name: alloy
+    static_configs:
+      - targets: ["alloy:12345"]
 
   - job_name: prometheus
     static_configs:

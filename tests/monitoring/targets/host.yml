@@ -1,0 +1,2 @@
+- targets: ["fixtures:9000"]
+  labels: {job: node}

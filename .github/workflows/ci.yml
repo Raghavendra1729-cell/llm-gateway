@@ -68,7 +68,7 @@ jobs:
       - name: shellcheck
         run: |
           files=()
-          for f in scripts/*.sh loadtest/*.sh ops/vm-deploy tests/deploy/*.sh tests/deploy/fake-bin/*; do
+          for f in scripts/*.sh loadtest/*.sh ops/vm-deploy tests/deploy/*.sh tests/monitoring/*.sh tests/deploy/fake-bin/*; do
             if [ -f "$f" ]; then files+=("$f"); fi
           done
           shellcheck "${files[@]}"
@@ -88,6 +88,10 @@ jobs:
         run: |
           docker compose -f docker-compose.yml -f docker-compose.prod.yml \
             -f docker-compose.monitoring.yml -f docker-compose.monitoring.prod.yml config -q
+          # The same with Diablo next to the gateway.
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+            -f docker-compose.monitoring.yml -f docker-compose.monitoring.prod.yml \
+            -f docker-compose.monitoring.diablo.yml config -q
 
       - name: Prometheus config and rules
         run: |
@@ -106,8 +110,8 @@ jobs:
           # check config also checks every rule file. The unit tests feed made-up series to the rules.
           docker run --rm -v "$d:/etc/prometheus:ro" --entrypoint promtool "$image" \
             test rules /etc/prometheus/rules/tests/infrastructure_test.yml
-          # The same config with the VM's targets.
-          rm -r "$d/targets" && cp -R monitoring/targets.prod "$d/targets" && chmod -R a+rX "$d"
+          # The same config with the VM's targets, Diablo's included.
+          rm -r "$d/targets" && cp -R monitoring/targets.prod "$d/targets" && cp -R monitoring/targets.diablo "$d/" && chmod -R a+rX "$d"
           docker run --rm -v "$d:/etc/prometheus:ro" --entrypoint promtool "$image" \
             check config /etc/prometheus/prometheus.yml
 
@@ -116,6 +120,22 @@ jobs:
           image=$(docker compose -f docker-compose.yml -f docker-compose.monitoring.yml config --images | grep 'alertmanager:')
           docker run --rm -v "$PWD/monitoring/alertmanager:/etc/alertmanager:ro" --entrypoint amtool "$image" \
             check-config /etc/alertmanager/alertmanager.yml
+
+      # Docker Hub refuses anonymous pulls from shared runners now and then, so these come from the mirror.
+      - name: Loki and Alloy configs
+        run: |
+          images=$(docker compose -f docker-compose.yml -f docker-compose.monitoring.yml config --images)
+          loki=mirror.gcr.io/$(grep '^grafana/loki:' <<<"$images")
+          alloy=mirror.gcr.io/$(grep '^grafana/alloy:' <<<"$images")
+          docker run --rm -v "$PWD/monitoring/loki:/etc/loki:ro" "$loki" -config.file=/etc/loki/loki.yml -verify-config
+          docker run --rm -e LOG_PROJECTS=gateway -v "$PWD/monitoring/alloy:/etc/alloy:ro" "$alloy" fmt --test /etc/alloy/config.alloy
+          docker run --rm -e LOG_PROJECTS=gateway -v "$PWD/monitoring/alloy:/etc/alloy:ro" "$alloy" validate /etc/alloy/config.alloy
+
+      - name: Dashboards are valid JSON with unique panel ids
+        run: |
+          for f in monitoring/grafana/dashboards/*.json monitoring/grafana/public/*.json; do
+            jq -e '[.panels[].id] | length > 0 and length == (unique | length)' "$f" >/dev/null || { echo "$f"; exit 1; }
+          done
 
       - name: Caddyfile validates
         run: |

@@ -6,6 +6,8 @@ Every model call in my projects goes through this one service. It takes OpenAI-s
 
 It runs on one Oracle Cloud Always Free VM behind Caddy, next to [Diablo](https://github.com/Raghavendra1729-cell/Diablo), the chat agent that calls it (https://diablo-raghav.duckdns.org). A push to `main` goes through CI, one image build, a scan, and a deploy by digest that rolls itself back when the new version is not healthy.
 
+**Live metrics:** https://gateway-raghav.duckdns.org/grafana, one read-only Grafana dashboard of the server and the apps on it. How it is kept to that one page is in [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md#the-public-overview).
+
 **Try it:** open the live link and press **Run example traffic**, or send one request and see exactly what a caller gets back, also when a provider is broken or the key is wrong. The requests go through the real gateway path (key check, rate limits, routing, failover, usage records) to a simulated provider, so they cost no AI tokens, and the rows are deleted after 30 minutes. Everything on the public page is example data. My real traffic is only on the admin pages behind the admin key.
 
 ![The public dashboard on the live site, 12 seconds into an example run: 27 of 45 requests sent, with totals, tokens and latency filling in](docs/images/public-live.png)
@@ -112,7 +114,7 @@ ops/                vm-deploy (the only command the deploy key can run), crontab
 monitoring/         prometheus.yml, rules/ (+ tests/), targets/, targets.prod/, alertmanager/, blackbox.yml, grafana/
 docker-compose.yml             local stack
 docker-compose.prod.yml        on top of it for the VM: Caddy, pinned versions, no published ports
-docker-compose.monitoring*.yml Prometheus, Grafana, Alertmanager and the exporters
+docker-compose.monitoring*.yml Prometheus, Grafana, Loki, Alloy, Alertmanager and the exporters
 providers.yaml, providers.prod.yaml   providers and aliases, local and on the VM
 Caddyfile           HTTPS, security headers, /metrics closed to the outside
 .github/workflows/  ci.yml, deploy.yml, security-scan.yml (weekly), uptime.yml (every 30 minutes)

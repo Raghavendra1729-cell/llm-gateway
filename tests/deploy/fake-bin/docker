@@ -17,7 +17,8 @@ healthy() {
 }
 
 compose() {
-  while [ "${1:-}" = -f ]; do shift 2; done
+  local files=""
+  while [ "${1:-}" = -f ]; do files="$files $2"; shift 2; done
   local sub=$1
   shift
   case "$sub" in
@@ -30,6 +31,7 @@ compose() {
         sha256sum Caddyfile | cut -d' ' -f1 >"$FAKE/caddy_hash"
       else
         say_call "up $GATEWAY_IMAGE"
+        say_call "files$files"
         printf '%s\n' "$GATEWAY_IMAGE" >"$FAKE/running"
       fi
       ;;
