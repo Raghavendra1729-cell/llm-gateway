@@ -1,9 +1,8 @@
 export const REPO_URL = "https://github.com/Raghavendra1729-cell/llm-gateway";
 export const DIABLO_URL = "https://diablo-raghav.duckdns.org";
 
-// The public Grafana overview. Empty hides the link. Once Caddy serves it, set this to
-// https://gateway-raghav.duckdns.org/grafana and push.
-export const LIVE_METRICS_URL = "";
+// The public Grafana overview. Empty hides the link.
+export const LIVE_METRICS_URL: string = "https://gateway-raghav.duckdns.org/grafana";
 
 const doc = (name: string) => `${REPO_URL}/blob/main/docs/${name}.md`;
 
