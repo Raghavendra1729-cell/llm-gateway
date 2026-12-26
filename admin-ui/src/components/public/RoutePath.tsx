@@ -12,7 +12,7 @@ const look: Record<StepState, { word: string; circle: string; line: string; icon
 function StepItem({ step, index, last }: { step: Step; index: number; last: boolean }) {
   const { word, circle, line, icon } = look[step.state];
   return (
-    <li className="route-step relative flex gap-3 pb-5 last:pb-0 lg:block lg:pb-0 lg:pr-4" style={{ "--step": index } as CSSProperties}>
+    <li className={`${step.state === "idle" ? "" : "route-step"} relative flex gap-3 pb-5 last:pb-0 lg:block lg:pb-0 lg:pr-4`} style={{ "--step": index } as CSSProperties}>
       {!last && <span aria-hidden className={`absolute left-[13px] top-7 bottom-0 w-0.5 lg:left-7 lg:right-0 lg:top-[13px] lg:bottom-auto lg:h-0.5 lg:w-auto ${line}`} />}
       <span aria-hidden className={`relative flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${circle}`}>
         {icon ? (

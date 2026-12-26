@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formatAdded, formatMs, formatNumber, formatShare, formatTime, formatWait, fullTime, relativeTime, sentence, shortId } from "../lib/format";
+import { formatAdded, formatCount, formatMinute, formatMs, formatNumber, formatShare, formatTime, formatWait, fullTime, relativeTime, sentence, shortId } from "../lib/format";
 
 it("groups thousands", () => {
   expect(formatNumber(1234567)).toBe("1,234,567");
@@ -37,8 +37,8 @@ it("names the time zone in the full time", () => {
 it("says under one for a rounded down 0, and does not round a small share to 0", () => {
   expect(formatAdded(0)).toBe("< 1 ms");
   expect(formatAdded(3)).toBe("3 ms");
-  expect(formatShare(0)).toBe("0%");
-  expect(formatShare(0.0004)).toBe("< 0.1%");
+  expect(formatShare(0)).toBe("under 1%");
+  expect(formatShare(0.0049)).toBe("under 1%");
   expect(formatShare(0.0123)).toBe("1.2%");
 });
 
@@ -49,4 +49,14 @@ it.each([[42, "42 s"], [60, "1 min"], [95, "1 min 35 s"], [3600, "1 h"], [19_330
 it("turns an API message into a sentence", () => {
   expect(sentence("try again soon")).toBe("Try again soon.");
   expect(sentence("Done.")).toBe("Done.");
+});
+
+it("counts one thing without an s", () => {
+  expect(formatCount(1, "request")).toBe("1 request");
+  expect(formatCount(0, "request")).toBe("0 requests");
+  expect(formatCount(1200, "request")).toBe("1,200 requests");
+});
+
+it("leaves the seconds out of a minute", () => {
+  expect(formatMinute("2020-01-02T10:05:00Z")).toMatch(/^2 Jan 2020 \d{2}:\d{2}$/);
 });

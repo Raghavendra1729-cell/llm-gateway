@@ -1,6 +1,6 @@
 import type { PublicEvent, PublicProvider, PublicProviders } from "../../api/public";
 import { useNow } from "../../hooks/useNow";
-import { formatMs, formatNumber, relativeTime } from "../../lib/format";
+import { formatCount, formatMs, relativeTime } from "../../lib/format";
 import { eventWords } from "../../lib/providerEvents";
 import { providerStatus } from "../../lib/providerStatus";
 import { StatusChip } from "../StatusChip";
@@ -21,12 +21,12 @@ function ProviderRow({ provider, max, now }: { provider: PublicProvider; max: nu
             <span className="rounded-sm bg-off-soft px-1.5 py-0.5 text-xs text-ink-2" title="A simulated provider used by the example traffic">simulated</span>
           )}
           <StatusChip status={status} />
-          <span className="text-xs text-ink-3">{breakerWords[provider.breaker]}</span>
+          {status.label !== "Breaker open" && <span className="text-xs text-ink-3">{breakerWords[provider.breaker]}</span>}
         </div>
         <p className="text-sm text-ink-2 md:text-right">
           {configured ? (
             <>
-              {formatNumber(provider.requests_24h)} requests, {formatNumber(provider.errors_24h)} errors, median {formatMs(provider.p50_ms_24h)}
+              {formatCount(provider.requests_24h, "request")}, {formatCount(provider.errors_24h, "error")}, median {formatMs(provider.p50_ms_24h)}
               {provider.last_latency_ms !== null && <>, ping {formatMs(provider.last_latency_ms)}</>}
             </>
           ) : (

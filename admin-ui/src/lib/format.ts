@@ -7,6 +7,9 @@ export const readable = (value: string) => {
 
 export const formatNumber = (value: number) => value.toLocaleString(LOCALE);
 
+/** "1 request", "2 requests". */
+export const formatCount = (count: number, noun: string) => `${formatNumber(count)} ${noun}${count === 1 ? "" : "s"}`;
+
 export function formatCompact(value: number): string {
   const units: [number, string][] = [[1e9, "B"], [1e6, "M"], [1e3, "k"]];
   for (const [size, suffix] of units) {
@@ -19,8 +22,9 @@ export function formatCompact(value: number): string {
   return formatNumber(value);
 }
 
+/** The parts are whole milliseconds rounded down, so a tiny share has no exact value. */
 export const formatShare = (share: number): string =>
-  share > 0 && share < 0.001 ? "< 0.1%" : `${(share * 100).toLocaleString(LOCALE, { maximumFractionDigits: 1 })}%`;
+  share < 0.005 ? "under 1%" : `${(share * 100).toLocaleString(LOCALE, { maximumFractionDigits: 1 })}%`;
 
 export function formatMs(value: number | null): string {
   if (value === null) return "–";
@@ -52,6 +56,9 @@ export function formatTime(at: string | number, now: number = Date.now()): strin
   const year = date.getFullYear() === today.getFullYear() ? undefined : "numeric";
   return `${date.toLocaleDateString(LOCALE, { day: "numeric", month: "short", year })} ${time}`;
 }
+
+/** For values that count a whole minute, where seconds mean nothing. */
+export const formatMinute = (at: string) => formatTime(at).slice(0, -3);
 
 export const fullTime = (at: string | number) =>
   new Date(at).toLocaleString(LOCALE, { dateStyle: "medium", timeStyle: "long" });

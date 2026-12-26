@@ -11,11 +11,13 @@ import { RoutePath } from "./RoutePath";
 import { Section } from "./Section";
 import { SplitBar } from "./SplitBar";
 
-const CASES: { name: TryCase; label: string; model: string; key: string }[] = [
-  { name: "answer", label: "Get an answer", model: "demo-fast", key: "$KEY" },
-  { name: "failover", label: "Break a provider", model: "demo-failover", key: "$KEY" },
-  { name: "unknown_model", label: "Ask for a wrong model", model: "gpt-4o", key: "$KEY" },
-  { name: "wrong_key", label: "Use a wrong key", model: "demo-fast", key: "gw_wrong" },
+const EXAMPLE_KEY = "$KEY is the example key, it stays on the server";
+
+const CASES: { name: TryCase; label: string; model: string; key: string; keyNote: string }[] = [
+  { name: "answer", label: "Get an answer", model: "demo-fast", key: "$KEY", keyNote: EXAMPLE_KEY },
+  { name: "failover", label: "Break a provider", model: "demo-failover", key: "$KEY", keyNote: EXAMPLE_KEY },
+  { name: "unknown_model", label: "Ask for a wrong model", model: "gpt-4o", key: "$KEY", keyNote: EXAMPLE_KEY },
+  { name: "wrong_key", label: "Use a wrong key", model: "demo-fast", key: "gw_wrong", keyNote: "gw_wrong is not a real key" },
 ];
 
 const KEY_LIMITED = "The example key is at its limit.";
@@ -88,10 +90,10 @@ export function TryPanel({ onSent }: { onSent: () => void }) {
       <div className="space-y-6 rounded-md border border-rule bg-panel p-4 md:p-6">
         <div className="space-y-3">
           <div className="flex flex-wrap gap-2">
-            {CASES.map((c, index) => (
+            {CASES.map((c) => (
               <Button
                 key={c.name}
-                variant={index === 0 ? "primary" : "secondary"}
+                variant={c === chosen ? "primary" : "secondary"}
                 aria-pressed={variables === c.name}
                 disabled={isPending || left > 0}
                 onClick={() => mutate(c.name)}
@@ -103,9 +105,11 @@ export function TryPanel({ onSent }: { onSent: () => void }) {
           <p role="status" className="text-md">{message()}</p>
         </div>
         <RoutePath key={data?.headers["x-request-id"] ?? "idle"} steps={data ? stepsFor(data) : idleSteps} />
-        {data && <RequestTiming result={data} />}
-        <div className="grid items-start gap-4 lg:grid-cols-2">
-          <Code label="Request ($KEY is the example key, it stays on the server)">{curl(chosen)}</Code>
+        <div className={`grid items-start gap-6 ${data ? "lg:grid-cols-2" : ""}`}>
+          <div className="min-w-0 space-y-6">
+            {data && <RequestTiming result={data} />}
+            <Code label={`Request (${chosen.keyNote})`}>{curl(chosen)}</Code>
+          </div>
           {data && <Code label={`Response in ${formatMs(data.took_ms)}`}>{responseText(data)}</Code>}
         </div>
       </div>

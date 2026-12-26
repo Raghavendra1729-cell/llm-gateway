@@ -106,7 +106,7 @@ it("shows the request in the table and nothing that looks like a secret", async 
   expect(within(table).getByText("12 → 34")).toBeInTheDocument();
   expect(within(table).queryByText(/gw_/)).not.toBeInTheDocument();
   expect(table.textContent).not.toMatch(/gw_|sk-|bearer/i);
-  expect(screen.queryByRole("button", { name: "Older" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
 });
 
 it("stays calm when the database is down", async () => {
@@ -170,7 +170,7 @@ it("waits for a click when there is no example traffic", async () => {
 it("lists the busiest model and names only the refusals that happened", async () => {
   serve();
   renderPublic();
-  expect(await screen.findByText("48,210")).toBeInTheDocument();
+  await screen.findByRole("region", { name: "Totals" });
   expect(within(screen.getByRole("region", { name: "Tokens by model" })).getByText("llama-3")).toBeInTheDocument();
   expect(screen.getByText("Refused in the example traffic: rate limited 7, over daily budget 1.")).toBeInTheDocument();
 });
@@ -235,6 +235,7 @@ it("counts down and locks the buttons when the visitor is limited", async () => 
   const button = await screen.findByRole("button", { name: "Get an answer" });
   await userEvent.click(button);
   expect(await screen.findByText(/^Try again in [12] s\.$/, { ignore: ".sr-only" })).toBeInTheDocument();
+  expect(screen.queryByText(/try again soon/)).not.toBeInTheDocument();
   expect(button).toBeDisabled();
   expect(await screen.findByText("You can try again now.", undefined, { timeout: 4000 })).toBeInTheDocument();
   expect(button).toBeEnabled();
@@ -257,7 +258,7 @@ it("puts the time the gateway added first, next to the provider's time, and says
   expect(await speed.findByText("added by the gateway")).toBeInTheDocument();
   expect(speed.getByText("3 ms")).toBeInTheDocument();
   expect(speed.getByText("897 ms")).toBeInTheDocument();
-  expect(speed.getByText("Gateway 0.3% of the time")).toBeInTheDocument();
+  expect(speed.getByText("Gateway under 1% of the time")).toBeInTheDocument();
   expect(speed.getByText(/The newest example request\. Measured on example traffic with simulated providers/)).toBeInTheDocument();
   expect(speed.getByRole("link", { name: "load tests" })).toHaveAttribute("href", expect.stringContaining("/docs/load-test.md"));
 });
@@ -318,4 +319,33 @@ it("marks bars with failures by a sign and counts them in the table, not by colo
   expect(container.querySelectorAll("[data-failed]")).toHaveLength(2);
   await userEvent.click(screen.getByText("Show both charts as a table"));
   expect(screen.getAllByRole("columnheader", { name: "Failed" })).toHaveLength(1);
+});
+
+it("shows ten requests first and the rest on request, before asking the server for older ones", async () => {
+  const fetchMock = serve();
+  const base = fetchMock.getMockImplementation()!;
+  const page = (from: number, count: number) => Array.from({ length: count }, (_, index) => ({ ...request, id: from - index }));
+  fetchMock.mockImplementation(async (url: string) => {
+    if (!url.startsWith("/public/requests")) return base(url);
+    return json(url.includes("cursor") ? { data: page(75, 5), next_cursor: null } : { data: page(100, 25), next_cursor: 76 });
+  });
+  renderPublic();
+  const panel = within(await screen.findByRole("region", { name: "Recent requests" }));
+  const olderAsked = () => fetchMock.mock.calls.some(([url]) => String(url).includes("cursor"));
+  expect(await panel.findByText("10 shown")).toBeInTheDocument();
+  await userEvent.click(panel.getByRole("button", { name: "Show more" }));
+  expect(panel.getByText("25 shown")).toBeInTheDocument();
+  expect(olderAsked()).toBe(false);
+  await userEvent.click(panel.getByRole("button", { name: "Show more" }));
+  expect(await panel.findByText("30 shown")).toBeInTheDocument();
+  expect(panel.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+});
+
+it("marks the button that was used and does not call a wrong key the example key", async () => {
+  serveTry(async () => json({ request: { model: "demo-fast" }, status: 401, took_ms: 6, headers: {}, body: {} }));
+  renderPublic();
+  expect(screen.getByText(/\$KEY is the example key/)).toBeInTheDocument();
+  await userEvent.click(await screen.findByRole("button", { name: "Use a wrong key" }));
+  expect(await screen.findByText("Request (gw_wrong is not a real key)")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Use a wrong key" })).toHaveAttribute("aria-pressed", "true");
 });

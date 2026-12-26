@@ -11,12 +11,13 @@ import { Time } from "../Time";
 import { Panel, Unavailable } from "./Panel";
 
 const DASH = "–";
+const SHOWN_FIRST = 10;
 
 const columns: Column<PublicRequest>[] = [
   { header: "Time", cell: (r) => <Time value={r.created_at} /> },
   { header: "App", cell: (r) => r.app ?? DASH },
   { header: "Model", hideOnPhone: true, cell: (r) => r.alias },
-  { header: "Provider", cell: (r) => r.provider ?? DASH },
+  { header: "Provider", hideOnPhone: true, cell: (r) => r.provider ?? DASH },
   { header: "Status", cell: (r) => <RequestStatusChip status={r.status} /> },
   {
     header: "Tokens in → out",
@@ -35,6 +36,7 @@ export function RequestsPanel({ fast }: { fast: boolean }) {
   const [older, setOlder] = useState<PublicRequest[]>([]);
   // undefined: nothing older fetched yet, so the first page decides. null: the server has no more.
   const [olderCursor, setOlderCursor] = useState<number | null | undefined>(undefined);
+  const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -47,8 +49,12 @@ export function RequestsPanel({ fast }: { fast: boolean }) {
   const newIds = useNewIds(useMemo(() => head?.map((r) => r.id) ?? [], [head]));
   const cursor = olderCursor === undefined ? (first.data?.next_cursor ?? null) : olderCursor;
 
-  async function loadOlder() {
-    if (cursor === null) return;
+  const visible = expanded ? rows : rows?.slice(0, SHOWN_FIRST);
+  const folded = (rows?.length ?? 0) > (visible?.length ?? 0);
+
+  async function showMore() {
+    setExpanded(true);
+    if (folded || cursor === null) return;
     setLoading(true);
     setFailed(false);
     try {
@@ -64,22 +70,22 @@ export function RequestsPanel({ fast }: { fast: boolean }) {
 
   return (
     <Panel title="Recent requests" note="Newest first. Prompts and answers are never stored.">
-      {rows === undefined ? (
+      {visible === undefined ? (
         <Unavailable>{first.isError ? "Recent requests are unavailable right now." : "Loading requests."}</Unavailable>
-      ) : rows.length === 0 ? (
+      ) : visible.length === 0 ? (
         <Unavailable>No requests have been recorded yet.</Unavailable>
       ) : (
         <>
           <div className="[&>div]:rounded-none [&>div]:border-0">
-            <DataTable columns={columns} rows={rows} rowKey={(r) => r.id} newKeys={newIds} />
+            <DataTable columns={columns} rows={visible} rowKey={(r) => r.id} newKeys={newIds} />
           </div>
           <div className="flex items-center justify-between gap-3 border-t border-rule px-4 py-3 text-sm text-ink-3">
             <span role={failed ? "alert" : undefined}>
-              {failed ? "Could not load older requests. Try again." : `${formatNumber(rows.length)} shown`}
+              {failed ? "Could not load older requests. Try again." : `${formatNumber(visible.length)} shown`}
             </span>
-            {cursor !== null ? (
-              <Button variant="secondary" onClick={() => void loadOlder()} disabled={loading}>
-                {loading ? "Loading" : "Older"}
+            {folded || cursor !== null ? (
+              <Button variant="secondary" onClick={() => void showMore()} disabled={loading}>
+                {loading ? "Loading" : "Show more"}
               </Button>
             ) : (
               <span>That is every request on record.</span>

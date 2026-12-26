@@ -8,9 +8,9 @@ export function Section({ title, note, actions, children }: Props) {
   return (
     <section aria-labelledby={id} className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
-        <div className="max-w-[70ch]">
+        <div>
           <h2 id={id} className="text-xl font-bold">{title}</h2>
-          <p className="mt-1 text-md text-ink-2">{note}</p>
+          <p className="mt-1 max-w-[72ch] text-pretty text-md text-ink-2">{note}</p>
         </div>
         {actions}
       </div>

@@ -1,5 +1,5 @@
 import type { PublicSummary } from "../../api/public";
-import { formatCompact, formatNumber } from "../../lib/format";
+import { formatNumber } from "../../lib/format";
 
 function Kpi({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
@@ -20,8 +20,8 @@ export function KpiStrip({ summary }: { summary: PublicSummary }) {
       <Kpi label="Refused" value={formatNumber(summary.refused_total)} sub="stopped by a limit before any provider" />
       <Kpi
         label="Tokens"
-        value={formatCompact(w.prompt_tokens + w.completion_tokens)}
-        sub={`${formatCompact(w.prompt_tokens)} read, ${formatCompact(w.completion_tokens)} written`}
+        value={formatNumber(w.prompt_tokens + w.completion_tokens)}
+        sub={`${formatNumber(w.prompt_tokens)} read, ${formatNumber(w.completion_tokens)} written`}
       />
     </section>
   );
