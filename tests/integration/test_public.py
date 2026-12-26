@@ -9,6 +9,8 @@ import httpx
 import pytest
 import redis
 
+from app.api import public
+from app.repositories import public_stats
 from app.services import demo
 from tests.conftest import HTTP_TIMEOUT, TEST_DB_URL, TEST_REDIS_URL, create_key, usage_rows
 
@@ -109,6 +111,29 @@ async def test_empty_summary_has_nulls_not_errors(gateway):
     assert body["window"]["success_rate"] is None
     assert body["window"]["p50_ms"] is None
     assert body["all_time"]["first_request_at"] is None
+
+
+async def test_summary_shows_the_demo_keys_own_limits_and_nothing_else_about_it(seeded):
+    gw, created, key_hash = seeded
+    await sql(
+        "update api_keys set rpm_limit = 41, tpm_limit = 4200, daily_tokens = 43000,"
+        " user_rpm_limit = 4 where id = $1::uuid",
+        created["id"],
+    )
+    r = await get(gw, "/public/summary")
+    body = r.json()
+    assert body["limits"] == {"rpm": 41, "tpm": 4200, "daily_tokens": 43000, "user_rpm": 4}
+    assert body["try_limits"] == {
+        "per_address_rpm": public.TRIES_PER_ADDRESS,
+        "all_visitors_rpm": demo.TRIES_PER_MINUTE,
+    }
+    for value in (created["id"], created["key"], created["key_prefix"], key_hash):
+        assert value not in r.text
+
+
+async def test_summary_without_a_demo_key_has_no_limits_even_with_other_keys(gateway):
+    await create_key(gateway, name="someone")
+    assert (await get(gateway, "/public/summary")).json()["limits"] is None
 
 
 async def test_timeseries_has_every_slot_while_requests_arrive(seeded):
@@ -425,6 +450,42 @@ async def test_try_failover_is_answered_by_the_second_provider(with_sims):
     await usage_rows(1)
     row = (await get(with_sims, "/public/requests")).json()["data"][0]
     assert (row["app"], row["failovers"]) == ("visitor", 1)
+
+
+@pytest.mark.parametrize("case", ["answer", "failover"])
+async def test_try_returns_the_recorded_timing_of_that_request(with_sims, mock, case):
+    mock.set_behaviour(latency_ms=60)
+    shown = (await try_case(with_sims, case)).json()
+    (row,) = await usage_rows(1)
+    assert shown["gateway_ms"] == row["gateway_ms"]
+    assert shown["provider_ms"] == row["total_ms"] - row["gateway_ms"]
+    assert shown["provider_ms"] >= 60
+    assert set(shown) == {
+        "request", "status", "took_ms", "headers", "body", "gateway_ms", "provider_ms",
+    }  # fmt: skip
+
+
+async def test_a_try_every_provider_failed_still_has_its_timing(with_sims, mock):
+    mock.set_behaviour(down=True)
+    shown = (await try_case(with_sims, "answer")).json()
+    assert shown["status"] == 502
+    assert shown["gateway_ms"] is not None
+    assert shown["provider_ms"] is not None
+
+
+@pytest.mark.parametrize("case", ["unknown_model", "wrong_key"])
+async def test_a_refused_try_has_no_timing(with_sims, case):
+    shown = (await try_case(with_sims, case)).json()
+    assert (shown["gateway_ms"], shown["provider_ms"]) == (None, None)
+
+
+async def test_a_try_is_still_answered_when_its_timing_cannot_be_read(with_sims, monkeypatch):
+    async def broken(*args):
+        raise asyncpg.InterfaceError("down")
+
+    monkeypatch.setattr(public_stats, "request_timing", broken)
+    shown = (await try_case(with_sims, "answer")).json()
+    assert (shown["status"], shown["gateway_ms"]) == (200, None)
 
 
 async def test_try_is_limited_per_address_and_refuses_unknown_cases(with_sims):

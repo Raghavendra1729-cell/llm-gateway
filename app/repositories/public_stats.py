@@ -50,6 +50,29 @@ async def demo_key_id(pool: asyncpg.Pool, demo_key: str) -> str | None:
     return str(value) if value else None
 
 
+async def key_limits(pool: asyncpg.Pool, demo_id: str | None) -> dict | None:
+    """The demo key's limits and nothing else about it."""
+    row = await pool.fetchrow(
+        "select rpm_limit as rpm, tpm_limit as tpm, daily_tokens, user_rpm_limit as user_rpm"
+        f" from api_keys where {only('id', '$1')}",
+        demo_id,
+    )
+    return dict(row) if row else None
+
+
+async def request_timing(
+    pool: asyncpg.Pool, demo_id: str, client_request_id: str
+) -> dict[str, int] | None:
+    """How one recorded demo request's time splits. None without a row or a provider."""
+    row = await pool.fetchrow(
+        "select gateway_ms, greatest(total_ms - gateway_ms, 0) as provider_ms from usage_records"
+        f" where client_request_id = $1 and provider is not null and {only('key_id', '$2')}",
+        client_request_id,
+        demo_id,
+    )
+    return dict(row) if row else None
+
+
 async def delete_demo_rows(pool: asyncpg.Pool, demo_id: str, run_id: str) -> None:
     """Deletes one demo run's usage rows. Only rows of the demo key can match."""
     await pool.execute(

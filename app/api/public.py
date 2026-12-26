@@ -5,10 +5,12 @@ served by a simulated provider, so real traffic is never shown here. POST /publi
 POST /public/try send those requests; their rows expire after 30 minutes.
 """
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
+import asyncpg
 from fastapi import APIRouter, Query, Request
 
 from app.api.deps import client_address
@@ -30,6 +32,9 @@ DEMO_EXPIRY_MINUTES = 30
 DEMO_CLEANUP_EVERY_S = 60
 # Single requests per minute from one address; demo.TRIES_PER_MINUTE limits all of them together.
 TRIES_PER_ADDRESS = 10
+# The usage row is written just after the answer, so its timing is looked for this often.
+TIMING_READS = 10
+TIMING_WAIT_S = 0.02
 
 router = APIRouter(prefix="/public")
 log = logging.getLogger(__name__)
@@ -83,7 +88,14 @@ async def summary(request: Request) -> dict:
 
     async def load() -> dict:
         await expire_demo_rows(request, key_id)
-        return await public_stats.summary(db, key_id)
+        return {
+            **await public_stats.summary(db, key_id),
+            "limits": await public_stats.key_limits(db, key_id),
+            "try_limits": {
+                "per_address_rpm": TRIES_PER_ADDRESS,
+                "all_visitors_rpm": demo.TRIES_PER_MINUTE,
+            },
+        }
 
     return await cached(request, "summary", load, STATS_TTL_S)
 
@@ -163,9 +175,10 @@ async def require_demo_key(request: Request) -> str:
 @router.post("/try")
 async def try_one(request: Request, body: TryBody) -> dict:
     """Sends one request through the gateway and returns the status, gateway headers and JSON a
-    caller would get back. One difference: an error lists only the example models."""
+    caller would get back. One difference: an error lists only the example models. Next to them is
+    how long the gateway and the provider took, null when no provider was asked."""
     state = request.app.state
-    await require_demo_key(request)
+    key_id = await require_demo_key(request)
     address = f"demo:try:{client_address(request)}"
     wait = await state.limiter.attempt(address, TRIES_PER_ADDRESS, TRIES_PER_ADDRESS)
     if wait:
@@ -174,9 +187,27 @@ async def try_one(request: Request, body: TryBody) -> dict:
     base_url = state.settings.demo_base_url.rstrip("/")
     aliases = state.providers.aliases
     answer = await demo.try_case(state.http, base_url, state.settings.demo_key, body.case, aliases)
+    timing = None
     if body.case in demo.CASES_WITH_A_ROW:
+        timing = await recorded_timing(state.db, key_id, answer)
         await forget_numbers(state.public_cache)
-    return answer
+    return {**answer, **(timing or {"gateway_ms": None, "provider_ms": None})}
+
+
+async def recorded_timing(db: asyncpg.Pool, key_id: str, answer: dict) -> dict[str, int] | None:
+    """The timing in the usage row. The answer is worth showing without it, so this never fails."""
+    if answer["status"] == 429:  # refused by a limit, which leaves no row
+        return None
+    request_id = answer["headers"]["x-request-id"]
+    try:
+        for _ in range(TIMING_READS):
+            timing = await public_stats.request_timing(db, key_id, request_id)
+            if timing:
+                return timing
+            await asyncio.sleep(TIMING_WAIT_S)
+    except DB_ERRORS as exc:
+        log.warning("could not read a try's timing", extra={"reason": type(exc).__name__})
+    return None
 
 
 async def forget_numbers(cache: TTLCache) -> None:
