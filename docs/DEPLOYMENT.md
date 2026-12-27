@@ -10,8 +10,9 @@ Links: [live site](https://gateway-raghav.duckdns.org), [running version](https:
 
 | Thing | Value |
 |---|---|
-| Machine | One Oracle Cloud VM in the Hyderabad region: VM.Standard.A1.Flex, 2 OCPU, 12 GB, 50 GB disk, Ubuntu 24.04 on arm64, a 2 GB swap file |
-| Cost | Free. Oracle's free ARM allowance is 2 OCPU and 12 GB (1,500 OCPU hours and 9,000 GB hours a month), and this machine uses all of it. The account is on Pay As You Go to avoid "out of capacity" errors, with a quota policy and a budget alert |
+| Machine | One Oracle Cloud VM in the Hyderabad region: VM.Standard.A1.Flex, Ubuntu 24.04 on arm64 |
+| Size | 2 OCPU, 12 GB, 50 GB disk, a 2 GB swap file |
+| Cost | Free, inside Oracle's free ARM allowance |
 | Host names | https://gateway-raghav.duckdns.org and https://diablo-raghav.duckdns.org, from DuckDNS |
 | TLS | One Caddy serves both names with Let's Encrypt certificates and renews them about 30 days before they expire. HTTP redirects to HTTPS |
 | Open ports | 22, 80 and 443. `/metrics` answers 404 on both public names |
@@ -20,26 +21,34 @@ Links: [live site](https://gateway-raghav.duckdns.org), [running version](https:
 | Networks | `edge` (Caddy and Diablo), `monitor` (Prometheus and Diablo), and each project's own default network. The gateway is only on its default one |
 | Image | `ghcr.io/raghavendra1729-cell/llm-gateway`, tags `sha-<commit>` and `main`, public |
 
+Oracle's free ARM allowance is 2 OCPU and 12 GB (1,500 OCPU hours and 9,000 GB hours a month), and this machine uses all of it. The account is on Pay As You Go to avoid "out of capacity" errors, with a quota policy and a budget alert.
+
 The picture is in [ARCHITECTURE.md](ARCHITECTURE.md#where-it-runs), memory limits, backups and logs are in [OPERATIONS.md](OPERATIONS.md), monitoring is in [OBSERVABILITY.md](OBSERVABILITY.md).
 
-Compared with the local file, `docker-compose.prod.yml` refuses to start until `.env` has `POSTGRES_PASSWORD`, `REDIS_PASSWORD` and `SITE_ADDRESS`, publishes no host port except Caddy's 80 and 443, leaves the mocks out (they start only with `--profile mocks`), uses `providers.prod.yaml`, runs the gateway with no Linux capabilities, sets memory limits and rotates the container logs. Caddy also reads extra site files from `caddy-sites/*.caddy`, which is how Diablo gets its host name.
+Compared with the local file, `docker-compose.prod.yml`:
+
+- refuses to start until `.env` has `POSTGRES_PASSWORD`, `REDIS_PASSWORD` and `SITE_ADDRESS`;
+- publishes no host port except Caddy's 80 and 443;
+- leaves the mocks out (they start only with `--profile mocks`) and uses `providers.prod.yaml`;
+- runs the gateway with no Linux capabilities, sets memory limits and rotates the container logs.
+
+Caddy also reads extra site files from `caddy-sites/*.caddy`, which is how Diablo gets its host name.
 
 ## From push to live
 
 ```mermaid
 flowchart TD
-    A["git push to main"] --> B["CI: tests, UI, config checks, Trivy scan of the repo"]
+    A["git push to main"] --> B["CI: tests, UI, config checks,<br/>Trivy scan of the repo"]
     B -->|"anything fails"| X1["Nothing is pushed or deployed"]
-    B --> C["Image job on an arm64 runner:<br/>build once, start it, Trivy scan of that image"]
+    B --> C["Image job on an arm64 runner:<br/>build once, import the app in it,<br/>Trivy scan of that image"]
     C -->|"build error or finding"| X1
-    C --> D["Push to ghcr.io, hand on the digest"]
-    D --> F["deploy.yml: ssh with the deploy key"]
-    F --> G["On the server: vm-deploy, then scripts/deploy.sh"]
-    G -->|"pull fails, or wrong or older commit"| X3["Refused, the running version is untouched"]
+    C --> D["Push to ghcr.io,<br/>hand on the digest"]
+    D --> G["deploy.yml, over ssh:<br/>vm-deploy, then scripts/deploy.sh"]
+    G -->|"pull or dump fails,<br/>wrong or older commit"| X3["Refused, the running<br/>version is untouched"]
     G --> H["Replace the containers, wait for health,<br/>check the version from inside"]
-    H -->|"fails"| R1["deploy.sh puts the old version back, the run is red"]
-    H --> I["The workflow checks the public URL for up to 2 minutes"]
-    I -->|"fails"| R2["The workflow rolls back over ssh, the run is red"]
+    H -->|"fails"| R1["deploy.sh puts the old version<br/>back, the run is red"]
+    H --> I["The workflow checks the public<br/>URL for up to 2 minutes"]
+    I -->|"fails"| R2["The workflow rolls back<br/>over ssh, the run is red"]
     I --> J["Live"]
 ```
 
@@ -61,6 +70,43 @@ flowchart TD
    7. If any of that fails, it puts back what was running before.
    8. If all is well, it writes `/srv/deploy/gateway.state` and a line in `deploys.log`, restarts Prometheus, Grafana, Loki and Alloy so they read their config, shares the public Grafana dashboard, and keeps the newest three images plus the ones a rollback needs. A problem in this last step only prints a warning.
 6. **Public check.** The workflow asks the public URL for `/health` (200), `/ready` (200), `/metrics` (404) and `/v1/status` (this commit) for up to 2 minutes. This goes through Caddy and TLS. If it fails, the workflow runs `rollback` over ssh and checks the health again.
+
+### How a bad release goes back
+
+There are two ways back, and the state file is the difference. Here version A is running and B is the new one.
+
+```mermaid
+sequenceDiagram
+    participant W as deploy.yml
+    participant V as vm-deploy
+    participant D as deploy.sh
+    participant S as gateway.state
+    participant G as Gateway container
+    W->>V: ssh, deploy B
+    V->>D: run deploy.sh for B
+    D->>S: read current, it is A
+    D->>G: replace A with B
+    D->>G: check health and version
+    alt a check on the server fails
+        D->>G: put A back and check it
+        D-->>W: exit 1, the state still says A
+    else all pass
+        D->>S: current = B, previous = A
+        D-->>W: exit 0
+        W->>G: check the public URL
+        opt the public check fails
+            W->>V: ssh, rollback
+            V->>S: read previous, it is A
+            V->>D: run deploy.sh for A
+            D->>G: replace B with A and check it
+            D->>S: current = A, previous = B
+        end
+    end
+```
+
+`deploy.sh` writes the state file only after its own checks pass. So it can go back to `current` by itself, and only a failure seen from outside needs `previous`.
+
+### Exit codes and short gaps
 
 | Exit code of `deploy.sh` | Meaning |
 |---|---|
@@ -88,25 +134,59 @@ Everything the server needs is in `/srv/gateway/.env`. `.env.example` lists all 
 | Name | What it is | How to get it |
 |---|---|---|
 | `SITE_ADDRESS` | The host name Caddy serves. Required by the prod file | `gateway-raghav.duckdns.org` |
-| `ADMIN_KEY` | The dashboard's one login. At least 32 characters, or the admin API stays off (503 `admin_disabled`) | `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` |
-| `METRICS_TOKEN` | Bearer token for `/metrics`. When empty, `/metrics` is open and the gateway logs a warning. `deploy.sh` writes it to `monitoring/metrics_token` for Prometheus | same command |
-| `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | Letters and digits only, because they go into connection URLs. Postgres reads its password only when the data volume is first created | `openssl rand -hex 24` |
-| `KEY_CACHE_SECRET` | Signs the names of cached key records in Redis. Empty means a random one per process, fine for one process. Set it when several gateway processes share one Redis | same command |
+| `ADMIN_KEY` | The dashboard's one login. Under 32 characters the admin API stays off (503 `admin_disabled`) | `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` |
+| `METRICS_TOKEN` | Bearer token for `/metrics`. When empty, `/metrics` is open and the gateway logs a warning | same command |
+| `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | Letters and digits only, because they go into connection URLs | `openssl rand -hex 24` |
+| `KEY_CACHE_SECRET` | Signs the names of cached key records in Redis. Empty means a random one per process | same command |
 | `HF_TOKEN` | Switches the `hf` provider on. Without it `hf` is unconfigured and skipped | huggingface.co settings |
-| `DEMO_KEY`, `DEMO_BASE_URL` | `DEMO_KEY` is a gateway key of its own (I named it `demo`), found by its hash. Its presence mounts the simulated provider at `/sim`, and `POST /public/demo` uses it to send 45 test requests to `DEMO_BASE_URL` (default `http://127.0.0.1:8100`, the gateway itself). A simulated provider answers, but the key still needs enough `rpm_limit`, `tpm_limit` and `daily_tokens` for them. Empty `DEMO_KEY` switches the demo off | `POST /admin/keys`, then copy the `gw_` key |
-| `GRAFANA_ADMIN_PASSWORD` | Setting it turns the monitoring files on in `deploy.sh`. Grafana reads it only on its first start | same command |
+| `DEMO_KEY`, `DEMO_BASE_URL` | Switches the public example on ([below](#the-example-traffic-key)) | `POST /admin/keys`, then copy the `gw_` key |
+| `GRAFANA_ADMIN_PASSWORD` | Setting it turns the monitoring files on in `deploy.sh`. Grafana reads it only on its first start | `openssl rand -hex 24` |
 | `ALERT_WEBHOOK_URL` | Optional webhook address for alerts, see [OBSERVABILITY.md](OBSERVABILITY.md#alerts) | webhook provider |
-| `COMPOSE_FILE` | On the VM: `docker-compose.yml:docker-compose.prod.yml:docker-compose.monitoring.yml:docker-compose.monitoring.prod.yml:docker-compose.monitoring.diablo.yml` (the last one only with Diablo on the VM). With it a plain `docker compose` in `/srv/gateway` means the production files and can never start the dev stack by mistake. The line is in `.env.example`, commented out | copy it from `.env.example` |
-| `GATEWAY_IMAGE` | Which image the gateway service runs. `deploy.sh` sets it for every deploy (a ghcr.io digest reference), so leave it unset. Unset, it is `gateway:current`, the image of the last good deploy | |
-| `GIT_SHA` | The version `/v1/status` and `gateway_build_info` report: the commit's first 7 characters. CI bakes it into the image; it is `dev` for a local build. Do not set it in `.env` | |
+| `COMPOSE_FILE` | The Compose files a plain `docker compose` uses ([below](#compose-files-on-the-vm)) | copy it from `.env.example` |
+| `GATEWAY_IMAGE` | The image to run. Leave it unset: `deploy.sh` sets it for every deploy | |
+| `GIT_SHA` | The running version. Do not set it in `.env`: CI bakes it into the image | |
 | `TRUST_X_FORWARDED_FOR` | Forced to `true` by the prod file, because Caddy is always in front there. See [below](#dashboard-login-on-a-public-host) | |
-| `PROVIDERS_FILE` | `providers.prod.yaml` in the prod file. To demo failover on the VM, set it to `providers.yaml` and start the mocks with `--profile mocks`; set it back afterwards | |
-| `EDGE_NETWORK`, `MONITOR_NETWORK`, `CADDY_SITES_DIR`, `CADDY_HTTP_PORT`, `CADDY_HTTPS_PORT`, `DIABLO_DIR` | Only to move things (defaults: `edge`, `monitor`, `./caddy-sites`, 80, 443, `/srv/diablo`) | |
+| `PROVIDERS_FILE` | `providers.prod.yaml` in the prod file | |
+| `EDGE_NETWORK`, `MONITOR_NETWORK` | Docker network names (defaults `edge`, `monitor`) | |
+| `CADDY_SITES_DIR`, `DIABLO_DIR` | Folders (defaults `./caddy-sites`, `/srv/diablo`) | |
+| `CADDY_HTTP_PORT`, `CADDY_HTTPS_PORT` | Caddy's host ports (defaults 80 and 443) | |
 | `PROMETHEUS_PORT`, `GRAFANA_PORT`, `ALERTMANAGER_PORT` | Host ports on 127.0.0.1 (defaults 9090, 3001 and 9093) | |
+
+Notes on some of them:
+
+- **`METRICS_TOKEN`:** `deploy.sh` writes it to `monitoring/metrics_token` for Prometheus.
+- **`POSTGRES_PASSWORD`:** Postgres reads it only when the data volume is first created.
+- **`KEY_CACHE_SECRET`:** a random one is fine for one process. Set it when several gateway processes share one Redis.
+- **`GATEWAY_IMAGE`:** `deploy.sh` sets a ghcr.io digest reference. Unset, it is `gateway:current`, the image of the last good deploy.
+- **`GIT_SHA`:** the commit's first 7 characters, or `dev` for a local build. `/v1/status` and `gateway_build_info` report it.
+- **`PROVIDERS_FILE`:** to demo failover on the VM, set it to `providers.yaml` and start the mocks with `--profile mocks`. Set it back afterwards.
+
+### The example traffic key
+
+`DEMO_KEY` is a gateway key of its own (I named it `demo`), found by its hash. When it is set, the simulated provider is mounted at `/sim`, and `POST /public/demo` uses the key to send 45 test requests to `DEMO_BASE_URL` (default `http://127.0.0.1:8100`, the gateway itself). A simulated provider answers, but the key still needs enough `rpm_limit`, `tpm_limit` and `daily_tokens` for them. An empty `DEMO_KEY` switches the demo off.
+
+### Compose files on the VM
+
+On the VM `COMPOSE_FILE` is this line, without a break. The last file is only for a VM with Diablo on it:
+
+```text
+docker-compose.yml:docker-compose.prod.yml:docker-compose.monitoring.yml:docker-compose.monitoring.prod.yml:docker-compose.monitoring.diablo.yml
+```
+
+With it a plain `docker compose` in `/srv/gateway` means the production files and can never start the dev stack by mistake. The line is in `.env.example`, commented out.
 
 ### Dashboard login on a public host
 
-The dashboard has one login, the `ADMIN_KEY`. It travels in a header on every admin call, so it must only be served over HTTPS: Caddy gets the certificate on its own, and port 8100 is never published. `TRUST_X_FORWARDED_FOR` is `true` in `docker-compose.prod.yml` and wins over `.env`, because failed logins are limited per client address and behind Caddy every request comes from Caddy's address: with it off, all visitors share one bucket and anyone can lock the dashboard. It has to stay `false` when nothing sits in front (the local file alone), otherwise any caller could send a new address with every guess. Caddy replaces the header with the address it saw, and the gateway reads only the last entry. `deploy.sh` checks the startup log for `admin API on` with `trust_x_forwarded_for` true and fails the deploy otherwise. After 10 wrong keys from one address, every admin call from it gets 429 until attempts refill (one per minute); how to clear that is in [OPERATIONS.md](OPERATIONS.md#when-something-is-wrong).
+The dashboard has one login, the `ADMIN_KEY`. It travels in a header on every admin call, so it must only be served over HTTPS: Caddy gets the certificate on its own, and port 8100 is never published.
+
+Failed logins are limited per client address, and behind Caddy every request comes from Caddy's address. That is what `TRUST_X_FORWARDED_FOR` is for:
+
+- **On behind Caddy.** It is `true` in `docker-compose.prod.yml` and wins over `.env`. With it off, all visitors share one bucket and anyone can lock the dashboard.
+- **Off when nothing sits in front** (the local file alone). Otherwise any caller could send a new address with every guess.
+- **Only the last entry counts.** Caddy replaces the header with the address it saw, and the gateway reads only the last entry.
+- **Checked on every deploy.** `deploy.sh` looks in the startup log for `admin API on` with `trust_x_forwarded_for` true and fails the deploy when it is false.
+
+After 10 wrong keys from one address, every admin call from it gets 429 until attempts refill (one per minute); how to clear that is in [OPERATIONS.md](OPERATIONS.md#when-something-is-wrong).
 
 ## A new server from zero
 
@@ -127,7 +207,7 @@ To check the Compose files without starting anything: `docker compose -f docker-
 
 From my Mac, with the deploy key:
 
-```
+```bash
 ssh -i <path to the gateway deploy key> <deploy user>@gateway-raghav.duckdns.org status
 ssh -i <path to the gateway deploy key> <deploy user>@gateway-raghav.duckdns.org rollback
 ssh -i <path to the gateway deploy key> <deploy user>@gateway-raghav.duckdns.org "deploy <full sha> ghcr.io/raghavendra1729-cell/llm-gateway@sha256:<digest>"
@@ -139,7 +219,7 @@ From the Actions tab: run **deploy** with `workflow_dispatch` from `main`, `acti
 
 On the VM, with my own login, `deploy.sh` can be run directly. This is also how to roll back when I know the target:
 
-```
+```bash
 cd /srv/gateway
 cat /srv/deploy/gateway.state         # current= and previous=, each "<sha> <image>"
 scripts/deploy.sh <full sha> --image ghcr.io/raghavendra1729-cell/llm-gateway:sha-<full sha>

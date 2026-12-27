@@ -20,13 +20,15 @@ How I watch the gateway, the server, the databases and the public sites. What to
 ```mermaid
 flowchart LR
     A["Gateway and Diablo<br/>/metrics"] --> P["Prometheus<br/>15 days or 4 GB"]
-    E["Exporters: server, containers,<br/>Postgres, Redis, Caddy, public URLs"] --> P
+    E["Caddy, and exporters for<br/>server, containers, Postgres,<br/>Redis and public URLs"] --> P
     P -->|"rules"| AM["Alertmanager"]
     P --> G["Grafana"]
     L["Container logs"] --> AL["Alloy"] --> LO["Loki<br/>3 days"] --> G
-    G -->|"one dashboard, through Caddy"| V["Everybody"]
-    T["My laptop, ssh tunnel"] --> G
+    G -->|"one dashboard,<br/>through Caddy"| V["Everybody"]
+    G -->|"all dashboards,<br/>ssh tunnel"| T["My laptop"]
 ```
+
+The arrows follow the data. Numbers and logs take separate ways and meet in Grafana.
 
 One dashboard is public ([below](#the-public-overview)). Prometheus, Grafana and Alertmanager listen on `127.0.0.1` only, the exporters, Loki and Alloy publish no port at all, and Caddy answers 404 to `/metrics` on both public sites and on its internal listener.
 
@@ -44,20 +46,25 @@ Bearer tokens for scraping the gateway and Diablo live in `monitoring/metrics_to
 
 | Name | Type | Labels | What it tells you |
 |---|---|---|---|
-| `gateway_requests_total` | counter | `alias`, `provider`, `status` | every chat request that ended. `status` is the usage status: `ok`, `upstream_error`, `upstream_timeout`, `upstream_rejected`, `no_provider_available`, `stream_error`, `client_cancelled`. `provider` is `none` when no provider answered |
+| `gateway_requests_total` | counter | `alias`, `provider`, `status` | every chat request that ended. `provider` is `none` when no provider was tried |
 | `gateway_added_latency_seconds` | histogram | none | time the gateway itself added to a request. For a stream this includes waiting for a client that reads slowly |
 | `gateway_ttft_seconds` | histogram | `provider` | time to the first chunk with output; for non-streaming, until the whole answer arrived |
 | `gateway_tokens_total` | counter | `direction` (`prompt`, `completion`) | tokens served |
 | `gateway_rate_limited_total` | counter | `kind` | 429s by `error.code`: `rate_limit_exceeded`, `user_rate_limit_exceeded`, `budget_exceeded`. It does not count the two 503 refusals |
-| `gateway_refused_total` | counter | `reason` | every refusal by `error.code`: the three above plus the 503s `limiter_unavailable` and `usage_backlog_full` |
+| `gateway_refused_total` | counter | `reason` | every request refused at admission, by `error.code` |
 | `gateway_failovers_total` | counter | `from_provider`, `to_provider` | requests moved to the next provider |
 | `gateway_provider_up` | gauge | `provider` | 1 when the provider can take traffic |
 | `gateway_breaker_open` | gauge | `provider` | 1 when its breaker is open |
 | `gateway_usage_slots_held` | gauge | none | requests in flight holding a place for their usage row; 0 when idle |
 | `gateway_usage_rows_unwritten` | gauge | none | usage rows queued or being written, not yet in Postgres |
-| `gateway_usage_rows_dropped_total` | counter | none | usage rows given up on: Postgres rejected the row, or the error was not a database error. A database that is down is retried and never counted here |
+| `gateway_usage_rows_dropped_total` | counter | none | usage rows given up on. A database that is down is retried and never counted here |
 | `gateway_redis_errors_total` | counter | none | Redis calls that failed |
-| `gateway_build_info` | gauge | `version` | always 1; the label is the running version (the commit's first 7 characters, from `GIT_SHA`; `dev` for a local build). It is set when `/metrics` is read |
+| `gateway_build_info` | gauge | `version` | always 1; the label is the running version, from `GIT_SHA` |
+
+- **`status`** is the status of the usage row: `ok`, `upstream_error`, `upstream_timeout`, `upstream_rejected`, `no_provider_available`, `stream_error` or `client_cancelled`.
+- **`reason`** is one of the three 429 codes above, one of the 503s `limiter_unavailable`, `usage_backlog_full` and `budget_unavailable`, or `invalid_request` when the request is bigger than the key's limits.
+- **A dropped usage row** means that Postgres rejected the row, or that the error was not a database error.
+- **`version`** is the commit's first 7 characters, or `dev` for a local build. It is set when `/metrics` is read.
 
 When `METRICS_TOKEN` is set, `/metrics` needs `Authorization: Bearer <token>`; a missing or wrong one gets 401. When it is empty, `/metrics` answers anyone and the gateway logs a warning at startup. On the public host name Caddy answers 404 whatever the token.
 
