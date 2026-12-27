@@ -4,58 +4,116 @@ How I check that the gateway does what [REQUIREMENTS.md](REQUIREMENTS.md) says. 
 
 ## Running the tests
 
-    docker compose up -d postgres redis
-    source .venv/bin/activate
-    pytest -q                                  # unit + integration, skips the 50-run check
-    pytest -q tests/unit                       # no Docker needed
-    LIMIT_TEST_RUNS=50 pytest -q -m concurrency
-    pytest -q tests/integration/test_provider_killed.py -rP   # prints kill timings
+```bash
+docker compose up -d postgres redis
+source .venv/bin/activate
+pytest -q                                  # unit + integration, skips the 50-run check
+pytest -q tests/unit                       # no Docker needed
+LIMIT_TEST_RUNS=50 pytest -q -m concurrency
+pytest -q tests/integration/test_provider_killed.py -rP   # prints kill timings
+```
 
 The integration tests start the gateway and the mock providers as real HTTP servers inside the test process. They use their own database (`gateway_test`) and Redis database 15, so they do not touch the Compose data. To use other stores, set `TEST_PG_SERVER` (user:password@host:port), `TEST_DB` and `TEST_REDIS_URL` (see `tests/conftest.py`). Run one pytest session at a time: two sessions share that database and get in each other's way.
 
 Dashboard:
 
-    cd admin-ui && npm ci
-    npm run lint && npm run typecheck && npx vitest run && npm run build
+```bash
+cd admin-ui && npm ci
+npm run lint && npm run typecheck && npx vitest run && npm run build
+```
 
 ## What each part proves
 
 | Requirement | Test | How |
 |---|---|---|
 | Streaming passes through unchanged | `test_chat.py`, `test_tokens_sse.py` | Streams from the mock end with `[DONE]`; the official `openai` Python client works against the gateway, both plain and streaming |
-| Keys stored hashed, revoke works at once | `test_admin_keys.py`, `test_keys.py` | The full key comes back once at creation and is never listed again; lookups go by its sha256; a revoked key is refused on the next request, including the race where a lookup is in flight during the revoke |
-| Admin login | `test_admin_auth.py`, `test_admin_attempts.py`, `test_health.py` | Ten wrong keys from one address give 429 `admin_login_limited` with `Retry-After`; fifteen sent at once give exactly ten 401s and five 429s; a limited address gets 429 even with the right key and is let in again once an attempt refills; a long run of right keys never trips the limit; `/admin/session` checks the key; key and provider changes are logged without secrets; provider disable answers while Postgres is down; `/docs` is off by default; `/metrics` takes `bearer` in any case and refuses a bare token; a provider with no health URL shows up after a real answer; `X-Forwarded-For` is ignored unless trusted, and then only its last entry counts; an empty or short `ADMIN_KEY` gives 503 and a startup warning; the key in a query string is refused; admin answers are `no-store` with no CORS headers; the dashboard cannot be framed; with Redis refused or timing out the count moves to an in-process bucket |
+| Keys stored hashed, revoke works at once | `test_admin_keys.py`, `test_keys.py` | The full key is shown once and never listed again, lookups go by its sha256, a revoked key is refused on the next request, also when a lookup was in flight |
+| Admin login | `test_admin_auth.py`, `test_admin_attempts.py`, `test_health.py` | Wrong keys are limited per address, right ones never are ([below](#admin-login)) |
 | The rate limit is exact under concurrency | `test_concurrency.py` | 200 parallel requests against a key limit of 20 and a per-user limit of 5. Exactly the limit passes, plus at most what refilled during the burst |
-| 429s name the limit | `test_limits.py` | Key requests per minute and the daily budget give 429 with a `Retry-After` (`rate_limit_exceeded`, `budget_exceeded`); the per-user limit gives `user_rate_limit_exceeded`; a refused request takes nothing from the other buckets; the token bucket gives `rate_limit_exceeded` with the token message once reservations use it up; an estimate above the tpm limit or the daily budget is a 400, and `tools` count towards the estimate |
-| Redis down or slow | `test_limits.py`, `test_redis_guard.py`, `test_tokens_sse.py` | Refused Redis: the key's rpm (capped at `FALLBACK_RPM`), the per-user limit and the tpm are kept in memory. A Redis that accepts and never answers gives 503 `limiter_unavailable`, and the next request is refused at once instead of waiting again. Redis paused for 2.5 s with `CLIENT PAUSE` during a burst: no more than the limit passes. The refused or timed out decision is checked against real sockets (refused port, unknown host, a server that never answers, one that closes after the command) |
-| Daily budget | `test_limits.py`, `test_tokens_sse.py` | Rebuilt from Postgres after Redis loses its data; at UTC midnight the next request uses a new budget key and the rebuild asks Postgres for that same day |
-| Usage rows are not lost on shutdown | `test_usage_writer.py` | Shutdown waits for a request that is still ending, so its row is written; `stop()` returns only after every queued row was written; transient errors are retried and a bad row is dropped alone |
-| Every answered request has a usage row | `test_usage_slots.py`, `test_limits.py` | With Postgres locked and 10 requests in flight against a queue of 3, the extra requests get 503 `usage_backlog_full` and every 200 has its row |
-| Queue slots are given back | `test_usage_slots.py`, `test_stream_abandon.py` | Each way a request ends (answer, provider 400, provider 500, client leaves, 429) frees its slot; ten hang-ups against a queue of 3 still leave room. A request cancelled before the response started is cleaned up by the middleware |
+| 429s name the limit | `test_limits.py` | Each limit has its own code or message, and a refused request takes nothing ([below](#limits-and-redis)) |
+| Redis down or slow | `test_limits.py`, `test_redis_guard.py`, `test_tokens_sse.py` | Refused means the in-process buckets, slow means 503 ([below](#limits-and-redis)) |
+| Daily budget | `test_limits.py`, `test_tokens_sse.py` | Rebuilt from Postgres after Redis loses its data; at UTC midnight a new budget key and the same day in Postgres |
+| Usage rows are not lost on shutdown | `test_usage_writer.py` | Shutdown waits for a request that is still ending and for every queued row; transient errors are retried and a bad row is dropped alone |
+| Every answered request has a usage row | `test_usage_slots.py`, `test_limits.py` | With Postgres locked, 10 requests in flight and a queue of 3, the extra ones get 503 `usage_backlog_full` and every 200 has its row |
+| Queue slots are given back | `test_usage_slots.py`, `test_stream_abandon.py` | Each way a request ends frees its slot ([below](#usage-rows)) |
 | Streams are charged for what was sent | `test_stream_abandon.py`, `test_usage.py` | A stream whose first send fails still writes its row; a client leaving mid-stream is charged for the text streamed, not the whole reservation |
-| Postgres down | `test_keys.py`, `test_admin_keys.py` | A key that is not cached gets 503 `auth_unavailable`; a revoke, re-enable or limit change that cannot reach Redis answers 503 `cache_unavailable` (the revoke is still saved in Postgres); limits above the int4 column are a 400 |
-| Usage totals match what was sent | `test_usage.py` | For finished requests, plain and streaming, the token sums in Postgres equal exactly what the mock says it sent. A stream the client cuts off has no provider usage, so its tokens are estimated from the relayed text and the test checks they are between 1 and what could have been sent |
-| Failover before the first byte only | `test_failover.py`, `test_routing.py`, `test_provider_killed.py` | A 500, a 401, a stream that ends before any content and a 200 carrying a `server_error` (body or first event) move to the next provider, and five of those open the breaker; a 200 carrying a request-caused error goes back as `upstream_rejected`, and six in a row leave the breaker closed for other keys; a refused connection does too (killed provider test); a slow provider gives 504 when nothing else is left, also one that keeps sending single bytes (`test_proxy.py`); a failure mid-stream ends with an error event; a provider 400 moves to the next provider without counting against the breaker, and the caller gets it as `upstream_rejected` only when nothing else answers; a 429 does not open the breaker |
+| Postgres down | `test_keys.py`, `test_admin_keys.py` | A key that is not cached gets 503 `auth_unavailable` |
+| Key changes with Redis down | `test_admin_keys.py`, `test_keys.py` | 503 `cache_unavailable`, and the revoke is still saved in Postgres; limits above the int4 column are a 400 |
+| Usage totals match what was sent | `test_usage.py` | The token sums in Postgres equal exactly what the mock says it sent ([below](#usage-rows)) |
+| Failover before the first byte only | `test_failover.py`, `test_routing.py`, `test_provider_killed.py`, `test_proxy.py` | Which failures move on, and which count for the breaker ([below](#failover)) |
 | Killing a provider causes no client errors | `test_provider_killed.py` | A real mock subprocess is SIGKILLed while 8 workers send requests; every non-streaming request still succeeds |
 | X-Request-Id reaches the provider | `test_chat.py` | The mock records the id it received |
-| Client disconnect closes the upstream call | `test_cancel.py`, `test_stream_abandon.py` | The mock sees the cancel; the usage row says `client_cancelled`; a non-streaming call is cancelled within 1.5 s and keeps its full reservation, so repeated hang-ups reach a 429 |
-| Bad input is refused early | `test_bad_json_values.py`, `test_body_limit.py`, `test_system.py`, `test_limits.py`, `test_chat.py`, `test_config.py` | Body size cap by Content-Length and for chunked uploads; bad `max_tokens` and `n`; unknown alias; a body that JSON cannot carry (`test_bad_json_values.py`); bad request ids replaced; broken config files refused at startup |
-| Refused requests are counted | `test_refusals.py` (unit and integration) | Each of the five refusal statuses is counted per key and minute and listed by the admin API; other codes are ignored; a failed flush keeps the counts for the next one; a flush cancelled mid-write keeps them |
+| Client disconnect closes the upstream call | `test_cancel.py`, `test_stream_abandon.py` | The mock sees the cancel; the usage row says `client_cancelled` ([below](#usage-rows)) |
+| Bad input is refused early | `test_bad_json_values.py`, `test_body_limit.py`, `test_system.py`, `test_limits.py`, `test_chat.py`, `test_config.py` | Body size, bad fields, unknown alias, broken config ([below](#bad-input)) |
+| Refused requests are counted | `test_refusals.py` (unit and integration) | Each of the five statuses is counted per key and minute and listed by the admin API; other codes are ignored; a failed or cancelled flush keeps the counts |
 | Graceful shutdown | `test_shutdown.py` | Stopping the gateway cancels an open stream, writes its `client_cancelled` row and flushes the usage queue |
-| Upstream limits and timings | `test_upstream.py` | With no `max_tokens` from the client the provider gets the default cap; a client's own limit is passed unchanged; `ttft_ms` is the first content chunk, not the role chunk |
+| Upstream limits and timings | `test_upstream.py` | The default cap is sent when the client gives none, its own limit is passed unchanged; `ttft_ms` is the first content chunk, not the role chunk |
 | Capability routing | `test_router.py`, `test_failover.py` | A provider without a used capability is skipped; if none has it the caller gets 400 naming it |
 | Key cache cannot be planted | `test_admin_keys.py`, `test_keys.py` | Cached records are stored under an HMAC name, and a stale fill after a revoke is still refused |
 | Provider credentials stay rejected | `test_health.py` | After 401, 402 or 403 a good health ping does not bring the provider back; enabling it again does |
 | Breaker states | `test_breaker.py` | Opens, half-opens and closes on a fake clock; outcomes from before a state change are ignored |
-| Hugging Face path | `test_hf_path.py`, `test_proxy.py` | The real `providers.yaml` with `HF_URL` pointed at a local stand-in: the bearer token, the router model ids for `main` and `small`, `response_format` passed through, streaming with usage in the last chunk, 401 and 402 mark hf down, 404 and 429 fail over without touching the breaker, 503s open it |
-| Connected mode | `test_connected_mode.py` | `small`, and `main` while HF has no token, go to a stand-in Sasta when it is healthy and get 503 `no_provider_available` when it is not; the shared secret header is sent |
+| Hugging Face path | `test_hf_path.py`, `test_proxy.py` | The real `providers.yaml` with `HF_URL` pointed at a local stand-in ([below](#providers)) |
+| Connected mode | `test_connected_mode.py` | `small`, and `main` while HF has no token, go to a stand-in Sasta ([below](#providers)) |
 | Dashboard shell and deep links | `test_dashboard.py` | Deep links return the built `index.html`, static assets pass through, and a missing build returns 404 |
-| Public example endpoints and demo runner | `test_public.py` | `/public/*` reads demo-key data only, hides keys/ids/event details and real traffic, caches answers, caps paging at 500 rows, runs/replaces/expires demo traffic, and redirects `/` to `/dashboard/` |
+| Public example endpoints and demo runner | `test_public.py` | `/public/*` shows demo data only and hides the rest ([below](#the-public-example)) |
 | Public stats database errors | `test_public_errors.py` | A database error on `/public/requests` returns 503 `stats_unavailable` |
 | Loopback-only simulated provider | `test_sim.py` | `/sim` answers loopback callers only and returns 404 to external callers or forged `X-Forwarded-For` headers |
 | Public stats TTL cache | `test_ttl_cache.py` | TTL expiry, per-call TTL override, single-flight coalescing on parallel misses, failed loads not cached, and `max_entries` eviction |
 | Prometheus alert rules | `monitoring/rules/tests/infrastructure_test.yml` | `promtool test rules` feeds made-up series to check `HostDiskFilling`, `HostDiskAlmostFull`, `SiteDown`, `ContainerRestarting`, and `BackupStale` |
 | Keys page numbers | `test_admin_read.py` | Tokens used today match the usage rows even after Redis lost the budget counter |
+
+### Admin login
+
+- Ten wrong keys from one address give 429 `admin_login_limited` with `Retry-After`. Fifteen sent at once give exactly ten 401s and five 429s.
+- A limited address gets 429 even with the right key and is let in again once an attempt refills. A long run of right keys never trips the limit.
+- With Redis refused or timing out the count moves to an in-process bucket.
+- `X-Forwarded-For` is ignored unless trusted, and then only its last entry counts.
+- An empty or short `ADMIN_KEY` gives 503 and a startup warning. The key in a query string is refused. `/admin/session` checks the key.
+- Admin answers are `no-store` with no CORS headers, the dashboard cannot be framed, and `/docs` is off by default.
+- Key and provider changes are logged without secrets, and provider disable answers while Postgres is down.
+- `/metrics` takes `bearer` in any case and refuses a bare token.
+- A provider with no health URL shows up after a real answer.
+
+### Limits and Redis
+
+- Key requests per minute and the daily budget give 429 with a `Retry-After` (`rate_limit_exceeded`, `budget_exceeded`). The per-user limit gives `user_rate_limit_exceeded`. The token bucket gives `rate_limit_exceeded` with the token message once reservations use it up.
+- A refused request takes nothing from the other buckets.
+- An estimate above the tpm limit or the daily budget is a 400, and `tools` count towards the estimate.
+- Redis refused: the key's rpm (capped at `FALLBACK_RPM`), the per-user limit and the tpm are kept in memory.
+- A Redis that accepts and never answers gives 503 `limiter_unavailable`, and the next request is refused at once instead of waiting again.
+- Redis paused for 2.5 s with `CLIENT PAUSE` during a burst: no more than the limit passes.
+- The decision between refused and timed out is checked against real sockets: a refused port, an unknown host, a server that never answers, one that closes after the command.
+
+### Usage rows
+
+- Each way a request ends (answer, provider 400, provider 500, client leaves, 429) frees its slot, and ten hang-ups against a queue of 3 still leave room. A request cancelled before the response started is cleaned up by the middleware.
+- The exact match with the mock's count is for finished requests, plain and streaming. A stream the client cuts off has no provider usage, so its tokens are estimated from the relayed text and the test checks they are between 1 and what could have been sent.
+- A non-streaming call whose client leaves is cancelled within 1.5 s and keeps its full reservation, so repeated hang-ups reach a 429.
+
+### Failover
+
+- **Moves on and counts for the breaker:** a 500, a stream that ends before any content, a refused connection (killed provider test), a 200 carrying a `server_error` (body or first event). Five answers of the last kind open the breaker.
+- **Moves on without counting:** a 401, a 429, a provider 400. The caller gets the 400 as `upstream_rejected` only when nothing else answers.
+- **A 200 carrying a request-caused error** goes back as `upstream_rejected`, and six in a row leave the breaker closed for other keys.
+- **A slow provider** gives 504 when nothing else is left, also one that keeps sending single bytes (`test_proxy.py`).
+- **A failure mid-stream** ends with an error event.
+
+### Bad input
+
+- The body size cap holds by `Content-Length` and for chunked uploads.
+- Bad `max_tokens` and `n`, an unknown alias and a body that JSON cannot carry (`test_bad_json_values.py`) are refused.
+- Bad request ids are replaced, and broken config files are refused at startup.
+
+### Providers
+
+- **Hugging Face:** the bearer token, the router model ids for `main` and `small`, `response_format` passed through, streaming with usage in the last chunk. 401 and 402 mark `hf` down, 404 and 429 fail over without touching the breaker, 503s open it.
+- **Sasta:** requests go to the stand-in when it is healthy and get 503 `no_provider_available` when it is not. The shared secret header is sent.
+
+### The public example
+
+`/public/*` reads demo-key data only and hides keys, ids, event details and real traffic. It caches answers and caps paging at 500 rows. The tests also run, replace and expire demo traffic, and check that `/` redirects to `/dashboard/`.
+
+### What it costs and when it runs
 
 The tests use local stand-ins for Hugging Face and Sasta Ollama, so they cost nothing.
 
@@ -69,7 +127,7 @@ CI runs all of it on every push, except the 50-run concurrency check, which I ru
 
 | Case | What must happen |
 |---|---|
-| Requests the deploy key must not be able to make (a `;`, a short sha, an image from another registry, a `sha-` tag of another commit, an unknown command, a sha that is not on `origin/main`) | `vm-deploy` exits 2 or 3 and docker is never called |
+| Requests the deploy key must not be able to make | `vm-deploy` exits 2 or 3 and docker is never called |
 | First deploy, then the next commit | exit 0, the state file has `current` and `previous`, `deploys.log` says `ok` |
 | A commit older than the running one | exit 3, nothing started, state unchanged, `deploys.log` says `refused` |
 | An image whose baked-in `GIT_SHA` is another commit, an image that cannot be pulled, third-party images that cannot be pulled, `.env` readable by others | exit 3, nothing started |
@@ -78,6 +136,8 @@ CI runs all of it on every push, except the 50-run concurrency check, which I ru
 | A commit that changes the `Caddyfile`, and one that does not | Caddy is recreated only in the first case, and again on the way back |
 | `rollback` | the `previous` image runs, and `current` and `previous` swap |
 | Another deploy holds the host lock | it waits and then deploys; with a 1 s limit it exits 3 and starts nothing |
+
+The requests in the first row are a `;`, a short sha, an image from another registry, a `sha-` tag of another commit, an unknown command and a sha that is not on `origin/main`.
 
 To see that the cases can fail, I broke `deploy.sh` in five ways in a copy (never recreate Caddy, accept older commits, skip the `GIT_SHA` check, skip the rollback, ignore the lock), and each time the matching cases failed.
 

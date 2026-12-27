@@ -16,34 +16,70 @@ On the server every command below runs in `/srv/gateway`. `COMPOSE_FILE` in its 
 
 | Symptom | Check | Fix |
 |---|---|---|
-| Site does not load | `curl -I https://gateway-raghav.duckdns.org/health`; `docker compose ps`; `docker compose logs --tail 100 gateway` | If the gateway is restarting, read the log. If Caddy is down, `docker compose logs caddy` |
-| A deploy run is red | The run's log; `ssh ... status`; `/srv/deploy/deploys.log` | Exit 1 means it already rolled back. Fix the cause and push again. Exit 3 means refused with nothing touched: read the message (pull failed, wrong image, older commit). Exit 2: see [When a rollback fails](DEPLOYMENT.md#when-a-rollback-fails) |
-| The new version passed the checks but is wrong | `/v1/status` version, the dashboards | `ssh ... rollback`, or run **deploy** with `action` = `rollback` from the Actions tab. Code only: if the last deploy changed the database, restore the pre-deploy dump as well |
-| `/ready` says redis | `docker compose logs redis` | If Redis is stopped (connection refused), requests still work at up to `FALLBACK_RPM` (10) per key per process and the key's tpm still applies; the daily budget is not checked in this mode. If Redis is up but not answering, requests get 503 `limiter_unavailable` until it answers again. `docker compose restart redis`. Budgets rebuild from Postgres usage rows on the next request |
-| `/ready` says postgres | `docker compose logs postgres` | Requests are still served while the usage queue has room (`USAGE_BUFFER_MAX`); rows are written when Postgres returns. When the queue is full new requests get 503 `usage_backlog_full`. Keys that are not in the Redis key cache cannot be checked while Postgres is down. `docker compose restart postgres` |
+| Site does not load | `curl -I https://gateway-raghav.duckdns.org/health`; `docker compose ps`; `docker compose logs --tail 100 gateway` | If the gateway is restarting, read its log. If Caddy is down, `docker compose logs caddy` |
+| A deploy run is red | The run's log; `ssh ... status`; `/srv/deploy/deploys.log` | Depends on the exit code, see [below](#a-deploy-run-is-red) |
+| The new version passed the checks but is wrong | `/v1/status` version, the dashboards | Roll back, see [below](#a-deploy-run-is-red) |
+| `/ready` says redis | `docker compose logs redis` | `docker compose restart redis`, see [below](#redis-or-postgres-is-not-ready) |
+| `/ready` says postgres | `docker compose logs postgres` | `docker compose restart postgres`, see [below](#redis-or-postgres-is-not-ready) |
 | A provider is down | `/v1/status`, `GET /admin/providers` | Nothing to do: the health check skips it. To take one out by hand: `POST /admin/providers/<name>/disable` |
-| Every provider for an alias is down | `/admin/providers` and the provider itself | Clients get 503 `no_provider_available` with `Retry-After`. On the VM that means the Hugging Face router or the token. Diablo's chat then answers `model_unavailable` |
-| HF answers 401, 402 or 403 | `docker compose logs gateway \| grep "rejected our credentials"` | The token is wrong or the account is out of credit. Requests fail over (there is no other provider on the VM, so clients get an error) and `hf` stays down until I enable it again, because a good health ping does not bring it back. Fix the token or the credit, then `POST /admin/providers/hf/enable` or restart the gateway |
-| HF budget used up | The key's `tokens_used_today` | Clients of that key get 429 `budget_exceeded` until UTC midnight. Raise the key's `daily_tokens` with `PATCH /admin/keys/<id>` only if the spend is expected |
-| 503 `usage_backlog_full` with Postgres up | `gateway_usage_slots_held` in `/metrics` | The gateway is overloaded, or a slot leaked. It should drop to 0 when no requests are running; if it stays above 0, restart the gateway and write down what happened |
+| Every provider for an alias is down | `/admin/providers` and the provider itself | On the VM that means the Hugging Face router or the token, see [below](#hugging-face-does-not-answer) |
+| HF answers 401, 402 or 403 | `docker compose logs gateway \| grep "rejected our credentials"` | Fix the token or the credit, then enable `hf` again, see [below](#hugging-face-does-not-answer) |
+| HF budget used up | The key's `tokens_used_today` | Wait for UTC midnight, or raise the budget, see [below](#hugging-face-does-not-answer) |
+| 503 `usage_backlog_full` with Postgres up | `gateway_usage_slots_held` in `/metrics` | The gateway is overloaded, or a slot leaked. If it stays above 0 with no requests running, restart the gateway and write down what happened |
 | A gateway key leaked | | `PATCH /admin/keys/<id>` with `{"active": false}`. It stops working at once |
 | Admin key leaked | | Change `ADMIN_KEY` in `.env` and `docker compose up -d gateway`. The old one stops working on restart |
 | HF token leaked | | Revoke it on Hugging Face, put the new one in `.env`, `docker compose up -d gateway` |
-| Dashboard says too many attempts | `docker compose logs gateway \| grep "admin action"` shows what was changed and from where | 10 wrong admin keys came from this address. Wait the time it shows, or `docker compose exec redis redis-cli -a <REDIS_PASSWORD> del rl:admin:<address>`. If nobody here typed a wrong key, someone at this address is guessing |
-| Certificate not issued | `docker compose logs caddy` | See "TLS" |
-| Prometheus shows the gateway target down | Prometheus page, Status, Targets; `monitoring/metrics_token` | The file must match `METRICS_TOKEN` and be readable by user 65534. Run a deploy (it rewrites it), or fix the owner and restart Prometheus |
-| Prometheus shows the Diablo target down | `/srv/gateway/monitoring/diablo_token` | The token file is written by Diablo's deploy and must match its `METRICS_TOKEN`. Run a Diablo deploy, or fix the file's owner and restart Prometheus |
+| Dashboard says too many attempts | `docker compose logs gateway \| grep "admin action"` | Wait the time it shows, or clear the count, see [below](#too-many-admin-logins) |
+| Certificate not issued | `docker compose logs caddy` | See [TLS](#tls) |
+| Prometheus shows the gateway target down | Prometheus page, Status, Targets; `monitoring/metrics_token` | Run a deploy, see [below](#a-prometheus-target-is-down) |
+| Prometheus shows the Diablo target down | `/srv/gateway/monitoring/diablo_token` | Run a Diablo deploy, see [below](#a-prometheus-target-is-down) |
 | `docker compose up` started the wrong stack | `docker compose ps` shows the mock containers, or no Caddy | `COMPOSE_FILE` must be in `/srv/gateway/.env`. Stop the wrong stack |
-| Disk full | `df -h`, `docker system df` | See "Disk and pruning" |
+| Disk full | `df -h`, `docker system df` | See [Disk and pruning](#disk-and-pruning) |
+
+### A deploy run is red
+
+- **Exit 1:** it already rolled back. Fix the cause and push again.
+- **Exit 2:** the rollback failed too, see [When a rollback fails](DEPLOYMENT.md#when-a-rollback-fails).
+- **Exit 3:** refused with nothing touched. Read the message (pull failed, wrong image, older commit).
+
+If the new version passed the checks but is wrong, `ssh ... rollback`, or run **deploy** with `action` = `rollback` from the Actions tab. That changes the code only: if the last deploy changed the database, restore the pre-deploy dump as well.
+
+### Redis or Postgres is not ready
+
+- **Redis is stopped** (connection refused). Requests still work at up to `FALLBACK_RPM` (10) per key per process and the key's tpm still applies. The daily budget is not checked in this mode.
+- **Redis is up but not answering.** Requests get 503 `limiter_unavailable` until it answers again.
+- **After a Redis restart** the budgets rebuild from the Postgres usage rows on the next request.
+- **Postgres is down.** Requests are still served while the usage queue has room (`USAGE_BUFFER_MAX`), and the rows are written when Postgres returns. When the queue is full new requests get 503 `usage_backlog_full`. Keys that are not in the Redis key cache cannot be checked.
+
+### Hugging Face does not answer
+
+- **No usable provider.** Clients get 503 `no_provider_available` with `Retry-After`, and Diablo's chat answers `model_unavailable`.
+- **401, 402 or 403.** The token is wrong or the account is out of credit. Requests fail over, but there is no other provider on the VM, so clients get an error. `hf` stays down until I enable it again, because a good health ping does not bring it back. Fix the token or the credit, then `POST /admin/providers/hf/enable` or restart the gateway.
+- **Budget used up.** Clients of that key get 429 `budget_exceeded` until UTC midnight. Raise the key's `daily_tokens` with `PATCH /admin/keys/<id>` only if the spend is expected.
+
+### Too many admin logins
+
+10 wrong admin keys came from this address. If nobody here typed a wrong key, someone at this address is guessing. The `admin action` lines in the log show what was changed and from where. To clear the count at once:
+
+```bash
+docker compose exec redis redis-cli -a <REDIS_PASSWORD> del rl:admin:<address>
+```
+
+### A Prometheus target is down
+
+The token file must match the app's `METRICS_TOKEN` and be readable by user 65534. A deploy of the gateway rewrites `metrics_token`, and a deploy of Diablo writes `diablo_token`. Or fix the owner of the file and restart Prometheus.
 
 ## Backups and restore
 
-- **What.** `scripts/backup.sh` dumps the gateway's Postgres with `pg_dump -Fc`, checks the file with `pg_restore --list`, and writes it with mode 600 to `/srv/backups/gateway/gateway-<UTC time>.dump`. After a good dump it also writes `/srv/backups/metrics/backup_gateway.prom` (mode 644, atomic rename) so `node_exporter`'s textfile collector exposes the last dump timestamp and size. Postgres holds the keys, usage rows, refusal counters and provider events. Redis is not backed up: it holds only what can be rebuilt (rate-limit buckets, the key cache, revocation markers, admin login counters). Budgets rebuild from the usage rows on the next request, and a revoked key stays revoked after a Redis loss because `active` is false in Postgres.
+- **What.** `scripts/backup.sh` dumps the gateway's Postgres with `pg_dump -Fc`, checks the file with `pg_restore --list`, and writes it with mode 600 to `/srv/backups/gateway/gateway-<UTC time>.dump`. After a good dump it also writes `/srv/backups/metrics/backup_gateway.prom` (mode 644, atomic rename) so `node_exporter`'s textfile collector exposes the last dump timestamp and size.
+- **What is in it.** Postgres holds the keys, usage rows, refusal counters and provider events. Redis is not backed up: it holds only what can be rebuilt (rate-limit buckets, the key cache, revocation markers, admin login counters). Budgets rebuild from the usage rows on the next request, and a revoked key stays revoked after a Redis loss because `active` is false in Postgres.
 - **When.** Cron on the server at 03:15 for the gateway and 03:30 for Diablo (`ops/crontab.example`). `deploy.sh` also takes a dump tagged `pre-deploy` before a deploy that changes `app/db/migrations`.
 - **How long.** Daily dumps are kept 14 days, `pre-deploy` dumps 30. Every run adds a line to `/srv/backups/backups.log`, and the `BackupStale` alert watches the age of the last good dump.
 - **A second copy on my Mac.** `scripts/pull-backups.sh` asks the server for the sha256 of every dump, copies the missing ones and compares every checksum. It never deletes or replaces a local copy, so a damaged file on the server cannot spread. The dumps hold usage rows and key hashes, so the folder is private (mode 700):
 
-      BACKUP_SSH=<my login>@<host> BACKUP_KEY=~/.ssh/<key> BACKUP_KNOWN_HOSTS=~/.ssh/<file> scripts/pull-backups.sh
+  ```bash
+  BACKUP_SSH=<my login>@<host> BACKUP_KEY=~/.ssh/<key> BACKUP_KNOWN_HOSTS=~/.ssh/<file> scripts/pull-backups.sh
+  ```
 
 - **Restore test.** `scripts/restore-test.sh` restores the newest dump into a throwaway Postgres container without network, compares the row counts of four tables with the live database, removes the container, and exits non-zero if something does not fit. The crontab file has a reminder to run it once a month. I ran it on fresh dumps before the reboot in December 2026.
 - **Restore for real.** `docker compose stop gateway`, then `docker compose exec -T postgres pg_restore -U gateway -d gateway --clean --if-exists < /srv/backups/gateway/<file>.dump`, then start it. Try it first on a throwaway database.
@@ -54,7 +90,7 @@ Every log line is one JSON object on stdout (`docker compose logs gateway`). Fie
 
 - **Request id.** The `request_id` field. It is the client's `X-Request-Id` when that is valid, otherwise `req_` plus 12 hex characters. The response carries it back in `X-Request-Id`. Diablo sends its own id to the gateway, so one request can be followed through both services:
 
-  ```
+  ```bash
   cd /srv/diablo && docker compose logs diablo | grep <request id>
   cd /srv/gateway && docker compose logs gateway | grep <request id>
   ```
@@ -98,7 +134,7 @@ Trivy scans the repo and the exact image on every push, and fails on a high or c
 
 To run the same scans locally (the repo scan in a fresh clone, because it also reads an `.env` or `.venv` in the folder):
 
-```
+```bash
 docker compose build gateway
 trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 gateway-local
 docker run --rm -v "$PWD":/repo aquasec/trivy:latest fs --scanners vuln,secret,misconfig \
@@ -125,7 +161,7 @@ Ports, all on 127.0.0.1: gateway 8100, Postgres 5433, Redis 6380, mocks 9100 and
 
 To run the app itself outside Docker:
 
-```
+```bash
 docker compose up -d postgres redis mock mock-b
 python3.13 -m venv .venv && source .venv/bin/activate && pip install -r requirements-dev.txt
 uvicorn app.main:create_app --factory --port 8100
@@ -161,7 +197,7 @@ A request with `response_format` or `tools` skips Sasta, which does not support 
 
 Both token files must exist first. With `METRICS_TOKEN` empty they can stay empty; otherwise write the token without a newline at the end.
 
-```
+```bash
 touch monitoring/metrics_token monitoring/diablo_token
 grep '^METRICS_TOKEN=' .env | cut -d= -f2- | tr -d '\n' > monitoring/metrics_token
 docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
