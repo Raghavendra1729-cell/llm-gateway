@@ -28,7 +28,7 @@ npm run lint && npm run typecheck && npx vitest run && npm run build
 |---|---|---|
 | Every event of a stream is passed on | `test_chat.py`, `test_tokens_sse.py` | Streams from the mock end with `[DONE]`; the official `openai` Python client works against the gateway, both plain and streaming |
 | Keys stored hashed, revoke works at once | `test_admin_keys.py`, `test_keys.py` | The full key is shown once and never listed again, lookups go by its sha256, a revoked key is refused on the next request, also when a lookup was in flight |
-| Admin login | `test_admin_auth.py`, `test_admin_attempts.py`, `test_health.py` | Wrong keys are limited per address, right ones never are ([below](#admin-login)) |
+| Admin login | `test_admin_auth.py`, `test_admin_attempts.py`, `test_health.py` | Wrong keys are limited per address, right ones never are ([below](#admin-login-and-metrics)) |
 | The rate limit is exact under concurrency | `test_concurrency.py` | 200 parallel requests against a key limit of 20 and a per-user limit of 5. Exactly the limit passes, plus at most what refilled during the burst |
 | 429s name the limit | `test_limits.py` | Each limit has its own code or message, and a refused request takes nothing ([below](#limits-and-redis)) |
 | Redis down or slow | `test_limits.py`, `test_redis_guard.py`, `test_tokens_sse.py` | Refused means the in-process buckets, slow means 503 ([below](#limits-and-redis)) |
@@ -59,11 +59,11 @@ npm run lint && npm run typecheck && npx vitest run && npm run build
 | Public stats database errors | `test_public_errors.py` | A database error on `/public/page` returns 503 `stats_unavailable` |
 | Loopback-only simulated provider | `test_sim.py` | `/sim` answers loopback callers only and returns 404 to external callers or forged `X-Forwarded-For` headers |
 | Public stats TTL cache | `test_ttl_cache.py` | TTL expiry, per-call TTL override, single-flight coalescing on parallel misses, failed loads not cached, and `max_entries` eviction |
-| Prometheus alert rules | `monitoring/rules/tests/infrastructure_test.yml` | `promtool test rules` feeds made-up series to check `HostDiskFilling`, `HostDiskAlmostFull`, `SiteDown`, `ContainerRestarting`, and `BackupStale` |
+| Prometheus alert rules | `monitoring/rules/tests/infrastructure_test.yml` | `promtool test rules` feeds made-up series to check `HostDiskFilling`, `HostDiskAlmostFull`, `SiteDown`, `ContainerRestarting`, `BackupStale`, `TargetDown` and `LogLinesDropped` |
 | The measured numbers are the ones in the files | `test_measured.py` | The numbers on the page and in the README are computed again from the result files, and every result file is named in [load-test.md](load-test.md) |
 | Keys page numbers | `test_admin_read.py` | Tokens used today match the usage rows even after Redis lost the budget counter |
 
-### Admin login
+### Admin login and metrics
 
 - Ten wrong keys from one address give 429 `admin_login_limited` with `Retry-After`. Fifteen sent at once give exactly ten 401s and five 429s.
 - A limited address gets 429 even with the right key and is let in again once an attempt refills. A long run of right keys never trips the limit.
@@ -73,7 +73,6 @@ npm run lint && npm run typecheck && npx vitest run && npm run build
 - Admin answers are `no-store` with no CORS headers, the dashboard cannot be framed, and `/docs` is off by default.
 - Key and provider changes are logged without secrets, and provider disable answers while Postgres is down.
 - `/metrics` takes `bearer` in any case and refuses a bare token.
-- A provider with no health URL shows up after a real answer.
 
 ### Limits and Redis
 
@@ -109,6 +108,7 @@ npm run lint && npm run typecheck && npx vitest run && npm run build
 
 - **Hugging Face:** the bearer token, the router model ids for `main` and `small`, `response_format` passed through, streaming with usage in the last chunk. 401 and 402 mark `hf` down, 404 and 429 fail over without touching the breaker, 503s open it.
 - **Sasta:** requests go to the stand-in when it is healthy and get 503 `no_provider_available` when it is not. The shared secret header is sent.
+- **No health URL:** such a provider counts as up after its first real answer.
 
 ### The public example
 

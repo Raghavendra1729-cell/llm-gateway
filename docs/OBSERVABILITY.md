@@ -32,7 +32,7 @@ The arrows follow the data. Numbers and logs take separate ways and meet in Graf
 
 One dashboard is public ([below](#the-public-overview)). Prometheus, Grafana and Alertmanager listen on `127.0.0.1` only, the exporters, Loki and Alloy publish no port at all, and Caddy answers 404 to `/metrics` on both public sites and on its internal listener.
 
-Every container has a memory limit ([OPERATIONS.md](OPERATIONS.md#memory-limits)). The exporters, Loki and Alloy run with a read-only filesystem and no Linux capabilities; cAdvisor keeps `SYSLOG` to see out-of-memory kills. Prometheus scrapes every 15 seconds.
+Every container has a memory limit ([OPERATIONS.md](OPERATIONS.md#memory-limits)). The exporters, Loki and Alloy run with a read-only filesystem and no Linux capabilities; cAdvisor is the exception: it runs as root with Docker's default capabilities, and with `SYSLOG` to see out-of-memory kills. Prometheus scrapes every 15 seconds.
 
 `monitoring/targets/` holds the laptop scrape targets: the local gateway probe, Diablo and Sasta on `host.docker.internal`. On the server, `docker-compose.monitoring.prod.yml` mounts `monitoring/targets.prod/` in its place.
 

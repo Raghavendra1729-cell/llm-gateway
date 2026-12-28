@@ -1,4 +1,4 @@
-# One probe type: GET the URL, follow no surprises, expect 200. For an https URL the exporter also
+# One probe type: GET the URL, follow no redirects, expect 200. For an https URL the exporter also
 # reports when the certificate expires (probe_ssl_earliest_cert_expiry).
 modules:
   http_2xx:
