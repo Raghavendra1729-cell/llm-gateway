@@ -93,11 +93,7 @@ function LaneRow({ lane, provider, max, loaded, failed, now }: RowProps) {
     </>
   );
   return provider ? (
-    <Link
-      to={`/admin/providers#${encodeURIComponent(provider.name)}`}
-      aria-label={`${lane.name}, ${status.label}${loaded ? `, ${formatNumber(lane.total)} requests in the last hour` : ""}, open provider details`}
-      className={`${rowGrid} hover:bg-bg`}
-    >
+    <Link to={`/admin/providers#${encodeURIComponent(provider.name)}`} className={`${rowGrid} hover:bg-bg`}>
       {content}
     </Link>
   ) : (
