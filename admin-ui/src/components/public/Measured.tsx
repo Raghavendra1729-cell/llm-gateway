@@ -25,10 +25,10 @@ function Figure({ value, meaning, href }: { value: string; meaning: string; href
   );
 }
 
-function Bar({ of, value, max, text, className }: { of?: string; value: number; max: number; text: string; className: string }) {
+function Bar({ name, value, max, text, className }: { name?: string; value: number; max: number; text: string; className: string }) {
   return (
     <div className="flex items-center gap-2">
-      {of && <span className="sr-only">{of}: </span>}
+      {name && <span className="sr-only">{name}: </span>}
       {/* Leaves room for the number at its end. */}
       <span aria-hidden className={`h-4 min-w-1 rounded-r-xs ${className}`} style={{ width: `calc((100% - 5rem) * ${value / max})` }} />
       <span className="text-sm font-medium">{text}</span>
@@ -43,8 +43,8 @@ function LoadBars() {
       {load.map((step) => (
         <li key={step.rate} className="space-y-0.5">
           <p className="text-sm text-ink-2">{step.rate} requests a second</p>
-          <Bar of="straight to the provider" value={step.direct_p50_ms} max={max} text={`${step.direct_p50_ms.toFixed(1)} ms`} className={WITHOUT} />
-          <Bar of="through the gateway" value={step.gateway_p50_ms} max={max} text={`${step.gateway_p50_ms.toFixed(1)} ms`} className={WITH} />
+          <Bar name="straight to the provider" value={step.direct_p50_ms} max={max} text={`${step.direct_p50_ms.toFixed(1)} ms`} className={WITHOUT} />
+          <Bar name="through the gateway" value={step.gateway_p50_ms} max={max} text={`${step.gateway_p50_ms.toFixed(1)} ms`} className={WITH} />
         </li>
       ))}
     </ul>

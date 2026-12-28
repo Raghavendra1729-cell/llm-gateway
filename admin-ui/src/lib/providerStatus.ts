@@ -8,7 +8,7 @@ export type ProviderStatus = { label: string; tone: Tone; dot: Dot; detail: stri
 type BaseStatus = Omit<ProviderStatus, "detail">;
 type Input = Pick<Provider, "state" | "breaker" | "consecutive_failures" | "health_check" | "last_seen">;
 
-export const RECENT_MS = 10 * 60_000;
+const RECENT_MS = 10 * 60_000;
 
 const recent = (p: Input, now: number) => p.last_seen !== null && now - new Date(p.last_seen).getTime() <= RECENT_MS;
 

@@ -10,18 +10,6 @@ export const formatNumber = (value: number) => value.toLocaleString(LOCALE);
 /** "1 request", "2 requests". */
 export const formatCount = (count: number, noun: string) => `${formatNumber(count)} ${noun}${count === 1 ? "" : "s"}`;
 
-export function formatCompact(value: number): string {
-  const units: [number, string][] = [[1e9, "B"], [1e6, "M"], [1e3, "k"]];
-  for (const [size, suffix] of units) {
-    if (Math.abs(value) >= size) {
-      const scaled = value / size;
-      const text = scaled >= 100 ? Math.round(scaled).toString() : scaled.toFixed(1).replace(/\.0$/, "");
-      return `${text}${suffix}`;
-    }
-  }
-  return formatNumber(value);
-}
-
 /** The parts are whole milliseconds rounded down, so a tiny share has no exact value. */
 export const formatShare = (share: number): string =>
   share < 0.005 ? "under 1%" : `${(share * 100).toLocaleString(LOCALE, { maximumFractionDigits: 1 })}%`;
