@@ -17,10 +17,10 @@ route:
       repeat_interval: 1h
 
 inhibit_rules:
-  # A critical alert mutes the warning with the same name on the same target.
-  - source_matchers: [severity="critical"]
-    target_matchers: [severity="warning"]
-    equal: [alertname, instance]
+  # Below 5% free disk both disk alerts fire, and the critical one is enough.
+  - source_matchers: [alertname="HostDiskAlmostFull"]
+    target_matchers: [alertname="HostDiskFilling"]
+    equal: [instance]
   # When a whole component is down, its follow-on alerts say nothing new.
   - source_matchers: [alertname="PostgresDown"]
     target_matchers: [alertname=~"PostgresConnectionsHigh|UsageBacklog"]
