@@ -46,7 +46,7 @@ function responseText({ status, headers, body }: TryResult): string {
 
 function RequestTiming({ result }: { result: TryResult }) {
   const { gateway_ms: gateway, provider_ms: provider } = result;
-  if (gateway == null || provider == null || gateway + provider === 0) return null;
+  if (gateway === null || provider === null || gateway + provider === 0) return null;
   return (
     <div className="space-y-2">
       <p className="text-md">
@@ -58,7 +58,7 @@ function RequestTiming({ result }: { result: TryResult }) {
   );
 }
 
-export function TryPanel({ onSent }: { onSent: () => void }) {
+export function TryPanel() {
   const { wait, left, start, clear } = useWait();
   const { mutate, data, error, isPending, variables } = useMutation({
     mutationFn: tryOne,
@@ -66,7 +66,6 @@ export function TryPanel({ onSent }: { onSent: () => void }) {
     onSuccess: (result) => {
       const seconds = Number(result.headers["retry-after"]);
       if (result.status === 429 && seconds > 0) start(seconds);
-      onSent();
     },
     onError: (failure) => {
       if (failure instanceof ApiError && failure.retryAfter !== null) start(failure.retryAfter);

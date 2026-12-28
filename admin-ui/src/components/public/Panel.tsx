@@ -16,7 +16,3 @@ export function Panel({ title, note, actions, children }: Props) {
     </section>
   );
 }
-
-export function Unavailable({ children = "Waiting for data." }: { children?: ReactNode }) {
-  return <p className="px-4 py-8 text-center text-sm text-ink-3">{children}</p>;
-}

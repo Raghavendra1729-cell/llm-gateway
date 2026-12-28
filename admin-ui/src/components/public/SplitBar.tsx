@@ -12,8 +12,8 @@ export function SplitBar({ share }: { share: number }) {
       <div className="mt-2">
         <Legend
           items={[
-            { label: `Gateway ${formatShare(share)} of the time`, className: "bg-chart" },
-            { label: "Providers, the rest", className: "bg-chart-context" },
+            { label: `Gateway ${formatShare(share)} of the time`, className: "rounded-[2px] bg-chart" },
+            { label: "Providers, the rest", className: "rounded-[2px] bg-chart-context" },
           ]}
         />
       </div>
