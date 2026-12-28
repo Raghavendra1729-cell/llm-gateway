@@ -6,7 +6,7 @@
 # Needs Linux with bash 4, git and flock (the CI runner has them). On a Mac:
 #   docker run --rm -v "$PWD:/repo:ro" mirror.gcr.io/library/buildpack-deps:24.04-scm /repo/tests/deploy/run.sh
 #
-# What is real: git (a small throwaway repo with three commits and an origin), flock, the two
+# What is real: git (a small throwaway repo with four commits and an origin), flock, the two
 # scripts exactly as they are in this tree, the state file and deploys.log they write.
 # What is fake: docker (tests/deploy/fake-bin/docker keeps "what runs" in files) and sleep.
 # So this checks the decisions the scripts make, not that Docker does what it is told.
@@ -107,6 +107,12 @@ state_is() { # current sha, previous sha (or none)
 tree_is() { [ "$(git -C "$APP_DIR" rev-parse HEAD)" = "$1" ]; }
 called() { grep -qF -- "$1" "$FAKE/calls"; }
 not_called() { ! grep -qF -- "$1" "$FAKE/calls"; }
+called_before() { # first call, later call
+  local first later
+  first=$(grep -nF -- "$1" "$FAKE/calls" | head -n1 | cut -d: -f1)
+  later=$(grep -nF -- "$2" "$FAKE/calls" | head -n1 | cut -d: -f1)
+  [ -n "$first" ] && [ -n "$later" ] && [ "$first" -lt "$later" ]
+}
 last_result_is() { [ "$(tail -n1 "$STATE_DIR/deploys.log" | cut -f5)" = "$1" ]; }
 output_has() { grep -qF -- "$1" "$OUT"; }
 
@@ -195,7 +201,7 @@ vm_deploy "deploy $C $IMG_C"
 check "exit 0" exit_is 0
 check "C runs" running_is "$IMG_C"
 check "state file: current C, previous B" state_is "$C" "$B"
-check "caddy is recreated" called "recreate caddy"
+check "caddy is recreated, before the gateway is replaced" called_before "recreate caddy" "up $IMG_C"
 check "it reports the version it checked" output_has "ok  /v1/status version ${C:0:7}"
 
 echo "# the same commit again"

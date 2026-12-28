@@ -127,7 +127,7 @@ CI runs all of it on every push, except the 50-run concurrency check, which I ru
 
 ## Deployment tests
 
-`tests/deploy/run.sh` runs the real `scripts/deploy.sh` and `ops/vm-deploy` without a VM, and CI runs it in the `checks` job. Git is real: the test makes a throwaway repo with three commits and an origin, and a clone of it plays the VM. `flock`, the state file and `deploys.log` are real too. `docker` is fake: `tests/deploy/fake-bin/docker` is a shell script that keeps "which image runs" and "which Caddyfile Caddy has" in files and can be told that an image never becomes healthy. `sleep` is fake so the health loops do not wait.
+`tests/deploy/run.sh` runs the real `scripts/deploy.sh` and `ops/vm-deploy` without a VM, and CI runs it in the `checks` job. Git is real: the test makes a throwaway repo with four commits and an origin, and a clone of it plays the VM. `flock`, the state file and `deploys.log` are real too. `docker` is fake: `tests/deploy/fake-bin/docker` is a shell script that keeps "which image runs" and "which Caddyfile Caddy has" in files and can be told that an image never becomes healthy. `sleep` is fake so the health loops do not wait.
 
 | Case | What must happen |
 |---|---|
@@ -137,15 +137,17 @@ CI runs all of it on every push, except the 50-run concurrency check, which I ru
 | An image whose baked-in `GIT_SHA` is another commit, an image that cannot be pulled, third-party images that cannot be pulled, `.env` readable by others | exit 3, nothing started |
 | A new image that never becomes healthy | exit 1, the previous image runs again, the tree is back on its commit, `deploys.log` says `rolled-back` |
 | The same, and the previous image is unhealthy too | exit 2, `rollback-failed` |
-| A commit that changes the `Caddyfile`, and one that does not | Caddy is recreated only in the first case, and again on the way back |
+| A commit that changes the `Caddyfile`, and one that does not | Caddy is recreated only in the first case, before the gateway, and again on the way back |
 | `rollback` | the `previous` image runs, and `current` and `previous` swap |
 | Another deploy holds the host lock | it waits and then deploys; with a 1 s limit it exits 3 and starts nothing |
 
-The requests in the first row are a `;`, a short sha, an image from another registry, a `sha-` tag of another commit, an unknown command and a sha that is not on `origin/main`.
+The requests in the first row are a `;`, a short sha, an image from another registry, a `sha-` tag of another commit, `status` with an argument, an unknown command, `rollback` without a state file and a sha that is not on `origin/main`.
 
 To see that the cases can fail, I broke `deploy.sh` in five ways in a copy (never recreate Caddy, accept older commits, skip the `GIT_SHA` check, skip the rollback, ignore the lock), and each time the matching cases failed.
 
-`tests/deploy/pull-backups.sh` does the same for the backup copy script, with a fake `ssh` that runs on the same machine. What I ran on the real server, including a release that cannot start, is in [DEPLOYMENT.md](DEPLOYMENT.md#what-i-ran).
+`tests/deploy/caddy.sh` starts the gateway behind the real `Caddyfile` on my laptop. It stops the gateway for 3 seconds and checks that a request sent in that time waits and gets its answer, and that a question ran exactly once. CI does not run it, so I run it after a change to the `Caddyfile`.
+
+`tests/deploy/pull-backups.sh` tests the backup copy script, with a fake `ssh` that runs on the same machine. What I ran on the real server, including a release that cannot start, is in [DEPLOYMENT.md](DEPLOYMENT.md#what-i-ran).
 
 ## Monitoring tests
 

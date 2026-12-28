@@ -65,7 +65,7 @@ flowchart TD
    2. Refuses a commit older than the running one, unless `--allow-older`.
    3. Pulls the image and the third-party images before it touches anything. It refuses when a pull fails or when the image was not built from this commit.
    4. Takes a database dump first when `app/db/migrations` changed, and refuses if that fails.
-   5. Writes the token files for the monitoring, replaces the containers, and recreates Caddy only when the `Caddyfile` changed.
+   5. Writes the token files for the monitoring, replaces Caddy if the `Caddyfile` changed, and then replaces the containers.
    6. Waits up to 120 s for the health check. Then it asks `/health`, `/ready` and `/v1/status` from inside the container, checks that `TRUST_X_FORWARDED_FOR` is on, and compares the version with the commit.
    7. If any of that fails, it puts back what was running before.
    8. If all is well, it writes `/srv/deploy/gateway.state` and a line in `deploys.log`, restarts Prometheus, Grafana, Loki and Alloy so they read their config, shares the public Grafana dashboard, and keeps the newest three images plus the ones a rollback needs. A problem in this last step only prints a warning.
@@ -106,7 +106,7 @@ sequenceDiagram
 
 `deploy.sh` writes the state file only after its own checks pass. So it can go back to `current` by itself, and only a failure seen from outside needs `previous`.
 
-### Exit codes and short gaps
+### Exit codes
 
 | Exit code of `deploy.sh` | Meaning |
 |---|---|
@@ -117,7 +117,24 @@ sequenceDiagram
 
 `vm-deploy` itself exits 2 for a command it does not allow and 3 when a precondition fails.
 
-While a deploy replaces the container, a request can fail for a few seconds. A probe that asked the site once a second during three deploys in December 2026 counted 6 failed checks of 235, 4 of 304 and 2 of 259.
+### What a visitor notices
+
+While a deploy replaces the container, nothing answers on its port. Caddy keeps the requests that come in that time and tries again until the new version answers, for up to 15 seconds. So a visitor waits a moment and does not see an error.
+
+I measured it on 29 December 2026 on my laptop, in a copy of the server: the same images, Caddy files and deploy script, and about 10 requests a second (the page, `/health`, a small POST) for 20 to 50 seconds around each deploy.
+
+| Three deploys each | Failed before | Failed now | Longest wait now |
+|---|---|---|---|
+| Nobody is getting an answer | 92 of 698 | 0 of 646 | 2.6 s |
+| A long answer is running | 244 of 880 | 0 of 1,164 | 14.2 s |
+
+On the live site a probe that asked once a second during three deploys had counted 6 failed checks of 235, 4 of 304 and 2 of 259 before the change.
+
+- **An answer that is running** is finished by the old version, for up to 10 seconds. New requests wait in Caddy until then.
+- **A POST is sent once.** Caddy tries again only while it cannot connect. Once the app has the request, it is not sent again. I sent 60 questions with their own ids while the container was replaced: 60 answers, and one usage row for each id.
+- **A release that cannot start** goes back by itself. I tried one in the same copy of the server: the old version was back after 15 seconds, and 0 of 400 requests failed. The longest waited 8.7 seconds.
+- **When the app is really down,** a visitor waits 15 seconds and then gets a 502.
+- **When the `Caddyfile` changes,** Caddy is replaced too, and both sites are unreachable for a moment: about 0.3 s when nobody is getting an answer. With an answer running it is about 2 s, and that answer is cut off.
 
 ## Credentials
 

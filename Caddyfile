@@ -5,6 +5,17 @@
 	}
 }
 
+# How Caddy talks to the app. While a deploy replaces the container, Caddy keeps a request and tries to connect
+# again for up to 15 seconds. It closes an idle connection after 1 second, before the app does it after 5: a request
+# sent on a connection that is just being closed gets a 502 (docs/DECISIONS.md, "Deployment").
+(app) {
+	lb_try_duration 15s
+	lb_try_interval 250ms
+	transport http {
+		keepalive 1s
+	}
+}
+
 # A visitor cannot log in through the public paths: whatever login they send is removed.
 (grafana) {
 	request_body {
@@ -62,7 +73,9 @@
 	}
 
 	handle {
-		reverse_proxy gateway:8100
+		reverse_proxy gateway:8100 {
+			import app
+		}
 	}
 }
 
@@ -78,6 +91,7 @@ http://:8081 {
 	respond @metrics 404
 
 	reverse_proxy gateway:8100 {
+		import app
 		flush_interval -1
 	}
 }

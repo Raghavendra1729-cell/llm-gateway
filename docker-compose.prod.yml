@@ -88,6 +88,9 @@ services:
       - caddyconfig:/config
     networks: [default, edge]
     depends_on: [gateway]
+    # Caddy closes its ports first and then waits for answers that are still running. Both sites are
+    # unreachable in that time, so it gets 2 seconds and not Docker's usual 10.
+    stop_grace_period: 2s
     mem_limit: 256m
     logging: *logging
 
