@@ -232,6 +232,7 @@ printf 'GRAFANA_ADMIN_PASSWORD=x\nDIABLO_DIR=%s\n' "$WORK/diablo" >>"$APP_DIR/.e
 vm_deploy "deploy $D $IMG_D"
 check "exit 0" exit_is 0
 check "Diablo's compose file is left out" grep -qxF "$MONITORING" "$FAKE/calls"
+check "what reads its config only at the start is restarted" called "restart alertmanager alloy blackbox-exporter grafana loki prometheus"
 mkdir -p "$WORK/diablo/monitoring" && touch "$WORK/diablo/monitoring/alerts.yml"
 vm_deploy "deploy $D $IMG_D"
 check "with Diablo installed it is used" grep -qxF "$MONITORING docker-compose.monitoring.diablo.yml" "$FAKE/calls"

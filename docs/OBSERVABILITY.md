@@ -38,7 +38,7 @@ Every container has a memory limit ([OPERATIONS.md](OPERATIONS.md#memory-limits)
 
 Diablo is optional. `docker-compose.monitoring.diablo.yml` adds its scrape target (`diablo:8200` over the `monitor` network), its public URL (`monitoring/targets.diablo/`), its alert rules and its dashboard. `scripts/deploy.sh` uses that file only when `/srv/diablo/monitoring/alerts.yml` exists, so a VM with only the gateway has no dead targets, no firing alerts and no empty panels for it.
 
-Bearer tokens for scraping the gateway and Diablo live in `monitoring/metrics_token` and `monitoring/diablo_token` (ignored by git, owned by uid 65534 on Linux, mode 600). `scripts/deploy.sh` writes `metrics_token` and `monitoring/alertmanager/webhook_url` from `.env`, creates `/srv/backups/metrics` for the backup textfile, and restarts Prometheus, Grafana, Loki and Alloy so they pick up updated files.
+Bearer tokens for scraping the gateway and Diablo live in `monitoring/metrics_token` and `monitoring/diablo_token` (ignored by git, owned by uid 65534 on Linux, mode 600). `scripts/deploy.sh` writes `metrics_token` and `monitoring/alertmanager/webhook_url` from `.env`, creates `/srv/backups/metrics` for the backup textfile, and restarts Prometheus, Grafana, Loki, Alloy, Alertmanager and the blackbox exporter so they pick up updated files.
 
 ## Gateway metrics
 
