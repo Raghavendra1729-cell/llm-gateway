@@ -1,18 +1,17 @@
 # LLM Gateway
 
-One service in front of every model call my projects make: it checks the caller's key, applies rate limits and a daily token budget, picks a provider, moves to the next one when a provider fails, and records what each request used. I wrote it because my projects share one small Hugging Face credit, and something had to count who spends it.
+[![CI](https://github.com/Raghavendra1729-cell/llm-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/Raghavendra1729-cell/llm-gateway/actions/workflows/ci.yml)
+
+One service in front of every model call my projects make. It checks the caller's key, applies rate limits and a daily token budget, moves to the next provider when one fails, and records what each request used. I wrote it because my projects share one small Hugging Face credit, and something had to count who spends it.
 
 **Live: https://gateway-raghav.duckdns.org**
 
-<img src="docs/images/public-live.png" width="68%" alt="The public page on the live site after an example run: 1 ms added by the gateway, 683 ms waiting for the provider, with failovers, refusals and tokens below"> <img src="docs/images/phone.png" width="24%" alt="The public page on a phone, with the buttons that send one request">
+<p>
+  <img src="docs/images/page.png" width="74%" alt="The top of the public page: what the gateway does, and four measured results, 12,001 of 12,001 requests answered at 400 a second, 2.0 ms added at the median, 1,501 of 1,501 answered while a provider was killed, 21 seconds until a broken release was rolled back">
+  <img src="docs/images/phone.png" width="23%" alt="The public page on a phone, with the button that starts 45 example requests and the result of the last run">
+</p>
 
-What to try there:
-
-- **Send one request** and see each step it took, and exactly what a caller gets back. Other buttons break a provider, ask for a wrong model or use a wrong key.
-- **Run example traffic.** 45 requests go through the real gateway to a simulated provider, so they cost no AI tokens. Failovers, refusals, tokens and latency fill in while it runs.
-- **[Live metrics](https://gateway-raghav.duckdns.org/grafana)**, a read-only Grafana dashboard of the server and the apps on it.
-
-The public page shows only example data. The real traffic, from my chat agent [Diablo](https://github.com/Raghavendra1729-cell/Diablo) (https://diablo-raghav.duckdns.org), is on the admin pages.
+On the page you can send one request and see every step it takes, break a provider on purpose, or start 45 example requests and watch the limits and failovers. Everything there goes through the real gateway to simulated providers, so it costs no AI tokens. The real traffic comes from my chat agent [Diablo](https://github.com/Raghavendra1729-cell/Diablo) ([live](https://diablo-raghav.duckdns.org)) and is only on the admin pages.
 
 ## What I measured
 
@@ -22,38 +21,29 @@ The public page shows only example data. The real traffic, from my chat agent [D
 | A provider is killed during 50 requests per second | 1,501 of 1,501 answered |
 | A provider hangs during 100 requests per second | median 25 ms, down from 2,617 ms after I gave every provider its own connection pool (one run each). Requests already waiting on it wait out its 10 s timeout |
 | CPU per request at 400 per second | about 15% less after moving to uvloop, httptools and hiredis (1.8 to 1.55 ms) |
-| Live site, last 24 hours on 27 December 2026 | half of the requests got less than 1 ms added by the gateway (mostly my own tests and example traffic) |
 | A release that cannot start | the server went back to the old version by itself after 21 s |
+| Live site, 24 hours on 27 December 2026 | the gateway added at most 1 ms to half of the requests, counted in whole milliseconds after the key check (mostly my own tests and example traffic) |
 
-The first four are from my laptop (Apple M2), with the load generator on the same machine and a simulated provider. Every run and its file is in [docs/load-test.md](docs/load-test.md); the release test is in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#what-i-ran).
+The first four are from my laptop (Apple M2) in December 2026, with the load generator on the same machine and simulated providers. Every run and its file is in [docs/load-test.md](docs/load-test.md), the release test in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#what-i-ran). The server has a [public Grafana dashboard](https://gateway-raghav.duckdns.org/grafana).
 
 ## How it works
 
-```mermaid
-flowchart LR
-    C["Caller: Diablo or<br/>any OpenAI client"] -->|"HTTPS and a gw_ key"| CA["Caddy"]
-    CA --> A
-    subgraph G["Gateway: one FastAPI process"]
-        A["1. Check the key"] --> R["2. List the providers<br/>for the model name"]
-        R --> L["3. Rate limits and<br/>daily token budget"]
-        L --> P["4. Call a provider,<br/>stream the answer"]
-        P --> U["5. Queue one usage row"]
-    end
-    A <-->|"cached keys"| RE[("Redis")]
-    L <-->|"one Lua script"| RE
-    A -->|"key not cached"| PG[("Postgres")]
-    U -->|"in batches"| PG
-    P --> H["First provider"]
-    P -.->|"failed before the first byte"| N["Next provider"]
-```
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
+    <img src="docs/images/architecture.svg" alt="How one request goes through the LLM Gateway. The caller, Diablo or any OpenAI client, sends it to one FastAPI process, which does five steps. 1, Key: is the key active? The result is cached in Redis for 60 seconds. 2, Route: which providers have this model and are up. 3, Limits: requests, tokens and the daily budget, counted in Redis. 4, Provider: it calls the first provider, and the next one if that fails. 5, Answer: it streams the answer back to the caller, then saves one usage row in Postgres.">
+  </picture>
+</p>
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) follows a request step by step and says what happens when each part fails. The choices that shaped it, with the reasons in [docs/DECISIONS.md](docs/DECISIONS.md):
+The blue line is one request through my gateway and back, and grey shows what each step uses. The dashed arrow is taken only when a provider fails before the first byte of its answer.
 
 - One Lua script in Redis checks all limits, so a request takes from every bucket or from none.
 - Failover stops at the first byte. After that, a second provider would mix text from two models.
 - A circuit breaker and health checks skip a failing provider, and each provider has its own connections, so one that hangs cannot block the others.
 - A request reserves its place in the usage queue before the provider is called. When the queue is full it gets a 503 instead of running uncounted.
 - Keys are stored as hashes. Prompts and answers are never stored or logged.
+
+The reasons are in [docs/DECISIONS.md](docs/DECISIONS.md), and what happens when each part fails is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Run it
 
@@ -78,9 +68,9 @@ pytest -q
 cd admin-ui && npm ci && npm run lint && npm run typecheck && npx vitest run && npm run build
 ```
 
-The integration tests run the gateway against a real Postgres and Redis and break things on purpose: they kill a provider, pause Redis, lock the database and hang up in the middle of a stream ([docs/TESTING.md](docs/TESTING.md)).
+There are more than 490 automated tests. The integration tests run the gateway against a real Postgres and Redis and break things on purpose: they kill a provider, pause Redis, lock the database and hang up in the middle of a stream ([docs/TESTING.md](docs/TESTING.md)).
 
-Every push to `main` runs CI. When it passes, CI builds one image, scans it and pushes it. The server, a free Oracle Cloud VM, pulls exactly that image over a restricted ssh key, checks its health and version, and goes back to the previous one by itself if a check fails. Prometheus, Grafana and Loki watch it. The whole path is in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Every push to `main` runs them in CI. When they pass, CI builds one image, scans it, pushes it, and tells the server over a restricted ssh key which image to pull. The server is a free Oracle Cloud VM. It checks the health and the version of the new container and goes back to the previous one by itself if a check fails ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
 
 ## Docs
 
