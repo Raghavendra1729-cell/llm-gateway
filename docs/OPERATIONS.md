@@ -103,7 +103,7 @@ Every log line is one JSON object on stdout (`docker compose logs gateway`). Onl
 - **Admin action line.** `"msg": "admin action"` with `action`, `target` and `client` (the address, see `TRUST_X_FORWARDED_FOR`). Find them with `docker compose logs gateway | grep "admin action"`.
 - **Level.** `LOG_LEVEL` (default `INFO`).
 
-The prod file sets the `json-file` driver with `max-size: 10m` and `max-file: 5` on every service (the monitoring files do the same for Prometheus, Grafana, Alertmanager and the exporters), so each container keeps at most about 50 MB of logs. Alloy also sends the lines to Loki, where the **Logs** dashboard keeps them for 3 days, also across deploys ([OBSERVABILITY.md](OBSERVABILITY.md#logs)). If Loki is down, `docker compose logs <service>` still has the lines of the containers that run now.
+The prod file sets the `json-file` driver with `max-size: 10m` and `max-file: 5` on every service (the monitoring files do the same for Prometheus, Grafana, Loki, Alloy, Alertmanager and the exporters), so each container keeps at most about 50 MB of logs. Alloy also sends the lines to Loki, where the **Logs** dashboard keeps them for 3 days, also across deploys ([OBSERVABILITY.md](OBSERVABILITY.md#logs)). If Loki is down, `docker compose logs <service>` still has the lines of the containers that run now.
 
 ## TLS
 

@@ -190,7 +190,7 @@ On the VM `COMPOSE_FILE` is this line, without a break. The last file is only fo
 docker-compose.yml:docker-compose.prod.yml:docker-compose.monitoring.yml:docker-compose.monitoring.prod.yml:docker-compose.monitoring.diablo.yml
 ```
 
-With it a plain `docker compose` in `/srv/gateway` means the production files and can never start the dev stack by mistake. The line is in `.env.example`, commented out.
+With it a plain `docker compose` in `/srv/gateway` means the production files and can never start the dev stack by mistake. The line is in `.env.example`, commented out and without the last file.
 
 ### Dashboard login on a public host
 

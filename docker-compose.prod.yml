@@ -13,7 +13,7 @@
 # gateway:current, which deploy.sh tags after a good deploy). pull_policy is never because deploy.sh
 # does the pulling, so a failed pull stops the deploy before anything running is touched.
 # Postgres, Redis and Caddy are pinned to exact versions so a deploy never moves them by surprise.
-# Every service has a memory limit of about ten times what it used on the VM (2026-12-22: gateway
+# Every service that runs on the VM has a memory limit far above what it used there (2026-12-22: gateway
 # 55 MiB, Postgres 32 MiB, Redis 5 MiB, Caddy 19 MiB), so one runaway container is killed and
 # restarted instead of taking the memory of everything else on the machine.
 x-logging: &logging
@@ -64,7 +64,7 @@ services:
     environment:
       # Caddy is always in front here, so this beats whatever .env says.
       TRUST_X_FORWARDED_FOR: "true"
-      # Only the hosted router on the VM; providers.yaml also lists Sasta and the mocks.
+      # The hosted router and the simulated providers; providers.yaml also lists Sasta and the mocks.
       PROVIDERS_FILE: ${PROVIDERS_FILE:-providers.prod.yaml}
     ports: !reset []
     extra_hosts: !reset []
