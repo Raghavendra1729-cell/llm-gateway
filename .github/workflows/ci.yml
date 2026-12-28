@@ -55,11 +55,7 @@ jobs:
       # Dummy values, only so the Compose files can be rendered. Nothing here is a real secret.
       POSTGRES_PASSWORD: ci-dummy
       REDIS_PASSWORD: ci-dummy
-      ADMIN_KEY: ci-dummy
-      HF_TOKEN: ci-dummy
-      KEY_CACHE_SECRET: ci-dummy
       GRAFANA_ADMIN_PASSWORD: ci-dummy
-      METRICS_TOKEN: ci-dummy
       SITE_ADDRESS: example.com
       GATEWAY_IMAGE: gateway:current
     steps:
