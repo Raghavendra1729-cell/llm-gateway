@@ -96,7 +96,9 @@ async def test_request_detail_by_gateway_id(mock, gateway):
     assert found.status_code == 200
     assert found.json()["request_id"] == gateway_id
     assert found.json()["provider"] == "mock"
-    assert (await admin_get(gateway, "/admin/requests/gw_missing")).status_code == 404
+    missing = await admin_get(gateway, "/admin/requests/gw_missing")
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "not_found"
 
 
 async def test_summary_matches_the_rows(mock, gateway):
