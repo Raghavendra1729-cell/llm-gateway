@@ -200,6 +200,13 @@ recreate_caddy_if_changed() {
   fi
 }
 
+# Caddy first, while the old app still answers. The other way round it would close its ports and then wait for
+# requests that only the new app can answer.
+replace_containers() {
+  recreate_caddy_if_changed || return 1
+  compose up -d --no-build --pull never --remove-orphans
+}
+
 # $1 is the name from .env (may be empty), $2 the default.
 ensure_network() {
   local name=${1:-$2}
@@ -367,8 +374,7 @@ start_new() {
     # GATEWAY_TAG, and the image has no version field in /v1/status.
     *) export GATEWAY_TAG=${TARGET_REF##*:} ;;
   esac
-  compose up -d --no-build --pull never --remove-orphans || return 1
-  recreate_caddy_if_changed || return 1
+  replace_containers || return 1
   wait_healthy || return 1
   smoke_test "$want"
 }
@@ -392,8 +398,7 @@ roll_back() {
   export GATEWAY_IMAGE=$CUR_REF
   # Trees from before the registry used gateway-local:${GATEWAY_TAG}.
   export GATEWAY_TAG=${CUR_REF##*:}
-  compose up -d --no-build --pull never --remove-orphans || return 1
-  recreate_caddy_if_changed || return 1
+  replace_containers || return 1
   wait_healthy || return 1
   smoke_test ""
 }

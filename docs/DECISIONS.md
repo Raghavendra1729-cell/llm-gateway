@@ -209,6 +209,13 @@ How a commit reaches the server is in [DEPLOYMENT.md](DEPLOYMENT.md). These are 
   - *Rejected:* A pull agent that polls for new images (one more thing to run and secure, and its result would not show in the workflow run). Kubernetes (far more machinery than one 12 GB machine with two small stacks needs). A personal ssh key in GitHub (it can do anything).
   - *Why:* The workflow run shows the deploy, the check and the rollback in one place, and a leaked key can deploy only an image from my own registry path that is on `origin/main`.
 - **Replace in place, behind a health gate.** The new container has to be healthy and report the new version, or `deploy.sh` puts the old one back. The alternative was two copies side by side: on one machine they would share the same ports and database and use the memory I keep free.
+- **Caddy holds requests while the app is replaced.**
+  - *Choice:* `lb_try_duration 15s` in the `Caddyfile`. When nothing answers on the app's port, Caddy keeps the request and tries again every 250 ms. 15 seconds are enough for the old version to finish its answers (10 s at most) and for the new one to start.
+  - *Rejected:* A second copy of the app and a switch between the two. It closes the same gap of a few seconds, but the deploy script would have to know which copy is live.
+  - *Cost:* When the app is really down, a visitor waits 15 seconds for the error.
+- **Caddy closes an idle connection before the app does.**
+  - *Choice:* `keepalive 1s` in the `Caddyfile`. Caddy keeps connections to the app open and uses them again, and the app closes them after 5 seconds without a request. A POST that Caddy sent in just that moment was lost and the visitor got a 502. Now Caddy gives a connection up after 1 second, so it never uses one that the app is closing.
+  - *Measured:* I aimed 280 POSTs at that moment, on my laptop. Before, 43 failed. With the shorter time on Caddy's side, none.
 - **One host-wide lock.** Both apps' `deploy.sh` take the same `flock` and wait up to 900 s. They share one Caddy and one Docker daemon, and a gateway deploy can recreate Caddy. Waiting is simpler than reasoning about every overlap.
 - **Deploys never go backwards by accident.** A commit older than the running one is refused unless I say `--allow-older`, so a re-run of an old workflow cannot replace a newer version.
 - **The running version is part of the check.** `/v1/status` reports `GIT_SHA`. Otherwise a deploy would look green while the old container still answers.

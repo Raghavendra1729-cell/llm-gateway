@@ -16,7 +16,7 @@ On the server every command below runs in `/srv/gateway`. `COMPOSE_FILE` in its 
 
 | Symptom | Check | Fix |
 |---|---|---|
-| Site does not load | `curl -I https://gateway-raghav.duckdns.org/health`; `docker compose ps`; `docker compose logs --tail 100 gateway` | If the gateway is restarting, read its log. If Caddy is down, `docker compose logs caddy` |
+| Site does not load, or shows a 502 after 15 seconds | `curl -I https://gateway-raghav.duckdns.org/health`; `docker compose ps`; `docker compose logs --tail 100 gateway` | A 502 comes from Caddy: it waited 15 s for the gateway. If the gateway is restarting, read its log. If nothing answers at all, `docker compose logs caddy` |
 | A deploy run is red | The run's log; `ssh ... status`; `/srv/deploy/deploys.log` | Depends on the exit code, see [below](#a-deploy-run-is-red) |
 | The new version passed the checks but is wrong | `/v1/status` version, the dashboards | Roll back, see [below](#a-deploy-run-is-red) |
 | `/ready` says redis | `docker compose logs redis` | `docker compose restart redis`, see [below](#redis-or-postgres-is-not-ready) |
