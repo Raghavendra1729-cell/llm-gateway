@@ -115,7 +115,7 @@ Alerts show on the Alertmanager and Prometheus pages. To send them to a webhook 
 
 ## Logs
 
-Both apps write one JSON object per line, with `level`, `msg` and `request_id`. `docker logs` still works, but it shows one container at a time and forgets a container when a deploy replaces it. So Alloy (`monitoring/alloy/config.alloy`) reads the logs of every container of the two Compose projects and sends them to Loki (`monitoring/loki/loki.yml`).
+Both apps write one JSON object per line, with `level`, `msg` and `request_id`. Only the lines of the web server when it starts or stops are plain text. `docker logs` still works, but it shows one container at a time and forgets a container when a deploy replaces it. So Alloy (`monitoring/alloy/config.alloy`) reads the logs of every container of the two Compose projects and sends them to Loki (`monitoring/loki/loki.yml`).
 
 - **Labels are only `project`, `service` and `level`.** Loki stores every combination of labels as its own stream. A request id or a user as a label would make thousands of small streams, which is the usual way to break Loki. They stay inside the line and are searched there.
 - **Level.** The apps, Caddy, Postgres and the monitoring containers write it in different ways. Alloy turns them into `debug`, `info`, `warning` or `error`. A line without a level counts as `info`.

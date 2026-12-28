@@ -40,10 +40,11 @@ loki.source.docker "containers" {
 loki.process "level" {
 	forward_to = [loki.write.loki.receiver]
 
-	// Finds the level in the formats these containers use: JSON ("level": "INFO"), key=value
-	// (level=info) and Postgres (ERROR:). Later stages turn it into one of four words.
+	// Finds the level in the formats these containers use: JSON ("level": "INFO"), key=value (level=info),
+	// Postgres ([77] ERROR:), gunicorn ([1] [ERROR]) and uvicorn (ERROR: at the start of the line). Later
+	// stages turn it into one of four words.
 	stage.regex {
-		expression = "(?i)(?:\"level\":\\s*\"|\\blevel=|\\[\\d+\\] |^\\S+\\s+)(?P<level>debug|info|warn(?:ing)?|error|fatal|panic|critical)\\b"
+		expression = "(?i)(?:\"level\":\\s*\"|\\blevel=|\\[\\d+\\] \\[?|^(?:\\S+\\s+)?)(?P<level>debug|info|warn(?:ing)?|error|fatal|panic|critical)\\b"
 	}
 
 	stage.template {
