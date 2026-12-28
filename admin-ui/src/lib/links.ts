@@ -1,5 +1,6 @@
 export const REPO_URL = "https://github.com/Raghavendra1729-cell/llm-gateway";
 export const DIABLO_URL = "https://diablo-raghav.duckdns.org";
+export const SASTA_URL = "https://raghavendra1729-cell.github.io/sasta-ollama/";
 export const LIVE_METRICS_URL = "https://gateway-raghav.duckdns.org/grafana";
 
 const doc = (name: string, heading?: string) => `${REPO_URL}/blob/main/docs/${name}.md${heading ? `#${heading}` : ""}`;
@@ -17,4 +18,5 @@ export const readMoreLinks = [
   { label: "Incidents", href: doc("incidents"), about: "bugs I found and how I fixed them" },
   { label: "API", href: API_DOCS_URL, about: "every endpoint, limit and error" },
   { label: "Diablo", href: DIABLO_URL, about: "my chat agent, which runs on this gateway" },
+  { label: "Sasta Ollama", href: SASTA_URL, about: "a recording of my model server, which runs on my Mac" },
 ];
