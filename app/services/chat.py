@@ -142,6 +142,13 @@ def failure_status(exc: GatewayError) -> str:
     return "upstream_error"
 
 
+def count_refusal(state, key: ApiKey, exc: GatewayError) -> None:
+    state.refusals.count(key.id, exc.code)
+    state.metrics.refused.labels(exc.code).inc()
+    if exc.status == 429:
+        state.metrics.rate_limited.labels(exc.code).inc()
+
+
 async def handle(call: Call, body: ChatRequest) -> Reply:
     state, key, client_request_id = call.state, call.key, call.client_request_id
     settings = state.settings
@@ -170,20 +177,13 @@ async def handle(call: Call, body: ChatRequest) -> Reply:
     try:
         call.slot = state.usage.reserve()
     except GatewayError as exc:
-        state.refusals.count(key.id, exc.code)
-        state.metrics.refused.labels(exc.code).inc()
+        count_refusal(state, key, exc)
         raise
     call.admitting = asyncio.create_task(state.limiter.admit(key, body.user, estimate))
     try:
         call.admission = await asyncio.shield(call.admitting)
-    except asyncio.CancelledError:
-        raise
-    except BaseException as exc:
-        if isinstance(exc, GatewayError):
-            state.refusals.count(key.id, exc.code)
-            state.metrics.refused.labels(exc.code).inc()
-            if exc.status == 429:
-                state.metrics.rate_limited.labels(exc.code).inc()
+    except GatewayError as exc:
+        count_refusal(state, key, exc)
         raise
     try:
         if body.stream:
