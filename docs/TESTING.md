@@ -145,7 +145,7 @@ The requests in the first row are a `;`, a short sha, an image from another regi
 
 To see that the cases can fail, I broke `deploy.sh` in five ways in a copy (never recreate Caddy, accept older commits, skip the `GIT_SHA` check, skip the rollback, ignore the lock), and each time the matching cases failed.
 
-`tests/deploy/caddy.sh` starts the gateway behind the real `Caddyfile` on my laptop. It stops the gateway for 3 seconds and checks that a request sent in that time waits and gets its answer, and that a question ran exactly once. CI does not run it, so I run it after a change to the `Caddyfile`.
+`tests/deploy/caddy.sh` starts the gateway behind the real `Caddyfile` on my laptop. It stops the gateway for 3 seconds and checks that a request sent in that time waits and gets its answer, and that a question ran exactly once. It also checks that the page files are compressed and may be kept, and that an event stream is not compressed. CI does not run it, so I run it after a change to the `Caddyfile`.
 
 `tests/deploy/pull-backups.sh` tests the backup copy script, with a fake `ssh` that runs on the same machine. What I ran on the real server, including a release that cannot start, is in [DEPLOYMENT.md](DEPLOYMENT.md#what-i-ran).
 

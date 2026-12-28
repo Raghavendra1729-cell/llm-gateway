@@ -216,6 +216,10 @@ How a commit reaches the server is in [DEPLOYMENT.md](DEPLOYMENT.md). These are 
 - **Caddy closes an idle connection before the app does.**
   - *Choice:* `keepalive 1s` in the `Caddyfile`. Caddy keeps connections to the app open and uses them again, and the app closes them after 5 seconds without a request. A POST that Caddy sent in just that moment was lost and the visitor got a 502. Now Caddy gives a connection up after 1 second, so it never uses one that the app is closing.
   - *Measured:* I aimed 280 POSTs at that moment, on my laptop. Before, 43 failed. With the shorter time on Caddy's side, none.
+- **Caddy compresses the page files, and a browser keeps them for a year.**
+  - *Choice:* Only `/dashboard/assets/*`. These names contain a hash of the content, so a new version has new names and an old copy is never wrong. The page itself stays `no-cache`. On the first visit the script is a third of its size (342 KB become 112 KB on 29 December 2026), and on the next it is not loaded again.
+  - *Not for answers:* They are event streams, and a compressor would hold the words back.
+  - *Missing files:* The app answers a file it does not have with its start page. Caddy makes that a 404, or a browser would keep the start page under the name of a script.
 - **One host-wide lock.** Both apps' `deploy.sh` take the same `flock` and wait up to 900 s. They share one Caddy and one Docker daemon, and a gateway deploy can recreate Caddy. Waiting is simpler than reasoning about every overlap.
 - **Deploys never go backwards by accident.** A commit older than the running one is refused unless I say `--allow-older`, so a re-run of an old workflow cannot replace a newer version.
 - **The running version is part of the check.** `/v1/status` reports `GIT_SHA`. Otherwise a deploy would look green while the old container still answers.
