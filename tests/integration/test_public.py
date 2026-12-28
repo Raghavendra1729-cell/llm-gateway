@@ -179,9 +179,9 @@ async def test_old_rows_go_too_when_no_run_ever_finished(gateway):
 
 async def test_sending_a_request_clears_old_rows_too(seeded):
     """So the rows stay few even when nobody opens the page."""
+    seeded.settings.demo_base_url = seeded.url
     await add_row(seeded.demo["id"], "demo-00000000000000aa-0-visitor", minutes_ago=31)
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-        r = await client.post(f"{seeded.url}/public/try", json={"case": "wrong_key"})
+    r = await try_case(seeded, "wrong_key")
     assert r.status_code == 200, r.text
     assert "demo-00000000000000aa-0-visitor" not in await left_in_usage()
 
