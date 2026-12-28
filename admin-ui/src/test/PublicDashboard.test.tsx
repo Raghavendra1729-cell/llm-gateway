@@ -77,7 +77,7 @@ it("shows the last run with its totals and says when it was", async () => {
   expect(totals.getByText("5,036 read, 102 written")).toBeInTheDocument();
   expect(example().getByText("Last run")).toHaveTextContent("Last run 3 hours ago");
   expect(example().queryByText("Live")).not.toBeInTheDocument();
-  expect(await runButton()).toBeEnabled();
+  expect(await runButton()).not.toHaveAttribute("aria-disabled");
 });
 
 it("asks only the public API and never sends an admin header", async () => {
@@ -98,7 +98,7 @@ it("follows a run that is going, also when another visitor started it", async ()
   expect(await screen.findByText("Live")).toBeInTheDocument();
   expect(example().getByText("3 of 45 done")).toBeInTheDocument();
   expect(example().queryByText(/Last run/)).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Sending example traffic" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Sending example traffic" })).toHaveAttribute("aria-disabled", "true");
 });
 
 it("starts a run and shows it from its first second", async () => {
@@ -117,12 +117,27 @@ it("starts a run and shows it from its first second", async () => {
   expect(fetchMock.mock.calls.find(([url]) => url === "/public/demo")![1]).toMatchObject({ method: "POST" });
 });
 
+it("sends one request for a double click, and the button keeps the keyboard focus while it waits", async () => {
+  let answer: (response: Response) => void = () => {};
+  const fetchMock = vi.fn((url: string) => (url === "/public/try" ? new Promise<Response>((resolve) => (answer = resolve)) : Promise.resolve(json(examplePage()))));
+  vi.stubGlobal("fetch", fetchMock);
+  renderPublic();
+  const button = screen.getByRole("button", { name: "Get an answer" });
+  await userEvent.dblClick(button);
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  expect(button).toBeEnabled();
+  expect(button).toHaveFocus();
+  expect(fetchMock.mock.calls.filter(([url]) => url === "/public/try")).toHaveLength(1);
+  answer(json(tryResult()));
+  await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
+});
+
 it("says how long to wait when a visitor starts a second run too early", async () => {
   serve({ demo: () => demoLimited("one run per minute from your address, try again soon", { "Retry-After": "34" }) });
   renderPublic();
   await userEvent.click(await runButton());
   expect(await screen.findByText(/One run per minute from your address\./)).toHaveTextContent("Try again in 34 s.");
-  expect(await runButton()).toBeDisabled();
+  expect(await runButton()).toHaveAttribute("aria-disabled", "true");
 });
 
 it("says so when the network is gone, and lets the visitor try again", async () => {
@@ -133,7 +148,7 @@ it("says so when the network is gone, and lets the visitor try again", async () 
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   await userEvent.click(await runButton());
   expect(await screen.findByText("The gateway could not be reached. Check your connection and try again.")).toBeInTheDocument();
-  expect(await runButton()).toBeEnabled();
+  expect(await runButton()).not.toHaveAttribute("aria-disabled");
   online.mockRestore();
 });
 
@@ -141,7 +156,7 @@ it("invites the visitor when there is no run yet", async () => {
   serve({ page: () => examplePage({ run: null }) });
   renderPublic();
   expect(await screen.findByText(/There is no run yet\. Press the button/)).toBeInTheDocument();
-  expect(await runButton()).toBeEnabled();
+  expect(await runButton()).not.toHaveAttribute("aria-disabled");
   expect(screen.queryByRole("region", { name: "Totals" })).not.toBeInTheDocument();
 });
 
@@ -159,7 +174,7 @@ it("says once that the numbers cannot be read when the database is down", async 
   expect(await screen.findByText(/The numbers cannot be read right now/)).toBeInTheDocument();
   expect(screen.queryByText("Loading the last run.")).not.toBeInTheDocument();
   expect(screen.getByRole("heading", { level: 1, name: /Every AI call/ })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Get an answer" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Get an answer" })).not.toHaveAttribute("aria-disabled");
 });
 
 it("keeps the last numbers on the page when a later read fails", async () => {
@@ -311,9 +326,9 @@ it("counts down and locks the buttons when the visitor is limited", async () => 
   await userEvent.click(button);
   expect(await screen.findByText(/^Try again in [12] s\.$/, { ignore: ".sr-only" })).toBeInTheDocument();
   expect(screen.queryByText(/try again soon/)).not.toBeInTheDocument();
-  expect(button).toBeDisabled();
+  expect(button).toHaveAttribute("aria-disabled", "true");
   expect(await screen.findByText("You can try again now.", undefined, { timeout: 4000 })).toBeInTheDocument();
-  expect(button).toBeEnabled();
+  expect(button).not.toHaveAttribute("aria-disabled");
 });
 
 it("counts down when the example key itself is limited", async () => {
