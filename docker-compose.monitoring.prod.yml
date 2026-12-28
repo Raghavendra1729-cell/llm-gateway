@@ -36,7 +36,7 @@ services:
     pid: host
     volumes:
       - /:/host:ro,rslave
-      - ${BACKUP_DIR:-/srv/backups}/metrics:/textfile:ro
+      - /srv/backups/metrics:/textfile:ro
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
