@@ -1,54 +1,50 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../App";
-import { PublicDashboard } from "../pages/PublicDashboard";
+import type { PublicPage, TryResult } from "../api/public";
+import { createQueryClient } from "../api/queryClient";
 import { AdminKeyProvider } from "../auth/AdminKeyContext";
-import { json } from "./helpers";
+import { PublicDashboard } from "../pages/PublicDashboard";
+import { exampleRequest, exampleRun, json } from "./helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  localStorage.clear();
 });
 
-const summary = {
-  generated_at: "2026-12-17T10:00:00Z",
-  window_hours: 24,
-  all_time: { requests: 15400, tokens: 2_000_000, first_request_at: "2026-12-10T08:00:00Z" },
-  window: {
-    requests: 1532, ok: 1500, errors: 32, success_rate: 0.979, prompt_tokens: 41002, completion_tokens: 7208,
-    failovers: 4, requests_with_failover: 3, p50_ms: 420, p95_ms: 1800, ttft_p50_ms: 210, ttft_p95_ms: 600,
-    gateway_p50_ms: 4, gateway_p95_ms: 9, by_status: { ok: 1500 }, by_provider: { sasta: 1532 },
-    tokens_by_model: [{ model: "llama-3", prompt_tokens: 41002, completion_tokens: 7208 }],
-  },
-  refused: { rate_limited: 7, budget_exceeded: 1 },
-  refused_total: 8,
-};
-
-const point = (hour: number) => ({
-  t: `2026-12-17T${String(hour).padStart(2, "0")}:00:00Z`, requests: 10 + hour, errors: hour % 3, p50_ms: 400, p95_ms: 1500,
+const examplePage = (fields: Partial<PublicPage> = {}): PublicPage => ({
+  generated_at: "2026-12-29T13:00:26Z",
+  run: exampleRun({
+    refused_at: [2.1, 2.3, 9.9],
+    requests: [
+      exampleRequest({ n: 3, app: "support-bot", created_at: "2026-12-29T10:00:21Z", provider: "sim-b", failovers: 1, total_ms: 1800, gateway_ms: 2 }),
+      exampleRequest({ n: 2, status: "upstream_error", created_at: "2026-12-29T10:00:09Z", completion_tokens: 0 }),
+      exampleRequest({ n: 1, model: "sim-xl", prompt_tokens: 5_000 }),
+      exampleRequest(),
+    ],
+  }),
+  providers: [{ name: "sim-a", breaker: "closed" }, { name: "sim-b", breaker: "closed" }],
+  events: [{ provider: "sim-a", event: "breaker_open", created_at: "2026-12-29T11:00:00Z" }],
+  limits: { rpm: 200, tpm: 200_000, daily_tokens: 500_000, user_rpm: 6 },
+  try_limits: { per_address_rpm: 10, all_visitors_rpm: 60 },
+  ...fields,
 });
 
-const providers = {
-  providers: [
-    { name: "sasta", state: "up", breaker: "closed", last_latency_ms: 2500, last_seen: new Date().toISOString(), since: null, health_check: true, requests_24h: 1532, errors_24h: 32, p50_ms_24h: 420 },
-  ],
-  events: [{ provider: "sasta", event: "recovered", created_at: "2026-12-17T09:00:00Z" }],
-};
+const demoLimited = (message: string, headers = {}) =>
+  new Response(JSON.stringify({ error: { code: "demo_limited", message } }), { status: 429, headers });
 
-const request = {
-  id: 7, created_at: "2026-12-17T09:59:00Z", key: "demo", app: "support-bot", alias: "chat", provider: "sasta", model: "llama-3",
-  status: "ok", prompt_tokens: 12, completion_tokens: 34, tokens_estimated: false, failovers: 0, ttft_ms: 120, total_ms: 900, gateway_ms: 3,
-};
+type Answers = { page?: () => PublicPage | Response; demo?: () => Response; try?: () => Response };
 
-function serve() {
-  const fetchMock = vi.fn().mockImplementation(async (url: string) => {
-    if (url.startsWith("/public/summary")) return json(summary);
-    if (url.startsWith("/public/timeseries")) return json({ bucket_s: 5, points: [point(1), point(2), point(3)] });
-    if (url.startsWith("/public/providers")) return json(providers);
-    if (url.startsWith("/public/requests")) return json({ data: [request], next_cursor: null });
+function serve(answers: Answers = {}) {
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => {
+    if (url === "/public/page") {
+      const answer = answers.page?.() ?? examplePage();
+      return answer instanceof Response ? answer : json(answer);
+    }
+    if (url === "/public/demo" && answers.demo) return answers.demo();
+    if (url === "/public/try" && answers.try) return answers.try();
     return json({}, 404);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -56,10 +52,9 @@ function serve() {
 }
 
 function renderPublic() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <AdminKeyProvider>
-      <QueryClientProvider client={client}>
+      <QueryClientProvider client={createQueryClient(() => {})}>
         <MemoryRouter>
           <PublicDashboard />
         </MemoryRouter>
@@ -68,21 +63,110 @@ function renderPublic() {
   );
 }
 
-it("shows the figures from the public endpoints without sending any admin header", async () => {
-  const fetchMock = serve();
+const example = () => within(screen.getByRole("region", { name: "Example traffic" }));
+const runButton = () => screen.findByRole("button", { name: "Run example traffic" });
+
+it("shows the last run with its totals and says when it was", async () => {
+  serve();
   renderPublic();
   const totals = within(await screen.findByRole("region", { name: "Totals" }));
-  expect(totals.getByText("1,532")).toBeInTheDocument();
-  expect(totals.getByText("1,500 answered, 32 failed")).toBeInTheDocument();
-  expect(screen.getByText(/95% of the 1,532 example requests spent at most 9 ms in the gateway and at most 1.8 s in total/)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Code on GitHub" })).toHaveAttribute("href", expect.stringContaining("llm-gateway"));
-  await screen.findByText("support-bot");
-  expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(4);
+  expect(totals.getByText("7")).toBeInTheDocument();
+  expect(totals.getByText("3 answered, 3 refused, 1 failed")).toBeInTheDocument();
+  expect(totals.getByText("5,036 read, 102 written")).toBeInTheDocument();
+  expect(example().getByText("Last run")).toHaveTextContent("Last run 3 hours ago");
+  expect(example().queryByText("Live")).not.toBeInTheDocument();
+  expect(await runButton()).toBeEnabled();
+});
+
+it("asks only the public API and never sends an admin header", async () => {
+  const fetchMock = serve();
+  renderPublic();
+  await screen.findByRole("region", { name: "Totals" });
+  expect(fetchMock).toHaveBeenCalled();
   for (const [url, init] of fetchMock.mock.calls) {
     expect(url).toMatch(/^\/public\//);
-    expect(url).not.toContain("traffic");
-    expect(JSON.stringify((init as RequestInit | undefined)?.headers ?? {}).toLowerCase()).not.toContain("admin");
+    expect(JSON.stringify(init?.headers ?? {}).toLowerCase()).not.toContain("admin");
   }
+});
+
+it("follows a run that is going, also when another visitor started it", async () => {
+  const going = exampleRun({ live: true, finished_at: null, refused_at: [2.1], requests: [exampleRequest({ n: 1 }), exampleRequest()] });
+  serve({ page: () => examplePage({ run: going }) });
+  renderPublic();
+  expect(await screen.findByText("Live")).toBeInTheDocument();
+  expect(example().getByText("3 of 45 done")).toBeInTheDocument();
+  expect(example().queryByText(/Last run/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Sending example traffic" })).toBeDisabled();
+});
+
+it("starts a run and shows it from its first second", async () => {
+  let run = exampleRun();
+  const fetchMock = serve({
+    page: () => examplePage({ run }),
+    demo: () => {
+      run = exampleRun({ live: true, finished_at: null, requests: [] });
+      return json(run);
+    },
+  });
+  renderPublic();
+  await userEvent.click(await runButton());
+  expect(await screen.findByText("0 of 45 done")).toBeInTheDocument();
+  expect(screen.getByText("The first requests are on their way.")).toBeInTheDocument();
+  expect(fetchMock.mock.calls.find(([url]) => url === "/public/demo")![1]).toMatchObject({ method: "POST" });
+});
+
+it("says how long to wait when a visitor starts a second run too early", async () => {
+  serve({ demo: () => demoLimited("one run per minute from your address, try again soon", { "Retry-After": "34" }) });
+  renderPublic();
+  await userEvent.click(await runButton());
+  expect(await screen.findByText(/One run per minute from your address\./)).toHaveTextContent("Try again in 34 s.");
+  expect(await runButton()).toBeDisabled();
+});
+
+it("says so when the network is gone, and lets the visitor try again", async () => {
+  serve();
+  renderPublic();
+  await screen.findByRole("region", { name: "Totals" });
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await userEvent.click(await runButton());
+  expect(await screen.findByText("The gateway could not be reached. Check your connection and try again.")).toBeInTheDocument();
+  expect(await runButton()).toBeEnabled();
+  online.mockRestore();
+});
+
+it("invites the visitor when there is no run yet", async () => {
+  serve({ page: () => examplePage({ run: null }) });
+  renderPublic();
+  expect(await screen.findByText(/There is no run yet\. Press the button/)).toBeInTheDocument();
+  expect(await runButton()).toBeEnabled();
+  expect(screen.queryByRole("region", { name: "Totals" })).not.toBeInTheDocument();
+});
+
+it("has no button on a gateway without an example key", async () => {
+  serve({ page: () => examplePage({ run: null, limits: null }) });
+  renderPublic();
+  expect(await screen.findByText("The example traffic is switched off on this gateway.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Run example traffic" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/limits of the example key/)).not.toBeInTheDocument();
+});
+
+it("says once that the numbers cannot be read when the database is down", async () => {
+  serve({ page: () => json({ error: { message: "db down", type: "server", code: "stats_unavailable" } }, 503) });
+  renderPublic();
+  expect(await screen.findByText(/The numbers cannot be read right now/)).toBeInTheDocument();
+  expect(screen.queryByText("Loading the last run.")).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1, name: /Every AI call/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Get an answer" })).toBeEnabled();
+});
+
+it("keeps the last numbers on the page when a later read fails", async () => {
+  const answers = [examplePage(), json({}, 503)];
+  serve({ page: () => answers.shift() ?? json({}, 503), demo: () => json(exampleRun()) });
+  renderPublic();
+  await userEvent.click(await runButton());
+  expect(await screen.findByText(/The numbers cannot be read right now/)).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Totals" })).toBeInTheDocument();
 });
 
 it("links the login button to the admin area, and the admin area asks for the key", async () => {
@@ -95,142 +179,132 @@ it("links the login button to the admin area, and the admin area asks for the ke
   const button = screen.getByRole("link", { name: "Admin login" });
   expect(button).toHaveAttribute("href", "/admin");
   await userEvent.click(button);
-  expect(await screen.findByLabelText("Admin key")).toBeInTheDocument();
+  // The admin pages are loaded only now.
+  expect(await screen.findByLabelText("Admin key", undefined, { timeout: 5000 })).toBeInTheDocument();
 });
 
-it("shows the request in the table and nothing that looks like a secret", async () => {
+it("puts the time the gateway added first, next to the provider's time", async () => {
   serve();
   renderPublic();
-  const table = within(await screen.findByRole("region", { name: "Recent requests" })).getByRole("table");
-  expect(within(table).getByText("support-bot")).toBeInTheDocument();
-  expect(within(table).getByText("12 → 34")).toBeInTheDocument();
-  expect(within(table).queryByText(/gw_/)).not.toBeInTheDocument();
-  expect(table.textContent).not.toMatch(/gw_|sk-|bearer/i);
-  expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+  const speed = within(await screen.findByRole("region", { name: "What the gateway adds to a request" }));
+  expect(speed.getByText("added by the gateway").parentElement).toHaveTextContent("3 ms");
+  expect(speed.getByText("waiting for the provider").parentElement).toHaveTextContent("897 ms");
+  expect(speed.getByText("Median of the 4 requests that reached a simulated provider.")).toBeInTheDocument();
+  expect(speed.getByText(/The clock starts after the key check and counts whole milliseconds/)).toBeInTheDocument();
 });
 
-it("stays calm when the database is down", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ error: { message: "db down", type: "server", code: "db_unavailable" } }, 503)));
+it("names the 95% value only when there are enough requests", async () => {
+  const requests = Array.from({ length: 20 }, (_, n) => exampleRequest({ n, total_ms: 100 * (n + 1) }));
+  serve({ page: () => examplePage({ run: exampleRun({ requests }) }) });
   renderPublic();
-  expect(await screen.findByText(/The numbers cannot be read right now/)).toBeInTheDocument();
-  expect(screen.getByRole("heading", { level: 1, name: /Every AI call/ })).toBeInTheDocument();
+  expect(await screen.findByText("95% of the 20 requests spent at most 3 ms in the gateway and at most 1.9 s in total.")).toBeVisible();
 });
 
-it("runs example traffic, shows its progress, stores the run id, and shows the limiter message when refused", async () => {
-  localStorage.setItem("gw-demo-run", "old-run");
-  const fetchMock = serve();
-  const base = fetchMock.getMockImplementation()!;
-  const bodies: unknown[] = [];
-  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
-    if (url === "/public/demo") {
-      expect(init?.method).toBe("POST");
-      bodies.push(JSON.parse(String(init?.body)));
-      return bodies.length === 1
-        ? json({ run_id: "new-run", total: 45, expires_in_s: 1800 })
-        : json({ error: { code: "demo_limited", message: "Demo limit reached, try again in an hour." } }, 429);
-    }
-    if (url === "/public/demo/new-run") {
-      return json({ run_id: "new-run", total: 45, sent: 45, ok: 40, failed: 0, refused: 3, failovers: 2, finished: true });
-    }
-    return base(url);
-  });
+it("shows what each provider did in the run, and warns when a breaker is open", async () => {
+  serve({ page: () => examplePage({ providers: [{ name: "sim-a", breaker: "open" }, { name: "sim-b", breaker: "closed" }] }) });
   renderPublic();
-  await screen.findByText("support-bot");
-  await userEvent.click(screen.getByRole("button", { name: "Run example traffic" }));
-  expect(await screen.findByText("45 of 45 sent: 40 answered, 2 failed over, 3 refused")).toBeInTheDocument();
-  expect(bodies[0]).toEqual({ previous_run_id: "old-run" });
-  expect(localStorage.getItem("gw-demo-run")).toBe("new-run");
-  await userEvent.click(screen.getByRole("button", { name: "Run example traffic" }));
-  expect(await screen.findByText("Demo limit reached, try again in an hour.")).toBeInTheDocument();
-  expect(bodies[1]).toEqual({ previous_run_id: "new-run" });
+  const panel = await screen.findByRole("region", { name: "Simulated providers" });
+  const [a, b] = within(panel).getAllByRole("listitem");
+  expect(a).toHaveTextContent("sim-aBreaker open2 answered, 2 failed, median 900 ms");
+  expect(b).toHaveTextContent("sim-bbreaker closed1 answered, 0 failed, median 1.8 s");
+  expect(panel).toHaveTextContent("sim-a: breaker opened2 hours ago");
 });
 
-it("says that everything on the page is example traffic", async () => {
+it("lists the models by tokens, the largest first", async () => {
   serve();
   renderPublic();
-  expect(screen.getByText("example traffic")).toBeInTheDocument();
-  expect(screen.getByText(/only visible to me/)).toBeInTheDocument();
-  await screen.findByText("support-bot");
+  const models = within(await screen.findByRole("region", { name: "Tokens by model" }));
+  expect(models.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["sim-xl5,034", "sim-small104"]);
 });
 
-it("waits for a click when there is no example traffic", async () => {
-  const fetchMock = serve();
-  const base = fetchMock.getMockImplementation()!;
-  fetchMock.mockImplementation(async (url: string) =>
-    url.startsWith("/public/summary") ? json({ ...summary, window: { ...summary.window, requests: 0 } }) : base(url),
-  );
-  renderPublic();
-  expect(await screen.findByText(/No traffic in the last 30 minutes/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Run example traffic" })).toBeEnabled();
-  expect(screen.getByRole("region", { name: "Send one request" })).toBeInTheDocument();
-  expect(screen.queryByRole("region", { name: "Totals" })).not.toBeInTheDocument();
-  expect(fetchMock.mock.calls.some(([url]) => url === "/public/demo")).toBe(false);
-});
-
-it("lists the busiest model and names only the refusals that happened", async () => {
+it("draws a mark for every request, and gives a failed one its own sign", async () => {
   serve();
   renderPublic();
-  await screen.findByRole("region", { name: "Totals" });
-  expect(within(screen.getByRole("region", { name: "Tokens by model" })).getByText("llama-3")).toBeInTheDocument();
-  expect(screen.getByText("Refused in the example traffic: rate limited 7, over daily budget 1.")).toBeInTheDocument();
+  expect(await screen.findByRole("img", { name: "Requests in every 2 seconds of the run: 3 answered, 3 refused, 1 failed in all" })).toBeInTheDocument();
+  const times = screen.getByRole("img", { name: /The time of every request/ });
+  expect(within(times).getAllByText("×")).toHaveLength(1);
+  await userEvent.click(screen.getByText("Show both charts as a table"));
+  const rows = within(screen.getAllByRole("table")[0]!).getAllByRole("row").map((row) => row.textContent);
+  expect(rows).toEqual([
+    "SecondsAnsweredRefusedFailedMedian time", "2 to 4 s020–", "4 to 6 s200900 ms", "8 to 10 s011900 ms", "20 to 22 s1001.8 s",
+  ]);
 });
 
-function serveTry(answer: () => Response | Promise<Response>) {
-  const fetchMock = serve();
-  const base = fetchMock.getMockImplementation()!;
-  fetchMock.mockImplementation(async (url: string) => (url === "/public/try" ? answer() : base(url)));
-  return fetchMock;
-}
+it("shows ten requests first, then all of them, and nothing that looks like a secret", async () => {
+  const requests = Array.from({ length: 41 }, (_, n) => exampleRequest({ n: 40 - n }));
+  serve({ page: () => examplePage({ run: exampleRun({ requests }) }) });
+  renderPublic();
+  const panel = within(await screen.findByRole("region", { name: "Requests of this run" }));
+  const rows = () => within(panel.getByRole("table")).getAllByRole("row").length - 1;
+  expect(rows()).toBe(10);
+  expect(panel.getAllByRole("row")[1]).toHaveTextContent("5.0 ssearchdemo-fastsim-aOk12 → 34–3 ms897 ms900 ms");
+  expect(panel.getByRole("table").textContent).not.toMatch(/gw_|sk-|bearer/i);
+  await userEvent.click(panel.getByRole("button", { name: "Show all 41" }));
+  expect(rows()).toBe(41);
+  await userEvent.click(panel.getByRole("button", { name: "Show only the newest 10" }));
+  expect(rows()).toBe(10);
+});
+
+it("shows the limits of the example key next to what a limited caller gets", async () => {
+  serve({ page: () => examplePage({ limits: { rpm: 41, tpm: 4200, daily_tokens: 43000, user_rpm: null }, try_limits: { per_address_rpm: 7, all_visitors_rpm: 70 } }) });
+  renderPublic();
+  const limits = within(screen.getByRole("region", { name: "Limits" }));
+  expect(limits.getByText(/retry-after: <seconds to wait>/)).toBeInTheDocument();
+  expect(limits.getByText("429 budget_exceeded")).toBeInTheDocument();
+  expect(await limits.findByText("43,000")).toBeInTheDocument();
+  expect(limits.getAllByRole("term").map((term) => term.textContent)).toEqual([
+    "Requests per minute41", "Requests per minute, per userNo limit", "Tokens per minute4,200", "Tokens per day43,000",
+  ]);
+  expect(limits.getByText(/7 a minute from one address and 70 from all visitors/)).toBeInTheDocument();
+});
+
+const tryResult = (fields: Partial<TryResult> = {}): TryResult => ({
+  request: { model: "demo-fast" }, status: 200, took_ms: 412, gateway_ms: null, provider_ms: null,
+  headers: { "x-gateway-provider": "sim-a", "x-gateway-failovers": "0" }, body: {}, ...fields,
+});
+
+const send = async (label: string) => userEvent.click(await screen.findByRole("button", { name: label }));
+const pathOf = () => within(screen.getByRole("list", { name: "The path of the request" })).getAllByRole("listitem").map((li) => li.textContent);
 
 it("sends one request and shows the answer, the headers and what happened", async () => {
-  const fetchMock = serveTry(async () =>
-    json({
-      request: { model: "demo-failover" }, status: 200, took_ms: 412,
-      headers: { "x-gateway-provider": "sim-b", "x-gateway-failovers": "1" }, body: { model: "sim-small" },
-    }),
-  );
+  const result = tryResult({
+    request: { model: "demo-failover" }, headers: { "x-gateway-provider": "sim-b", "x-gateway-failovers": "1" }, body: { model: "sim-small" },
+  });
+  const fetchMock = serve({ try: () => json(result) });
   renderPublic();
-  await userEvent.click(await screen.findByRole("button", { name: "Break a provider" }));
+  await send("Break a provider");
   expect(await screen.findByText(/The first provider failed, so the gateway asked sim-b/)).toBeInTheDocument();
   expect(screen.getByText(/x-gateway-failovers: 1/)).toBeInTheDocument();
   expect(screen.getByText(/"model": "demo-failover"/)).toBeInTheDocument();
   const [, init] = fetchMock.mock.calls.find(([url]) => url === "/public/try")!;
-  expect(JSON.parse(String((init as RequestInit).body))).toEqual({ case: "failover" });
+  expect(JSON.parse(String(init?.body))).toEqual({ case: "failover" });
 });
 
 it("says why a single request was not sent", async () => {
-  serveTry(async () => json({ error: { code: "demo_limited", message: "10 single requests per minute, try again soon" } }, 429));
+  serve({ try: () => demoLimited("10 single requests per minute, try again soon") });
   renderPublic();
-  await userEvent.click(await screen.findByRole("button", { name: "Get an answer" }));
+  await send("Get an answer");
   expect(await screen.findByText("10 single requests per minute, try again soon.")).toBeInTheDocument();
 });
 
 it("says that the broken provider was skipped once its breaker is open", async () => {
-  serveTry(async () =>
-    json({ request: { model: "demo-failover" }, status: 200, took_ms: 300, headers: { "x-gateway-provider": "sim-b", "x-gateway-failovers": "0" }, body: {} }),
-  );
+  serve({ try: () => json(tryResult({ request: { model: "demo-failover" }, headers: { "x-gateway-provider": "sim-b", "x-gateway-failovers": "0" } })) });
   renderPublic();
-  await userEvent.click(await screen.findByRole("button", { name: "Break a provider" }));
+  await send("Break a provider");
   expect(await screen.findByText(/sim-a was skipped because its circuit breaker is open/)).toBeInTheDocument();
 });
 
-const pathOf = () => within(screen.getByRole("list", { name: "The path of the request" })).getAllByRole("listitem").map((li) => li.textContent);
-
 it("explains the path before a request and shows where a refused one stopped", async () => {
-  serveTry(async () =>
-    json({ request: { model: "demo-fast" }, status: 401, took_ms: 6, headers: { "x-request-id": "demo-1" }, body: { error: { code: "invalid_api_key", message: "invalid API key" } } }),
-  );
+  serve({ try: () => json(tryResult({ status: 401, took_ms: 6, headers: { "x-request-id": "demo-1" }, body: { error: { code: "invalid_api_key" } } })) });
   renderPublic();
   expect(pathOf()[0]).toContain("Is this a real, active key?");
-  await userEvent.click(await screen.findByRole("button", { name: "Use a wrong key" }));
+  await send("Use a wrong key");
   await screen.findByText(/Refused before any provider was asked/);
   expect(pathOf()).toEqual(["Key: StoppedRefused here.", "Route: SkippedNot reached.", "Limits: SkippedNot reached.", "Provider: SkippedNot reached.", "Answer: StoppedHTTP 401 in 6 ms."]);
 });
 
 it("counts down and locks the buttons when the visitor is limited", async () => {
-  serveTry(async () =>
-    new Response(JSON.stringify({ error: { code: "demo_limited", message: "10 single requests per minute, try again soon" } }), { status: 429, headers: { "Retry-After": "2" } }),
-  );
+  serve({ try: () => demoLimited("10 single requests per minute, try again soon", { "Retry-After": "2" }) });
   renderPublic();
   const button = await screen.findByRole("button", { name: "Get an answer" });
   await userEvent.click(button);
@@ -242,110 +316,30 @@ it("counts down and locks the buttons when the visitor is limited", async () => 
 });
 
 it("counts down when the example key itself is limited", async () => {
-  serveTry(async () =>
-    json({ request: { model: "demo-fast" }, status: 429, took_ms: 5, headers: { "retry-after": "30" }, body: { error: { code: "rate_limit_exceeded" } } }),
-  );
+  serve({ try: () => json(tryResult({ status: 429, headers: { "retry-after": "30" }, body: { error: { code: "rate_limit_exceeded" } } })) });
   renderPublic();
-  await userEvent.click(await screen.findByRole("button", { name: "Get an answer" }));
+  await send("Get an answer");
   expect(await screen.findByText(/The example key is at its limit/)).toHaveTextContent("Try again in 30 s.");
   expect(pathOf()[2]).toContain("No room right now.");
 });
 
-it("puts the time the gateway added first, next to the provider's time, and says what was measured", async () => {
-  serve();
-  renderPublic();
-  const speed = within(await screen.findByRole("region", { name: "What the gateway adds to a request" }));
-  expect(await speed.findByText("added by the gateway")).toBeInTheDocument();
-  expect(speed.getByText("3 ms")).toBeInTheDocument();
-  expect(speed.getByText("897 ms")).toBeInTheDocument();
-  expect(speed.getByText("Gateway under 1% of the time")).toBeInTheDocument();
-  expect(speed.getByText(/The newest example request\. Measured on example traffic with simulated providers/)).toBeInTheDocument();
-  expect(speed.getByRole("link", { name: "load tests" })).toHaveAttribute("href", expect.stringContaining("/docs/load-test.md"));
-});
-
-it("shows what a limited caller gets, also before there is any traffic", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise(() => {})));
-  renderPublic();
-  const limits = within(screen.getByRole("region", { name: "Limits" }));
-  expect(limits.getByText(/retry-after: <seconds to wait>/)).toBeInTheDocument();
-  expect(limits.getByText("429 budget_exceeded")).toBeInTheDocument();
-  expect(screen.getByText("Loading the numbers.")).toBeInTheDocument();
-});
-
 it("splits the time of the one request when the answer carries it, and leaves it out when not", async () => {
-  const answer = { request: { model: "demo-fast" }, status: 200, took_ms: 412, headers: { "x-gateway-provider": "sim-a", "x-gateway-failovers": "0" }, body: {} };
-  const answers = [{ ...answer, gateway_ms: 4, provider_ms: 396 }, { ...answer, gateway_ms: null, provider_ms: null }, answer];
-  serveTry(async () => json(answers.shift()));
+  const results = [tryResult({ gateway_ms: 4, provider_ms: 396 }), tryResult()];
+  serve({ try: () => json(results.shift()) });
   renderPublic();
   const panel = within(screen.getByRole("region", { name: "Send one request" }));
-  const send = async () => {
-    await userEvent.click(panel.getByRole("button", { name: "Get an answer" }));
-    await panel.findByText("Response in 412 ms");
-  };
-  await send();
-  expect(panel.getByText(/396 ms waiting for the/)).toHaveTextContent("4 ms added by the gateway, 396 ms waiting for the simulated provider. The total also covers the key check and the connection.");
+  await send("Get an answer");
+  expect(await panel.findByText(/396 ms waiting for the/)).toHaveTextContent("4 ms added by the gateway, 396 ms waiting for the simulated provider. The total also covers the key check and the connection.");
   expect(panel.getByText("Gateway 1% of the time")).toBeInTheDocument();
-  await send();
-  expect(panel.queryByText(/added by the gateway/)).not.toBeInTheDocument();
-  await send();
-  expect(panel.queryByText(/added by the gateway/)).not.toBeInTheDocument();
-});
-
-it("shows the example key's real limits only when the gateway sends them", async () => {
-  const fetchMock = serve();
-  const base = fetchMock.getMockImplementation()!;
-  const { unmount } = renderPublic();
-  await screen.findByRole("region", { name: "Totals" });
-  expect(screen.queryByText(/limits of the example key/)).not.toBeInTheDocument();
-  unmount();
-  fetchMock.mockImplementation(async (url: string) =>
-    url.startsWith("/public/summary")
-      ? json({ ...summary, limits: { rpm: 41, tpm: 4200, daily_tokens: 43000, user_rpm: null }, try_limits: { per_address_rpm: 7, all_visitors_rpm: 70 } })
-      : base(url),
-  );
-  renderPublic();
-  const limits = within(screen.getByRole("region", { name: "Limits" }));
-  expect(await limits.findByText("43,000")).toBeInTheDocument();
-  expect(limits.getAllByRole("term").map((term) => term.textContent)).toEqual([
-    "Requests per minute41", "Requests per minute, per userNo limit", "Tokens per minute4,200", "Tokens per day43,000",
-  ]);
-  expect(limits.getByText(/7 a minute from one address and 70 from all visitors/)).toBeInTheDocument();
-});
-
-it("marks bars with failures by a sign and counts them in the table, not by colour alone", async () => {
-  serve();
-  const { container } = renderPublic();
-  await screen.findByRole("img", { name: /36 in total, 3 failed/ });
-  expect(container.querySelectorAll("[data-failed]")).toHaveLength(2);
-  await userEvent.click(screen.getByText("Show both charts as a table"));
-  expect(screen.getAllByRole("columnheader", { name: "Failed" })).toHaveLength(1);
-});
-
-it("shows ten requests first and the rest on request, before asking the server for older ones", async () => {
-  const fetchMock = serve();
-  const base = fetchMock.getMockImplementation()!;
-  const page = (from: number, count: number) => Array.from({ length: count }, (_, index) => ({ ...request, id: from - index }));
-  fetchMock.mockImplementation(async (url: string) => {
-    if (!url.startsWith("/public/requests")) return base(url);
-    return json(url.includes("cursor") ? { data: page(75, 5), next_cursor: null } : { data: page(100, 25), next_cursor: 76 });
-  });
-  renderPublic();
-  const panel = within(await screen.findByRole("region", { name: "Recent requests" }));
-  const olderAsked = () => fetchMock.mock.calls.some(([url]) => String(url).includes("cursor"));
-  expect(await panel.findByText("10 shown")).toBeInTheDocument();
-  await userEvent.click(panel.getByRole("button", { name: "Show more" }));
-  expect(panel.getByText("25 shown")).toBeInTheDocument();
-  expect(olderAsked()).toBe(false);
-  await userEvent.click(panel.getByRole("button", { name: "Show more" }));
-  expect(await panel.findByText("30 shown")).toBeInTheDocument();
-  expect(panel.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+  await send("Get an answer");
+  await waitFor(() => expect(panel.queryByText(/added by the gateway/)).not.toBeInTheDocument());
 });
 
 it("marks the button that was used and does not call a wrong key the example key", async () => {
-  serveTry(async () => json({ request: { model: "demo-fast" }, status: 401, took_ms: 6, headers: {}, body: {} }));
+  serve({ try: () => json(tryResult({ status: 401, headers: {} })) });
   renderPublic();
   expect(screen.getByText(/\$KEY is the example key/)).toBeInTheDocument();
-  await userEvent.click(await screen.findByRole("button", { name: "Use a wrong key" }));
+  await send("Use a wrong key");
   expect(await screen.findByText("Request (gw_wrong is not a real key)")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Use a wrong key" })).toHaveAttribute("aria-pressed", "true");
 });

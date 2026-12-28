@@ -3,7 +3,7 @@ import type { TryResult } from "../api/public";
 import { stepsFor } from "../lib/route";
 
 const result = (change: Partial<TryResult>): TryResult => ({
-  request: { model: "demo-fast" }, status: 200, took_ms: 300, body: {},
+  request: { model: "demo-fast" }, status: 200, took_ms: 300, gateway_ms: null, provider_ms: null, body: {},
   headers: { "x-gateway-provider": "sim-a", "x-gateway-failovers": "0", "x-ratelimit-remaining-requests": "59", "x-ratelimit-remaining-tokens": "19995" },
   ...change,
 });
