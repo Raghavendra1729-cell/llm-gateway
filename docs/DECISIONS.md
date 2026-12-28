@@ -181,7 +181,7 @@ Each entry says what I chose, what I rejected, why, and what it costs. How the p
 
 ## D26. One admin key, with failed logins limited per address
 
-- **Choice:** The dashboard and the admin API use one `ADMIN_KEY`, sent in the `X-Admin-Key` header, never in a URL. A key shorter than 32 characters turns the admin API off. Each address has 10 attempts, and one comes back every minute. A call first takes an attempt, in one step in Redis, and a right key gives it back.
+- **Choice:** The dashboard and the admin API use one `ADMIN_KEY`, sent in the `X-Admin-Key` header, never in a URL, and compared in constant time. A key shorter than 32 characters turns the admin API off. Each address has 10 attempts, and one comes back every minute. A call first takes an attempt, in one step in Redis, and a right key gives it back.
 - **Rejected:**
   - User accounts, OAuth or a session cookie (one person uses this, and a cookie brings CSRF and a session store; another site cannot send a header).
   - `localStorage` for the key (any script on the page can read it, and it outlives the tab). The dashboard keeps it in memory, so a reload logs me out.
