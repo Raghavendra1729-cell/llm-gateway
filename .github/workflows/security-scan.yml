@@ -47,12 +47,16 @@ jobs:
       images: ${{ steps.list.outputs.images }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # shell: bash turns on pipefail, so a Compose error stops the step instead of giving an empty list
+      # that scans nothing. grep fails as well when no image is left.
       - name: List images
         id: list
+        shell: bash
         env:
           # Dummy values, only so the Compose files can be rendered.
           POSTGRES_PASSWORD: ci-dummy
           REDIS_PASSWORD: ci-dummy
+          GRAFANA_ADMIN_PASSWORD: ci-dummy
           SITE_ADDRESS: example.com
           GATEWAY_IMAGE: gateway:current
         run: |
@@ -61,8 +65,9 @@ jobs:
             | grep -vE '^gateway(-mock|-local)?(:|$)' | sort -u \
             | sed -E -e 's#^(postgres|redis|caddy):#mirror.gcr.io/library/\1:#' \
               -e 's#^prom/prometheus:#quay.io/prometheus/prometheus:#' \
-              -e 's#^grafana/grafana:#mirror.gcr.io/grafana/grafana:#' \
-            | jq -R . | jq -sc .)
+              -e 's#^grafana/#mirror.gcr.io/grafana/#' \
+            | jq -R . | jq -sc .) \
+            || { echo "::error::the Compose files gave no list of images to scan"; exit 1; }
           echo "images=$images" >> "$GITHUB_OUTPUT"
           echo "$images"
 
