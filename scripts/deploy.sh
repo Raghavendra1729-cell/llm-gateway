@@ -301,17 +301,8 @@ write_state() {
   mv -f "$tmp" "$STATE_FILE"
 }
 
-# GHCR images are pulled (a digest or sha tag never changes, so this is cheap when it is there already);
-# anything else, like an old gateway-local tag, has to be on the host.
-pull_image() {
-  local ref=$1
-  case "$ref" in
-    ghcr.io/*)
-      docker pull --quiet "$ref" >/dev/null || return 1
-      ;;
-    *) docker image inspect "$ref" >/dev/null 2>&1 ;;
-  esac
-}
+# A digest or sha tag never changes, so this is cheap when the image is there already.
+pull_image() { docker pull --quiet "$1" >/dev/null; }
 
 # The GIT_SHA the image was built with (the Dockerfile bakes it in as an env var). A digest on its own
 # does not say which commit it was built from, so a pulled image has to carry the commit being deployed.
@@ -334,8 +325,8 @@ pull_other_images() {
   compose pull --quiet "${services[@]}"
 }
 
-# Tag what is running now, then keep the three newest images of the repo (never the current or
-# previous one) and drop dangling layers.
+# Tag what is running now, then remove all but the three newest images of the repo, never the current or the
+# previous one, and drop dangling layers.
 tidy_images() {
   local cid image_id
   cid=$(gateway_container)
@@ -365,18 +356,10 @@ tidy_images() {
 }
 
 start_new() {
-  local want=""
   export GATEWAY_IMAGE=$TARGET_REF
-  case "$TARGET_REF" in
-    # Every ghcr.io image has GIT_SHA baked in, so it must report its commit.
-    ghcr.io/*) want=${TARGET:0:7} ;;
-    # An old gateway-local:<sha7> image (a rollback with --allow-older): its tree's compose file uses
-    # GATEWAY_TAG, and the image has no version field in /v1/status.
-    *) export GATEWAY_TAG=${TARGET_REF##*:} ;;
-  esac
   replace_containers || return 1
   wait_healthy || return 1
-  smoke_test "$want"
+  smoke_test "${TARGET:0:7}"
 }
 
 # Back to what was running before this deploy. The tree goes back to its commit too, because the
@@ -390,14 +373,12 @@ roll_back() {
   if [ -n "$CUR_SHA" ]; then git checkout --quiet --detach "$CUR_SHA" || return 1; fi
   choose_compose_files
   have_image "$CUR_REF" || return 1
-  # A local ghcr.io image must still be the commit it claims to be; if not, get it from the registry again.
-  if [[ "$CUR_REF" == ghcr.io/* ]] && [ -n "$CUR_SHA" ] && [ "$(image_version "$CUR_REF")" != "${CUR_SHA:0:7}" ]; then
+  # The image on the host must still be the commit it claims to be; if not, get it from the registry again.
+  if [ -n "$CUR_SHA" ] && [ "$(image_version "$CUR_REF")" != "${CUR_SHA:0:7}" ]; then
     pull_image "$CUR_REF" || return 1
     [ "$(image_version "$CUR_REF")" = "${CUR_SHA:0:7}" ] || { say "$CUR_REF was not built from ${CUR_SHA:0:7}"; return 1; }
   fi
   export GATEWAY_IMAGE=$CUR_REF
-  # Trees from before the registry used gateway-local:${GATEWAY_TAG}.
-  export GATEWAY_TAG=${CUR_REF##*:}
   replace_containers || return 1
   wait_healthy || return 1
   smoke_test ""
@@ -416,7 +397,7 @@ refuse() {
 }
 
 main() {
-  local arg allow_older=0 first_image tag
+  local arg allow_older=0
 
   while [ "$#" -gt 0 ]; do
     arg=$1
@@ -464,23 +445,13 @@ main() {
   HTTPS_PORT=${HTTPS_PORT:-443}
   if [ "$CHECK_PROXY" = 1 ] && [ -z "$SITE" ]; then die "--check-proxy needs SITE_ADDRESS in .env"; fi
 
-  # What runs now. The state file knows; on a first deploy (no state file) the running container does,
-  # and its tag (gateway-local:<sha7>) names the commit.
+  # What runs now. The state file knows, and without one the running container does.
   read_state
-  if [ -z "$CUR_REF" ]; then
-    first_image=$(running_image)
-    if [ -n "$first_image" ]; then
-      CUR_REF=$first_image
-      tag=${first_image##*:}
-      if [[ "$first_image" != *@* && "$tag" =~ ^[0-9a-f]{7,40}$ ]]; then
-        CUR_SHA=$(git rev-parse --verify --quiet "$tag^{commit}" || true)
-      fi
-      say "running now (no state file yet): $CUR_REF"
-    else
-      say "no healthy gateway is running (first deploy), so there is nothing to roll back to"
-    fi
+  if [ -z "$CUR_REF" ]; then CUR_REF=$(running_image); fi
+  if [ -n "$CUR_REF" ]; then
+    say "running now: ${CUR_SHA:-(no state file)} $CUR_REF"
   else
-    say "running now: $CUR_SHA $CUR_REF"
+    say "no healthy gateway is running (first deploy), so there is nothing to roll back to"
   fi
 
   if [ "$allow_older" = 0 ] && [ -n "$CUR_SHA" ] && [ "$CUR_SHA" != "$TARGET" ] &&
@@ -491,15 +462,11 @@ main() {
   # Nothing running has been touched up to here, so a failed pull leaves production as it was.
   say "pulling $TARGET_REF"
   pull_image "$TARGET_REF" || refuse "could not get image $TARGET_REF"
-  case "$TARGET_REF" in
-    ghcr.io/*)
-      built_from=$(image_version "$TARGET_REF")
-      [ "$built_from" = "${TARGET:0:7}" ] || refuse "image $TARGET_REF was built from '${built_from:-unknown}', not ${TARGET:0:7}"
-      # Only now that the image is known to be this commit: an image pulled by digest has no tag, and
-      # "docker image prune" would remove it once it stops running. The sha- tag keeps it as a rollback target.
-      if [[ "$TARGET_REF" == *@sha256:* ]]; then docker tag "$TARGET_REF" "$REPO:sha-$TARGET"; fi
-      ;;
-  esac
+  built_from=$(image_version "$TARGET_REF")
+  [ "$built_from" = "${TARGET:0:7}" ] || refuse "image $TARGET_REF was built from '${built_from:-unknown}', not ${TARGET:0:7}"
+  # Only now that the image is known to be this commit: an image pulled by digest has no tag, and
+  # "docker image prune" would remove it once it stops running. The sha- tag keeps it as a rollback target.
+  docker tag "$TARGET_REF" "$REPO:sha-$TARGET"
 
   ensure_network "$(env_get EDGE_NETWORK)" edge
   ensure_network "$(env_get MONITOR_NETWORK)" monitor
