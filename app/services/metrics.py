@@ -30,7 +30,7 @@ class Metrics:
         )
         self.refused = Counter(
             "gateway_refused_total",
-            "Requests refused before a provider was called, 429 and 503, by reason",
+            "Requests refused before a provider was called, by reason",
             ["reason"],
             registry=self.registry,
         )
@@ -42,7 +42,7 @@ class Metrics:
         )
         self.provider_up = Gauge(
             "gateway_provider_up",
-            "1 when the provider can take traffic",
+            "1 when the provider is not down or disabled",
             ["provider"],
             registry=self.registry,
         )

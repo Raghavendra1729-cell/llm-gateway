@@ -65,6 +65,7 @@ async def test_client_disconnect_before_a_non_streaming_answer_cancels_the_upstr
             )
     rows = await usage_rows(1, timeout=10)
     assert [row["status"] for row in rows] == ["client_cancelled"]
+    assert mock.stats()["cancelled"] == 1
 
 
 async def budget_used(key_id: str, want: int, timeout: float = 10) -> int | None:

@@ -29,7 +29,7 @@ On the server every command below runs in `/srv/gateway`. `COMPOSE_FILE` in its 
 | A gateway key leaked | | `PATCH /admin/keys/<id>` with `{"active": false}`. It stops working at once |
 | Admin key leaked | | Change `ADMIN_KEY` in `.env` and `docker compose up -d gateway`. The old one stops working on restart |
 | HF token leaked | | Revoke it on Hugging Face, put the new one in `.env`, `docker compose up -d gateway` |
-| Dashboard says too many attempts | `docker compose logs gateway \| grep "admin action"` | Wait the time it shows, or clear the count, see [below](#too-many-admin-logins) |
+| Dashboard says too many attempts | The addresses with wrong keys, see [below](#too-many-admin-logins) | Wait the time it shows, or clear the count |
 | Certificate not issued | `docker compose logs caddy` | See [TLS](#tls) |
 | Prometheus shows the gateway target down | Prometheus page, Status, Targets; `monitoring/metrics_token` | Run a deploy, see [below](#a-prometheus-target-is-down) |
 | Prometheus shows the Diablo target down | `/srv/gateway/monitoring/diablo_token` | Run a Diablo deploy, see [below](#a-prometheus-target-is-down) |
@@ -59,11 +59,14 @@ If the new version passed the checks but is wrong, `ssh ... rollback`, or run **
 
 ### Too many admin logins
 
-10 wrong admin keys came from this address. If nobody here typed a wrong key, someone at this address is guessing. The `admin action` lines in the log show what was changed and from where. To clear the count at once:
+10 wrong admin keys came from this address. If nobody here typed a wrong key, someone at this address is guessing. A wrong key is not logged, but each address has a counter in Redis. To list them, and to clear one at once:
 
 ```bash
+docker compose exec redis redis-cli -a <REDIS_PASSWORD> --scan --pattern 'rl:admin:*'
 docker compose exec redis redis-cli -a <REDIS_PASSWORD> del rl:admin:<address>
 ```
+
+The `admin action` lines in the log show what was changed with the right key and from where.
 
 ### A Prometheus target is down
 
@@ -147,7 +150,7 @@ For a finding in a base image (`python:3.13-slim`, `node:24-alpine`), bump the p
 
 The dashboard is a React app in `admin-ui/`, served by the gateway at `/dashboard`: the public example page at `/dashboard/` and the admin pages at `/dashboard/admin`, which ask for the `ADMIN_KEY` on the login screen and keep it in memory only, so a reload logs you out. What to look at when something seems wrong:
 
-- The dot in the top bar. "Reconnecting" means the dashboard cannot reach `/admin`; the numbers on screen are from the time it shows, and they dim after 15 seconds.
+- The dot in the top bar. "Reconnecting" means the dashboard cannot reach `/admin`. After 15 seconds the keys, refusals and providers pages say from when their numbers are.
 - The provider lanes on the overview. A provider shows "Down" when its health check fails, "Breaker open" after repeated errors, and "Probing" while the breaker lets a test request through. Hugging Face has no health URL, so its state comes from traffic: "No traffic yet" before its first answer, "Up" while it answered in the last 10 minutes, "No recent traffic" after that. The providers page has the same state with a list of events and their times.
 - A request id from a client's `X-Request-Id` can be pasted into the filter on the requests page. Each request also has its own link, `/dashboard/admin/requests/<gateway request id>`.
 
@@ -166,6 +169,8 @@ docker compose up -d postgres redis mock mock-b
 python3.13 -m venv .venv && source .venv/bin/activate && pip install -r requirements-dev.txt
 uvicorn app.main:create_app --factory --port 8100
 ```
+
+The pages under `/dashboard` are a 404 until `npm run build` has run once in `admin-ui/`.
 
 ### With Hugging Face
 

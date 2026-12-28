@@ -13,8 +13,9 @@ In short, for the current design:
 - Apple M2 (4 performance and 4 efficiency cores), 16 GB, macOS 27.2, plugged in. Docker Desktop with 8 CPUs and 7.7 GB.
 - Non-streaming requests to the alias `mock`, a short prompt, `max_tokens` 16. The mock answers after a fixed 20 ms.
 - Each step is 30 seconds at a constant arrival rate, first straight at the mock, then through the gateway. The difference is what the gateway adds.
-- `gateway_ms` on every usage row is the time spent inside the gateway, not waiting on the provider, in whole milliseconds.
+- `gateway_ms` on every usage row is the time inside the gateway without the wait for the provider. Its clock starts after the key check and counts whole milliseconds. k6 sees the whole way, so it measures more: at 400 per second 2.0 ms at the median, where `gateway_ms` says 0.
 - Commands: `loadtest/run.sh "<rates>" 30s`, `loadtest/failure.sh <case>`, `loadtest/compare.sh <old image> <new image>`.
+- `python -m scripts.measured` copies the numbers for the public page out of the result files named in that script. A test fails when the page, the README and the files do not agree.
 
 ## Load, 15 December 2026
 
@@ -36,7 +37,7 @@ Nothing else was running on the laptop. Files `20261215-054923.jsonl` (200 and 3
 
 **What was slow.** The gateway container used up to 100% of one core during the 400 step on 14 December, so the limit is the CPU time of one Python process, not Postgres or Redis. The image ran uvicorn on plain asyncio and `h11`, both pure Python. I added `uvloop`, `httptools` and `hiredis`, which uvicorn and redis-py pick up by themselves. A `cProfile` of the new build at 200 requests per second shows the HTTP client (`httpx` and `httpcore`) as the largest part of what is left. `httpcore` polls every idle connection on each request, so I kept the limit of 50 idle connections.
 
-**How I compare.** `loadtest/compare.sh` runs old, new, new, old, so a slow drift of the laptop hits both. Every turn has 3 seconds of warm-up that is not counted, and the script reads the CPU time of the gateway container from its cgroup, which says more than latency on a busy laptop. It refuses to run on battery, waits for a load average under 4, and throws the result away when the mock alone is slow.
+**How I compare.** `loadtest/compare.sh` runs old, new, new, old, so a slow drift of the laptop hits both. Every turn has 3 seconds of warm-up that is not counted, and the script reads the CPU time of the gateway container from its cgroup, which says more than latency on a busy laptop. It refuses to run on battery, waits up to 3 minutes for a load average under 4, and throws the result away when the mock alone is slow.
 
 Two full comparisons, `loadtest/compare.sh gateway:e71d334 gateway:final "400 600" 8s`, files `compare-20261226-234844.jsonl` and `compare-20261226-233423.jsonl`. "Before" is commit e71d334. Each line is one 8 second step.
 
@@ -58,6 +59,8 @@ Two full comparisons, `loadtest/compare.sh gateway:e71d334 gateway:final "400 60
 | 233423 | 600 | after | 4,433 | 0 | 368 | 40 / 3,397 | 2.17 |
 | 233423 | 600 | after | 2,858 | 0 | 1,414 | 3,610 / 10,093 | 4.81 |
 | 233423 | 600 | before | 701 | 1,723 | 1,650 | 2,805 / 12,040 | 5.98 |
+
+The last two rows add up to less than the 4,800 requests of a step. I think the others were still open 5 s after the end, when k6 cuts them off without counting them.
 
 What I take from it:
 
@@ -87,7 +90,7 @@ The requests already waiting still wait out the mock's 10 s `timeout_s`, because
 
 - **Killed provider.** A refused connection happens before any byte reaches the client, so the next provider answers. The slowest request took 3.0 s, the connect timeout.
 - **Hung provider.** Every request that reached `mock` after it hung waited its 10 s timeout and then got its answer from `mock-b`. When the breaker opened, later requests skipped `mock`.
-- **Redis stopped.** After an error that does not prove that Redis is gone, the gateway answers 503 for 5 s rather than risk letting more than the limit through; the 256 fit those 5 seconds. After that the in-memory fallback allows `FALLBACK_RPM` (10) requests a minute for the key, and the rest get 429 with `Retry-After`. Requests stayed fast (p99 7.3 ms).
+- **Redis stopped.** After an error that does not prove that Redis is gone, the gateway answers 503 for 5 s rather than risk letting more than the limit through; the 256 fit those 5 seconds. After that the in-memory fallback allows `FALLBACK_RPM` (10) requests a minute for the key, and the rest get 429 with `Retry-After`. Requests stayed fast (p99 7.3 ms). In a run of 14 December (`failure-20261214-175648.jsonl`) no request got a 503: 517 were answered and 984 got 429.
 - **Postgres stopped.** The key was still in the Redis cache, so all requests were answered, and the 1,500 usage rows were written after Postgres came back. When the cached key runs out during the outage, requests get 503 `auth_unavailable`: that happened in the run of 14 December (`failure-20261214-210757.jsonl`), 750 of 1,500.
 
 ## Shutdown with a stream open
@@ -107,8 +110,13 @@ On the code of that day, with an editor, a browser and other dev servers open. I
 | 400 | 21.7 / 32.2 | 24.4 / 6,957 | 0 / 698 | 0 | 837 | `20261214-205505.jsonl` |
 | 400 | 21.6 / 22.3 | 24.6 / 6,997 | 1 / 1,043 | 0 | 730 | `20261214-210028.jsonl` |
 | 500 | 21.6 / 22.3 | 1,983 / 13,333 | 28 / 2,378 | 706 (503) | 3,029 | `20261214-210028.jsonl` |
+| 500 | 21.9 / 23.6 | 26.6 / 712 | 1 / 61 | 0 | 0 | `20261214-145030.jsonl` |
+| 600 | 21.7 / 23.0 | 759 / 5,772 | 55 / 147 | 2,969 | 379 | `20261214-145030.jsonl` |
+| 700 | 21.6 / 22.7 | 991 / 9,691 | 57 / 213 | 5,768 | 1,167 | `20261214-145030.jsonl` |
+| 800 | 21.6 / 22.5 | 31,342 / 50,628 | 24 / 219 | 674 | 18,598 | `20261214-144436.jsonl` |
 
 - Up to 300 requests per second every request succeeded, with `gateway_ms` at most 1 ms at p99.
+- One run at 500, in the afternoon, answered all 15,001 requests. The four later runs at 500 did not, on that day and the next, so I give 400 as the limit of one process.
 - 400 was at the edge: clean in the first run of the day (`20261214-144436.jsonl`, p99 26.3 ms) and behind in the two evening runs above, where the container's CPU climbed from 61% to 100% of one core (`docker-stats-20261214-210028.txt`).
 - To see whether my limiter changes had caused that, I ran the older build (262d609) next to the current one on the same stores, in turns (`ab-20261214-210425.jsonl`). The older build did no better, so it was the laptop and not the code:
 
