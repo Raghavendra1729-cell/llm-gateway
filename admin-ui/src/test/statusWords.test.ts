@@ -28,5 +28,5 @@ it.each([
 
 it("adds up refusals and treats a missing field as none", () => {
   expect(totalRefused({ rate_limited: 3, budget_exceeded: 2 })).toBe(5);
-  expect(totalRefused(undefined)).toBe(0);
+  expect(totalRefused({})).toBe(0);
 });

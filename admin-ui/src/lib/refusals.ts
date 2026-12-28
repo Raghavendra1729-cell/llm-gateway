@@ -17,5 +17,4 @@ export function refusalReason(value: string): RefusalReason {
   return byValue.get(value) ?? { value, label: readable(value) };
 }
 
-export const totalRefused = (counts: Partial<Record<string, number>> | undefined) =>
-  Object.values(counts ?? {}).reduce<number>((sum, count) => sum + (count ?? 0), 0);
+export const totalRefused = (counts: Record<string, number>) => Object.values(counts).reduce((sum, count) => sum + count, 0);

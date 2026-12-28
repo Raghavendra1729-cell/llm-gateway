@@ -21,16 +21,16 @@ import { refusalReason, totalRefused } from "../lib/refusals";
 
 const DASH = "–";
 
-function TopReasons({ refused }: { refused: Partial<Record<string, number>> }) {
+function TopReasons({ refused }: { refused: Record<string, number> }) {
   const top = Object.entries(refused)
-    .filter(([, count]) => (count ?? 0) > 0)
-    .sort(([, a], [, b]) => (b ?? 0) - (a ?? 0))
+    .filter(([, count]) => count > 0)
+    .sort(([, a], [, b]) => b - a)
     .slice(0, 3);
   return (
     <ul>
       {top.map(([reason, count]) => (
         <li key={reason}>
-          {refusalReason(reason).label}: {formatNumber(count ?? 0)}
+          {refusalReason(reason).label}: {formatNumber(count)}
         </li>
       ))}
       <li>
@@ -51,7 +51,7 @@ export function OverviewPage() {
   const latest = requests.data?.data;
   const newIds = useNewIds(useMemo(() => latest?.map((r) => r.request_id) ?? [], [latest]));
   const s = summary.data;
-  const refused = s?.refused;
+  const refused = s?.refused ?? {};
   const refusedTotal = totalRefused(refused);
 
   const columns: Column<UsageRecord>[] = [
@@ -84,14 +84,12 @@ export function OverviewPage() {
             note={s ? `${formatNumber(s.prompt_tokens)} in, ${formatNumber(s.completion_tokens)} out` : undefined}
           />
           <Figure value={s ? formatNumber(s.failovers) : DASH} label="failovers" />
-          {s && refused && (
-            <Figure
-              value={formatNumber(refusedTotal)}
-              label="refused"
-              tone={refusedTotal > 0 ? "warn" : undefined}
-              note={refusedTotal > 0 ? <TopReasons refused={refused} /> : undefined}
-            />
-          )}
+          <Figure
+            value={s ? formatNumber(refusedTotal) : DASH}
+            label="refused"
+            tone={refusedTotal > 0 ? "warn" : undefined}
+            note={refusedTotal > 0 ? <TopReasons refused={refused} /> : undefined}
+          />
         </div>
       </section>
       <div className="mb-8">
