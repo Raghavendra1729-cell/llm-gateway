@@ -52,7 +52,7 @@ The route in `app/api/chat.py` also watches for a client that leaves, because St
 
 | Store | Holds | Why |
 |---|---|---|
-| Postgres | keys, usage records, refused counts, provider events | Must survive restarts; unique request id |
+| Postgres | keys, usage records, refused counts, provider events, the last example run | Must survive restarts; unique request id |
 | Redis | rate limit buckets, daily budget counters, key cache | Fast and atomic; losing it is acceptable |
 | Process memory | provider health, breaker state, disable flags, usage queue, refusal counters, Redis-down fallback buckets | Per copy of the gateway |
 | YAML config | providers, aliases, capabilities | Changes rarely, reviewed in git |
@@ -102,6 +102,7 @@ Requests refused at admission (rate limit, user limit, budget, limiter unavailab
 erDiagram
     api_keys ||--o{ usage_records : "key_id"
     api_keys ||--o{ refused_requests : "key_id"
+    api_keys ||--o| last_demo_runs : "key_id"
     api_keys {
         uuid id PK
         text name
@@ -138,6 +139,13 @@ erDiagram
         text status PK
         int count
     }
+    last_demo_runs {
+        uuid key_id PK, FK
+        text run_id
+        timestamptz started_at
+        timestamptz finished_at
+        float8[] refused_at "seconds after the start"
+    }
     provider_events {
         bigserial id PK
         text provider
@@ -147,10 +155,11 @@ erDiagram
     }
 ```
 
-The two lines are the only foreign keys. Providers have no table: `provider` in `usage_records` and `provider_events` is a name from the providers YAML file.
+The three lines are the only foreign keys. Providers have no table: `provider` in `usage_records` and `provider_events` is a name from the providers YAML file.
 
 - `usage_records` has indexes on (key_id, created_at), client_request_id and created_at. `provider_events` has one on (provider, created_at).
 - `refused_requests` holds counters and not rows ([D15](DECISIONS.md#d15-refused-requests-are-counters-not-rows)), so its primary key is all three columns: minute, key_id and status.
+- `last_demo_runs` has the last finished example run of the public page. The usage rows of that run are kept until a newer run has finished ([API.md](API.md#public-no-auth)).
 - `schema_migrations`, which is not in the picture, has the names of the applied migrations.
 
 The refusal counters are held in process and written with one upsert every `REFUSALS_FLUSH_S` (5 s). If the write fails they stay in memory and are retried. They are flushed on shutdown.

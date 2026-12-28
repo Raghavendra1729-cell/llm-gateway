@@ -55,8 +55,8 @@ npm run lint && npm run typecheck && npx vitest run && npm run build
 | Hugging Face path | `test_hf_path.py`, `test_proxy.py` | The real `providers.yaml` with `HF_URL` pointed at a local stand-in ([below](#providers)) |
 | Connected mode | `test_connected_mode.py` | `small`, and `main` while HF has no token, go to a stand-in Sasta ([below](#providers)) |
 | Dashboard shell and deep links | `test_dashboard.py` | Deep links return the built `index.html`, static assets pass through, and a missing build returns 404 |
-| Public example endpoints and demo runner | `test_public.py` | `/public/*` shows demo data only and hides the rest ([below](#the-public-example)) |
-| Public stats database errors | `test_public_errors.py` | A database error on `/public/requests` returns 503 `stats_unavailable` |
+| Public example endpoints and demo runner | `test_public.py` | The public page shows example data only and always has the last finished run ([below](#the-public-example)) |
+| Public stats database errors | `test_public_errors.py` | A database error on `/public/page` returns 503 `stats_unavailable` |
 | Loopback-only simulated provider | `test_sim.py` | `/sim` answers loopback callers only and returns 404 to external callers or forged `X-Forwarded-For` headers |
 | Public stats TTL cache | `test_ttl_cache.py` | TTL expiry, per-call TTL override, single-flight coalescing on parallel misses, failed loads not cached, and `max_entries` eviction |
 | Prometheus alert rules | `monitoring/rules/tests/infrastructure_test.yml` | `promtool test rules` feeds made-up series to check `HostDiskFilling`, `HostDiskAlmostFull`, `SiteDown`, `ContainerRestarting`, and `BackupStale` |
@@ -111,7 +111,10 @@ npm run lint && npm run typecheck && npx vitest run && npm run build
 
 ### The public example
 
-`/public/*` reads demo-key data only and hides keys, ids, event details and real traffic. It caches answers and caps paging at 500 rows. The tests also run, replace and expire demo traffic, and check that `/` redirects to `/dashboard/`.
+- **Only the example key.** Keys, ids, event details and real traffic never appear, also when another key uses the same request ids.
+- **The last run stays.** A run from last week is still there. After 30 minutes every other row of the key is gone, and only a newer finished run replaces it. A run that is cut off, or that cannot be saved, leaves the one before it on the page.
+- **One run at a time.** Two visitors who start at the same moment get the same run. Joining one does not use up a visitor's own run.
+- **Single requests.** What the page shows is what a caller would get, and the limits per address and for all visitors hold.
 
 ### What it costs and when it runs
 

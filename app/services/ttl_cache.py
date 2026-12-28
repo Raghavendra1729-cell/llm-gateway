@@ -38,6 +38,9 @@ class TTLCache:
         while len(self.entries) > self.max_entries:
             del self.entries[next(iter(self.entries))]
 
+    def clear(self) -> None:
+        self.entries.clear()
+
     async def get(
         self, key: str, load: Callable[[], Awaitable[Any]], ttl_s: float | None = None
     ) -> Any:

@@ -106,75 +106,53 @@ The `/metrics` series are listed in [OBSERVABILITY.md](OBSERVABILITY.md#gateway-
 
 ## Public (no auth)
 
-Read-only numbers for the public example page, plus the demo buttons.
+What the public page reads, and its two buttons.
 
 | Method | Path | What |
 |---|---|---|
-| GET | `/public/summary` | totals, the last 24 hours and the limits |
-| GET | `/public/timeseries` | the last two minutes in slots of 5 seconds |
-| GET | `/public/providers` | the two simulated providers and their events |
-| GET | `/public/requests?limit=&cursor=` | recent demo requests, newest first |
-| POST | `/public/demo` | start a run of 45 requests |
-| GET | `/public/demo/{run_id}` | progress of a run |
+| GET | `/public/page` | everything on the page: the example run with its requests, the simulated providers, the limits |
+| POST | `/public/demo` | start a run of 45 example requests, or join the one that is going |
 | POST | `/public/try` | send one request and see the whole answer |
 
-- **Only demo data.** Every number comes from the key in `DEMO_KEY` only, whose requests are served by a simulated provider; real traffic is never included. When `DEMO_KEY` is empty or not a key in the gateway, every number is zero and every list is empty.
-- **What never appears.** Prompts, answers, key names, key ids, prefixes, hashes, IP addresses, request ids and provider event details.
-- **Caching.** Answers are cached in memory for 20 s (10 s for `/public/requests`), or for 2 s while a demo run is going and for 4 s after it. If Postgres cannot be read they return 503 `stats_unavailable`.
-- **Cleanup.** Demo rows older than 30 minutes are deleted, at most once a minute, when the summary loads or a demo run starts.
+- **Only example data.** Every number comes from the key in `DEMO_KEY`, whose requests are served by two simulated providers. Real traffic is never included.
+- **What the page never gets.** Prompts, answers, key names, key ids, prefixes, hashes, IP addresses, request ids and provider event details. Only `/public/try` returns a prompt, an answer and a request id, those of the request the visitor just sent.
+- **Cleanup.** Rows of the example key go after 30 minutes, except those of the last finished run. They stay until a newer run has finished, so the page always has a run to show. The cleanup runs when somebody opens the page or presses a button, at most once a minute.
 
-### GET /public/summary
+### GET /public/page
 
 | Field | What is in it |
 |---|---|
 | `generated_at` | when the answer was made |
-| `all_time` | `requests`, `tokens`, `first_request_at` |
-| `window` | the last 24 hours (below) |
-| `refused`, `refused_total` | the five reasons, last 24 hours, and their sum |
-| `limits` | the demo key's own `rpm`, `tpm`, `daily_tokens` and `user_rpm` |
+| `run` | the run that is going, or else the last one that finished; null when there is none or no example key |
+| `providers` | `sim-a` and `sim-b`: `name` and `breaker`, the state of the circuit breaker right now |
+| `events` | their last 5 events: `provider`, `event`, `created_at` |
+| `limits` | the example key's own `rpm`, `tpm`, `daily_tokens` and `user_rpm` (null: no limit per user); null without an example key |
 | `try_limits` | `per_address_rpm` and `all_visitors_rpm` of `/public/try` |
 
-`window` has `requests`, `ok`, `errors`, `success_rate` (0 to 1 or null), `prompt_tokens`, `completion_tokens`, `failovers`, `requests_with_failover`, p50 and p95 of `total_ms`, `ttft_ms` and `gateway_ms`, `by_status`, `by_provider`, and `tokens_by_model`: up to 8 of `{model, prompt_tokens, completion_tokens}`.
+`run` has `live`, `started_at`, `finished_at` (null while it goes), `total` (45), `refused_at` and `requests`. A refused request reaches no provider and leaves no row, so `refused_at` only has its time, in seconds after the start.
 
-`user_rpm` is null when users have no limit, and `limits` is null without a demo key.
+`requests` is every other request of the run so far, newest first: `n` (its number in the run), `created_at`, `app` (`support-bot`, `search`, `summarizer` or `chat-app`), `alias`, `provider`, `model`, `status`, `prompt_tokens`, `completion_tokens`, `tokens_estimated`, `failovers`, `total_ms`, `gateway_ms`. The page adds up all its figures and charts from this list, so they cannot disagree. A run has at most 45 requests, so there are no pages. Requests sent with `/public/try` are not in it.
 
-### GET /public/timeseries
-
-`bucket_s` (5) and `points`: 24 slots of 5 seconds, oldest first, empty ones included, each with `t`, `requests`, `errors`, `p50_ms`, `p95_ms`. The last slot is now while requests arrive, and stops 30 s after the newest request, so a finished run stays visible.
-
-### GET /public/providers
-
-Only `sim-a` and `sim-b`, in config order: `name`, `state`, `breaker`, `last_latency_ms`, `last_seen`, `since`, `health_check`, `requests_24h`, `errors_24h`, `p50_ms_24h`. `events` has their last 30 events (`provider`, `event`, `created_at`).
-
-### GET /public/requests
-
-- **Each row:** `id`, `created_at`, `key` (always `demo`), `app`, `alias`, `provider`, `model`, `status`, token counts, `tokens_estimated`, `failovers`, `ttft_ms`, `total_ms`, `gateway_ms`.
-- **`app`** is `support-bot`, `search`, `summarizer`, `chat-app`, `visitor` for a single request, or null.
-- **Paging:** `limit` is 1 to 50 (default 25). `next_cursor` goes back at most 500 rows.
+The rows are cached in memory for 20 s, or for 2 s while a run is going. If Postgres cannot be read the answer is 503 `stats_unavailable`.
 
 ### POST /public/demo
 
-Optional body: `{"previous_run_id": "<16 hex>"}`. It deletes that run's rows (only the demo key's), then starts a run in the background and returns at once with `{run_id, total: 45, expires_in_s: 1800}`.
+No body. It starts a run in the background and returns at once with the `run` fields above, without `requests`.
 
-- **The run** spreads 45 requests over about 25 s, at most 3 at a time. Each has an app label (`support-bot`, `search`, `summarizer`, `chat-app`) sent as `X-Request-Id: demo-<run_id>-<n>-<app>`, an alias (`demo-fast`, `demo-chat` or `demo-long`), a varying prompt and `max_tokens`, and a `user`.
-- **A burst:** `chat-app` sends 10 requests as the one user `chat-app`, so a per-user limit on the demo key shows up as refusals.
+- **The run** spreads 45 requests over about 25 s, at most 3 at a time. Each has an app label sent as `X-Request-Id: demo-<run id>-<n>-<app>`, an alias (`demo-fast`, `demo-chat` or `demo-long`), a varying prompt and `max_tokens`, and a `user`.
+- **A burst:** `chat-app` sends 10 requests as the one user `chat-app`, so a per-user limit on the example key shows up as refusals.
+- **One at a time.** While a run is going, every visitor who asks gets that run, and it does not count as their own. A run that a restart cuts off is not shown, and its rows go after 30 minutes.
 - **429 `demo_limited`** (with `Retry-After`) after one run in the last minute from the same address or 50 runs in a UTC day.
 - **503** `demo_disabled` when `DEMO_KEY` is empty or not a key in the gateway, `demo_unavailable` when Redis cannot be read.
-
-### GET /public/demo/{run_id}
-
-`{run_id, total, sent, ok, failed, refused, failovers, finished}`. `refused` counts 429s, `failed` counts other errors, `failovers` adds up the `X-Gateway-Failovers` headers.
-
-It is kept in this process only and dropped 10 minutes after the run ends (at most 100 are kept), with no database query. Unknown or malformed ids give 404.
 
 ### POST /public/try
 
 Body: `{"case": "answer"}`, or `failover`, `unknown_model` or `wrong_key`. It sends that one request through the gateway with the demo key (or a wrong one) and returns `{request, status, took_ms, headers, body, gateway_ms, provider_ms}`.
 
-- **`status`, `headers` and `body`** are what a caller would get, except that the list of models in an error has only the `demo-` ones.
+- **`status` and `body`** are what a caller would get, except that the list of models in an error has only the `demo-` ones. `headers` has the ones the gateway adds: `x-gateway-*`, `x-ratelimit-*`, `x-request-id` and `retry-after`.
 - **`gateway_ms` and `provider_ms`** come from the usage row of that request: the time the gateway added, and the time spent waiting for providers, failed ones included. Both are null when no provider was asked or the row could not be read within about 0.2 s.
 - **`took_ms`** is a little more than their sum, because it also covers the key check and the local connection.
-- **Limits:** 10 a minute per address and 60 a minute for all visitors together (429 `demo_limited`); 503 `demo_unavailable` when Redis cannot count them.
+- **Limits:** 10 a minute per address and 60 a minute for all visitors together (429 `demo_limited`). `demo_unavailable` is a 503 when Redis cannot count them and a 502 when the request got no answer.
 
 ### The simulated providers
 
@@ -183,8 +161,6 @@ Body: `{"case": "answer"}`, or `failover`, `unknown_model` or `wrong_key`. It se
 `demo-failover` asks `sim-a` for a model that always fails, so `sim-b` answers. After 5 failures in 30 s the breaker opens and `sim-a` is skipped, as with a real provider.
 
 `/sim` only answers callers on the same machine (the socket peer is checked, `X-Forwarded-For` is not read); anyone else gets 404.
-
-A request counts as ok when its `status` is `ok`; every other status counts as an error. Percentiles are `percentile_disc` in Postgres, so they are real values from the rows.
 
 `GET /` answers 307 to `/dashboard/`.
 

@@ -3,6 +3,7 @@ import os
 import socket
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -79,6 +80,7 @@ class GatewayHandle:
     url: str
     settings: Settings
     app: FastAPI | None = None
+    stop: Callable[[], None] | None = None
 
 
 @pytest.fixture(scope="session")
@@ -183,7 +185,7 @@ def make_gateway(infra, clean_stores, tmp_path):
         server = LiveServer(app, proxy_headers=False)
         servers.append(server)
         server.start()
-        return GatewayHandle(url=server.url, settings=settings, app=app)
+        return GatewayHandle(url=server.url, settings=settings, app=app, stop=server.stop)
 
     yield make
     for server in servers:

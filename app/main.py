@@ -125,6 +125,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 metrics=app.state.metrics,
             )
             app.state.public_cache = TTLCache()
+            app.state.demo_run = None
             app.state.usage = UsageWriter(
                 app.state.db, settings.usage_buffer_max, app.state.metrics
             )
