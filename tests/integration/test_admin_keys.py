@@ -88,6 +88,7 @@ async def test_unknown_key_id_is_404(gateway):
             headers=ADMIN,
         )
     assert r.status_code == 404
+    assert r.json()["error"]["code"] == "not_found"
 
 
 async def test_bearer_header_required_shape(gateway):

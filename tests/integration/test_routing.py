@@ -156,8 +156,10 @@ async def test_disabling_every_provider_gives_503(mock, make_gateway):
 
 
 async def test_unknown_provider_is_404_for_disable_and_enable(gateway):
-    assert (await admin_post(gateway, "/admin/providers/nope/disable")).status_code == 404
-    assert (await admin_post(gateway, "/admin/providers/nope/enable")).status_code == 404
+    for action in ("disable", "enable"):
+        r = await admin_post(gateway, f"/admin/providers/nope/{action}")
+        assert r.status_code == 404
+        assert r.json()["error"]["code"] == "not_found"
 
 
 async def test_status_shows_down_disabled_and_unconfigured(mock, make_gateway, tmp_path):

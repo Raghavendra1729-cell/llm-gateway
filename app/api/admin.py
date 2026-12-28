@@ -46,9 +46,7 @@ def key_out(row, used: int | None = None) -> dict:
     }
 
 
-async def forget_cached_key(request: Request, row) -> dict:
-    if row is None:
-        raise GatewayError(404, "invalid_request", "key not found")
+async def forget_cached_key(request: Request, row) -> None:
     settings = request.app.state.settings
     await auth.invalidate(
         request.app.state.redis,
@@ -57,7 +55,6 @@ async def forget_cached_key(request: Request, row) -> dict:
         settings.key_cache_ttl_s,
         request.app.state.key_cache_secret,
     )
-    return key_out(row)
 
 
 @router.post("/keys", status_code=201, response_model=KeyCreated)
@@ -88,9 +85,11 @@ async def list_keys(request: Request) -> list[dict]:
 async def patch_key(request: Request, key_id: UUID, body: KeyPatch) -> dict:
     changes = body.model_dump(exclude_unset=True)
     row = await keys.update(request.app.state.db, str(key_id), changes)
-    if row is not None:
-        audit(request, "patch_key " + ",".join(sorted(changes)), str(key_id))
-    return await forget_cached_key(request, row)
+    if row is None:
+        raise GatewayError(404, "not_found", "key not found")
+    audit(request, "patch_key " + ",".join(sorted(changes)), str(key_id))
+    await forget_cached_key(request, row)
+    return key_out(row)
 
 
 @router.get("/usage/summary")
@@ -149,7 +148,7 @@ async def list_requests(
 async def get_request(request: Request, request_id: str) -> dict:
     row = await usage_repo.get_request(request.app.state.db, request_id)
     if row is None:
-        raise GatewayError(404, "invalid_request", "request not found")
+        raise GatewayError(404, "not_found", "request not found")
     return row
 
 
@@ -165,7 +164,7 @@ async def provider_out(request: Request, name: str) -> dict:
 
 def known_provider(request: Request, name: str) -> None:
     if name not in request.app.state.providers.providers:
-        raise GatewayError(404, "invalid_request", "provider not found")
+        raise GatewayError(404, "not_found", "provider not found")
 
 
 @router.get("/providers")

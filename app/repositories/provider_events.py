@@ -16,7 +16,7 @@ async def record(pool: asyncpg.Pool, provider: str, event: str) -> None:
 
 async def recent(pool: asyncpg.Pool, provider: str, limit: int = 20) -> list[dict]:
     rows = await pool.fetch(
-        "select event, detail, created_at from provider_events where provider = $1"
+        "select event, created_at from provider_events where provider = $1"
         " order by id desc limit $2",
         provider,
         limit,

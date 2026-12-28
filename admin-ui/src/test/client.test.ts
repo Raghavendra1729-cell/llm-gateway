@@ -15,11 +15,11 @@ describe("request", () => {
   });
 
   it("turns an OpenAI-shaped error into an ApiError", async () => {
-    const body = { error: { message: "key not found", type: "invalid_request", code: "invalid_request" } };
+    const body = { error: { message: "key not found", type: "not_found", code: "not_found" } };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(body, 404)));
     const error = await request("/admin/keys/x", { adminKey: "k" }).catch((e) => e);
     expect(error).toBeInstanceOf(ApiError);
-    expect(error).toMatchObject({ status: 404, code: "invalid_request", message: "key not found" });
+    expect(error).toMatchObject({ status: 404, code: "not_found", message: "key not found" });
   });
 
   it("reports a network failure as a different error", async () => {
