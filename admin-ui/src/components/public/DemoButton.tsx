@@ -3,8 +3,10 @@ import { ApiError } from "../../api/client";
 import { startExampleRun, type Run } from "../../api/public";
 import { PUBLIC_PAGE } from "../../hooks/usePublicPage";
 import { useWait } from "../../hooks/useWait";
-import { sentence } from "../../lib/format";
+import { fullTime, sentence } from "../../lib/format";
+import { timeAgo } from "../../lib/run";
 import { Button } from "../Button";
+import { StatusDot } from "../StatusChip";
 import { WaitMessage } from "../WaitMessage";
 
 function describe(error: Error): string {
@@ -13,7 +15,24 @@ function describe(error: Error): string {
   return "The example run could not start. Try again in a minute.";
 }
 
-export function DemoButton({ run }: { run: Run | null }) {
+function When({ run, now }: { run: Run; now: string }) {
+  if (run.finished_at) {
+    return (
+      <p className="text-ink-2">
+        Last run <time dateTime={run.finished_at} title={fullTime(run.finished_at)}>{timeAgo(run.finished_at, now)}</time>
+      </p>
+    );
+  }
+  return (
+    <p className="flex items-center gap-2 text-ink-2">
+      <StatusDot dot="filled" tone="ok" />
+      <span className="font-medium text-ink">Live</span>
+      {run.requests.length + run.refused_at.length} of {run.total} done
+    </p>
+  );
+}
+
+export function DemoButton({ run, now }: { run: Run | null; now: string }) {
   const client = useQueryClient();
   const { wait, left, start, clear } = useWait();
   const { mutate, isPending, error } = useMutation({
@@ -34,11 +53,7 @@ export function DemoButton({ run }: { run: Run | null }) {
       <Button onClick={() => mutate()} disabled={busy || left > 0}>
         {busy ? "Sending example traffic" : "Run example traffic"}
       </Button>
-      {live && (
-        <p className="text-sm text-ink-2">
-          {run.requests.length + run.refused_at.length} of {run.total} done
-        </p>
-      )}
+      {run && <When run={run} now={now} />}
       <p role="status" className="text-sm text-ink-2">
         {problem || (live && <span className="sr-only">The run is going. It takes about 25 seconds.</span>)}
       </p>

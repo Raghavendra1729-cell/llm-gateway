@@ -3,7 +3,6 @@ import type { Run, RunRequest } from "../../api/public";
 import { useNewIds } from "../../hooks/useNewIds";
 import { formatAdded, formatMs, formatNumber, fullTime } from "../../lib/format";
 import { endedAt } from "../../lib/run";
-import { providerMs } from "../../lib/timing";
 import { Button } from "../Button";
 import { DataTable, type Column } from "../DataTable";
 import { RequestStatusChip } from "../RequestStatusChip";
@@ -29,7 +28,6 @@ const columnsFor = (run: Run): Column<RunRequest>[] => [
   },
   { header: "Failovers", align: "right", hideOnPhone: true, cell: (r) => (r.failovers > 0 ? formatNumber(r.failovers) : DASH) },
   { header: "Gateway", align: "right", hideOnPhone: true, cell: (r) => formatAdded(r.gateway_ms) },
-  { header: "Provider time", align: "right", hideOnPhone: true, cell: (r) => formatMs(providerMs(r)) },
   { header: "Total", align: "right", cell: (r) => formatMs(r.total_ms) },
 ];
 
