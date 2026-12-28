@@ -8,7 +8,7 @@ How I check that the gateway does what [REQUIREMENTS.md](REQUIREMENTS.md) says. 
 docker compose up -d postgres redis
 source .venv/bin/activate
 pytest -q                                  # unit + integration, skips the 50-run check
-pytest -q tests/unit                       # no Docker needed
+pytest -q -m "not integration"             # no Docker needed
 LIMIT_TEST_RUNS=50 pytest -q -m concurrency
 pytest -q tests/integration/test_provider_killed.py -rP   # prints kill timings
 ```

@@ -32,7 +32,7 @@ async def test_graceful_shutdown_cancels_open_stream_and_flushes_usage(
         database_url=TEST_DB_URL,
         redis_url=TEST_REDIS_URL,
         admin_key=ADMIN_KEY,
-        providers_file=str(providers),
+        providers_file=providers,
         log_level="WARNING",
     )
     app = create_app(settings)
