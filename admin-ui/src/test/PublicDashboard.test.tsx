@@ -3,6 +3,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
+// The app loads these pages on demand. Compiled up front, no test has to wait for them.
+import "../AdminApp";
 import { App } from "../App";
 import type { PublicPage, TryResult } from "../api/public";
 import { createQueryClient } from "../api/queryClient";
@@ -179,8 +181,7 @@ it("links the login button to the admin area, and the admin area asks for the ke
   const button = screen.getByRole("link", { name: "Admin login" });
   expect(button).toHaveAttribute("href", "/admin");
   await userEvent.click(button);
-  // The admin pages are loaded only now.
-  expect(await screen.findByLabelText("Admin key", undefined, { timeout: 5000 })).toBeInTheDocument();
+  expect(await screen.findByLabelText("Admin key")).toBeInTheDocument();
 });
 
 it("puts the time the gateway added first, next to the provider's time", async () => {

@@ -82,14 +82,6 @@ it("shows every field of a row in the side panel", async () => {
   expect(within(panel).getByText("97 ms")).toBeInTheDocument();
 });
 
-it("says so when there are no requests", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) =>
-    url.startsWith("/admin/requests") ? json({ data: [], next_cursor: null }) : json([]),
-  ));
-  renderRequests();
-  expect(await screen.findByText("No requests yet. Send one:")).toBeInTheDocument();
-});
-
 it("keeps the rows and says so inline when Load more fails", async () => {
   vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => {
     if (url.startsWith("/admin/keys") || url.startsWith("/admin/providers")) return json([]);

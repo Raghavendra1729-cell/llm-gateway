@@ -67,7 +67,7 @@ export function OverviewPage() {
 
   return (
     <>
-      <PageTitle note="Real traffic of all keys, updated every 5 seconds.">Overview</PageTitle>
+      <PageTitle note="Traffic of all keys, updated every 5 seconds.">Overview</PageTitle>
       {failed[0] && (
         <ErrorState
           error={failed[0].error!}

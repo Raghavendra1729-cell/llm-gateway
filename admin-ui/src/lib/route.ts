@@ -36,7 +36,7 @@ const STOP_NOTES: Record<StepName, string> = {
   Provider: "No provider answered.",
 };
 
-export function errorCode(body: unknown): string {
+function errorCode(body: unknown): string {
   const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
   return typeof code === "string" ? code : "";
 }
