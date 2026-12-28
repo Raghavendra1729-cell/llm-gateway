@@ -7,7 +7,7 @@ import { json, refused } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
 
-const summary = { day: "2026-12-14", requests: 0, prompt_tokens: 0, completion_tokens: 0, failovers: 0, per_minute: [] };
+const summary = { day: "2026-12-14", requests: 0, prompt_tokens: 0, completion_tokens: 0, failovers: 0, per_minute: [], refused: {}, refused_per_minute: [] };
 
 async function open() {
   render(

@@ -35,6 +35,8 @@ const summary: Summary = {
     { minute: minuteAgo(5), provider: "healthy", requests: 12 },
     { minute: minuteAgo(3), provider: "back", requests: 4 },
   ],
+  refused: {},
+  refused_per_minute: [],
 };
 
 const renderLanes = () => render(<MemoryRouter><ProviderLanes providers={providers} summary={summary} /></MemoryRouter>);

@@ -42,8 +42,8 @@ export type Summary = {
   completion_tokens: number;
   failovers: number;
   per_minute: MinuteCount[];
-  refused?: Partial<Record<string, number>>;
-  refused_per_minute?: RefusedMinute[];
+  refused: Record<string, number>;
+  refused_per_minute: RefusedMinute[];
 };
 
 export type UsageRecord = {

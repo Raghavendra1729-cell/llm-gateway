@@ -7,7 +7,7 @@ import { json, renderPage } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
 
-const empty = { day: "2026-12-14", requests: 0, prompt_tokens: 0, completion_tokens: 0, failovers: 0, per_minute: [] };
+const empty = { day: "2026-12-14", requests: 0, prompt_tokens: 0, completion_tokens: 0, failovers: 0, per_minute: [], refused: {}, refused_per_minute: [] };
 
 const provider: Provider = {
   name: "sasta", state: "up", breaker: "closed", consecutive_failures: 0, since: null,
@@ -53,18 +53,10 @@ it("shows the day's figures and the latest requests", async () => {
   expect(screen.getByText("1 → 5")).toBeInTheDocument();
 });
 
-it("leaves out the refused figure when the backend does not send it", async () => {
-  serve(empty, [provider]);
-  renderPage(<OverviewPage />);
-  await screen.findByText("sasta");
-  expect(screen.queryByText("refused")).not.toBeInTheDocument();
-});
-
-it("shows refusals in words when present", async () => {
+it("adds up the refusals and names the reasons in words", async () => {
   serve({ ...empty, requests: 10, refused: { rate_limited: 4, budget_exceeded: 1 } }, [provider]);
   renderPage(<OverviewPage />);
-  expect(await screen.findByText("refused")).toBeInTheDocument();
-  expect(screen.getByText("5")).toBeInTheDocument();
+  expect(await screen.findByText("5")).toBeInTheDocument();
   expect(screen.getByText("Rate limited: 4")).toBeInTheDocument();
   expect(screen.getByText("Over daily budget: 1")).toBeInTheDocument();
 });
