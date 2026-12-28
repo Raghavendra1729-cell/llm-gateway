@@ -38,17 +38,17 @@ Caddy also reads extra site files from `caddy-sites/*.caddy`, which is how Diabl
 
 ```mermaid
 flowchart TD
-    A["git push to main"] --> B["CI: tests, UI, config checks,<br/>Trivy scan of the repo"]
-    B -->|"anything fails"| X1["Nothing is pushed or deployed"]
-    B --> C["Image job on an arm64 runner:<br/>build once, import the app in it,<br/>Trivy scan of that image"]
+    A["git push to main"] --> B["CI: tests, UI,<br/>config checks,<br/>repo scan"]
+    B -->|"anything fails"| X1["Nothing is pushed<br/>or deployed"]
+    B --> C["Image job, arm64:<br/>build once, import<br/>the app, scan<br/>that image"]
     C -->|"build error or finding"| X1
     C --> D["Push to ghcr.io,<br/>hand on the digest"]
-    D --> G["deploy.yml, over ssh:<br/>vm-deploy, then scripts/deploy.sh"]
-    G -->|"pull or dump fails,<br/>wrong or older commit"| X3["Refused, the running<br/>version is untouched"]
-    G --> H["Replace the containers, wait for health,<br/>check the version from inside"]
-    H -->|"fails"| R1["deploy.sh puts the old version<br/>back, the run is red"]
-    H --> I["The workflow checks the public<br/>URL for up to 2 minutes"]
-    I -->|"fails"| R2["The workflow rolls back<br/>over ssh, the run is red"]
+    D --> G["deploy.yml by ssh:<br/>vm-deploy, then<br/>scripts/deploy.sh"]
+    G -->|"pull or dump fails,<br/>wrong or older commit"| X3["Refused, running<br/>version untouched"]
+    G --> H["Replace the<br/>containers, wait<br/>for health, check<br/>the version"]
+    H -->|"fails"| R1["deploy.sh puts the<br/>old version back,<br/>the run is red"]
+    H --> I["The workflow asks<br/>the public URL for<br/>up to 2 minutes"]
+    I -->|"fails"| R2["The workflow rolls<br/>back over ssh,<br/>the run is red"]
     I --> J["Live"]
 ```
 
