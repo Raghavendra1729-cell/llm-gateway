@@ -141,7 +141,7 @@ No body. It starts a run in the background and returns at once with the `run` fi
 
 - **The run** spreads 45 requests over about 25 s, at most 3 at a time. Each has an app label sent as `X-Request-Id: demo-<run id>-<n>-<app>`, an alias (`demo-fast`, `demo-chat` or `demo-long`), a varying prompt and `max_tokens`, and a `user`.
 - **A burst:** `chat-app` sends 10 requests as the one user `chat-app`, so a per-user limit on the example key shows up as refusals.
-- **One at a time.** While a run is going, every visitor who asks gets that run, and it does not count as their own. A run that a restart cuts off is not shown, and its rows go after 30 minutes.
+- **One at a time.** While a run is going, every visitor who asks gets that run, and it does not count as their own. A run that a restart cuts off, or in which every request was refused, is not kept, and its rows go after 30 minutes.
 - **429 `demo_limited`** (with `Retry-After`) after one run in the last minute from the same address or 50 runs in a UTC day.
 - **503** `demo_disabled` when `DEMO_KEY` is empty or not a key in the gateway, `demo_unavailable` when Redis cannot be read.
 

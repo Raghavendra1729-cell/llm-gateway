@@ -83,8 +83,7 @@ def public_run(run: DemoRun, live: bool) -> dict:
 
 
 async def shown_run(request: Request, key_id: str) -> dict | None:
-    """The run on the page: the one that is going, or else the last one that finished. A finished
-    run without a single recorded request has nothing to show."""
+    """The run on the page: the one that is going, or else the last one that finished."""
     state = request.app.state
     going = state.demo_run
     run = going or await cached(request, "last_run", lambda: demo_runs.last(state.db, key_id))
@@ -96,8 +95,6 @@ async def shown_run(request: Request, key_id: str) -> dict | None:
         lambda: public_stats.run_requests(state.db, key_id, run.run_id),
         LIVE_TTL_S if going else STATS_TTL_S,
     )
-    if not going and not requests:
-        return None
     return {**public_run(run, live=run is going), "requests": requests}
 
 

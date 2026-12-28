@@ -88,6 +88,11 @@ async def wait_until_finished(gw, started_at: str) -> dict:
     raise AssertionError("the example run did not finish")
 
 
+async def wait_until_none_is_going(gw) -> None:
+    while gw.app.state.demo_run is not None:
+        await asyncio.sleep(0.05)
+
+
 @pytest.fixture
 async def seeded(mock, make_gateway, tmp_path):
     """The example key has a finished run of two requests, another key has real traffic."""
@@ -192,11 +197,6 @@ async def test_without_a_run_the_page_says_so_and_still_has_the_limits(gateway):
     page = await get_page(gateway)
     assert page["run"] is None
     assert page["limits"]["rpm"] == 1000
-
-
-async def test_a_finished_run_without_a_recorded_request_is_not_shown(seeded):
-    await sql("delete from usage_records")
-    assert (await get_page(seeded))["run"] is None
 
 
 async def test_without_an_example_key_the_page_is_empty_even_with_real_traffic(gateway):
@@ -385,14 +385,28 @@ async def test_a_run_cut_off_by_a_restart_leaves_the_one_before_on_the_page(
     await wait_until_finished(after, next_run.json()["started_at"])
 
 
+async def test_a_run_that_was_refused_completely_does_not_replace_the_last_one(with_runs):
+    """That happens when the example key has used up its daily budget."""
+    key_id = with_runs.demo["id"]
+    await add_finished_run(key_id, OLDER_RUN)
+    await add_row(key_id, f"demo-{OLDER_RUN}-0-search", prompt_tokens=1000)
+    await sql("update api_keys set daily_tokens = 1000 where id = $1::uuid", key_id)
+
+    assert (await post_demo(with_runs)).status_code == 200
+    refused = with_runs.app.state.demo_run
+    await wait_until_none_is_going(with_runs)
+    assert len(refused.refused_at) == 45
+    run = (await get_page(with_runs))["run"]
+    assert (run["live"], run["refused_at"], len(run["requests"])) == (False, [1.2, 1.4], 1)
+
+
 async def test_a_run_that_cannot_be_saved_does_not_block_the_next_one(with_runs, monkeypatch):
     async def broken(*args):
         raise asyncpg.InterfaceError("down")
 
     monkeypatch.setattr(demo_runs, "save", broken)
     assert (await post_demo(with_runs, "10.0.0.1")).status_code == 200
-    while with_runs.app.state.demo_run is not None:
-        await asyncio.sleep(0.05)
+    await wait_until_none_is_going(with_runs)
     assert (await get_page(with_runs))["run"] is None
     assert (await post_demo(with_runs, "10.0.0.2")).json()["live"] is True
 

@@ -183,10 +183,11 @@ def start(state, key_id: str) -> DemoRun:
 async def play(state, key_id: str, run: DemoRun) -> None:
     base_url = state.settings.demo_base_url.rstrip("/")
     try:
-        await send_all(state.http, base_url, state.settings.demo_key, run)
-        finished_at = datetime.now(UTC)
-        await asyncio.sleep(SETTLE_S)
-        await demo_runs.save(state.db, key_id, replace(run, finished_at=finished_at))
+        # A run without one answer (the key's daily budget is used up) must not replace a good one.
+        if await send_all(state.http, base_url, state.settings.demo_key, run):
+            finished_at = datetime.now(UTC)
+            await asyncio.sleep(SETTLE_S)
+            await demo_runs.save(state.db, key_id, replace(run, finished_at=finished_at))
     except DB_ERRORS as exc:
         log.warning("could not save the example run", extra={"reason": type(exc).__name__})
     finally:
@@ -236,19 +237,22 @@ async def try_case(
     }
 
 
-async def send_all(client: httpx.AsyncClient, base_url: str, key: str, run: DemoRun) -> None:
+async def send_all(client: httpx.AsyncClient, base_url: str, key: str, run: DemoRun) -> bool:
+    """Sends the requests of a run and says whether at least one was answered."""
     gate = asyncio.Semaphore(CONCURRENCY)
     began = time.monotonic()
 
-    async def one(n: int, offset: float, app: str, user: str) -> None:
+    async def one(n: int, offset: float, app: str, user: str) -> bool:
         await asyncio.sleep(max(0.0, offset - (time.monotonic() - began)))
         request_id = f"{request_ids(run.run_id)}{n}-{app}"
         async with gate:
             try:
                 r = await send(client, base_url, key, request_body(app, user), request_id)
-                if r.status_code == 429:
-                    run.refused_at.append(round(time.monotonic() - began, 1))
             except httpx.HTTPError as exc:
                 log.warning("an example request got no answer", extra={"reason": repr(exc)})
+                return False
+            if r.status_code == 429:
+                run.refused_at.append(round(time.monotonic() - began, 1))
+            return r.status_code == 200
 
-    await asyncio.gather(*(one(n, *item) for n, item in enumerate(plan())))
+    return any(await asyncio.gather(*(one(n, *item) for n, item in enumerate(plan()))))
