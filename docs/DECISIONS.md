@@ -18,7 +18,7 @@ Each entry says what I chose, the main alternative I rejected, and why.
 
 ## D3. Redis down or slow: fall back only when it refused
 
-- **Choice:** If the connection was refused or the host did not resolve, no command reached Redis, so I use in-process buckets capped at `FALLBACK_RPM` (10) for requests and the per-user limit, and the request's token estimate for tokens. Anything else (timeout, dropped connection, no free pool connection) returns 503 `limiter_unavailable`. After a failure Redis is skipped for `REDIS_RETRY_S` (5 s). The paths are drawn in [ARCHITECTURE.md](ARCHITECTURE.md#when-redis-refuses-or-hangs).
+- **Choice:** If the connection was refused or the host did not resolve, no command reached Redis, so I use in-process buckets: at most `FALLBACK_RPM` (10) requests a minute for a key and for a user, and the key's own tokens per minute. Anything else (timeout, dropped connection, no free pool connection) returns 503 `limiter_unavailable`. After a failure Redis is skipped for `REDIS_RETRY_S` (5 s). The paths are drawn in [ARCHITECTURE.md](ARCHITECTURE.md#when-redis-refuses-or-hangs).
 - **Rejected:** Falling back on every error (a paused Redis later ran queued scripts and more than the limit passed). Blocking everything (Diablo would go down because of a cache server).
 - **Why:** A refused connection means nothing happened. A timeout means Redis may still run my script, so I refuse for a few seconds rather than break the limit.
 - **Note:** The daily budget is not checked in the fallback, and fallback buckets are per process. `localhost` can resolve to two addresses and report one combined error, so the default `REDIS_URL` uses `127.0.0.1`.
@@ -109,7 +109,7 @@ Each entry says what I chose, the main alternative I rejected, and why.
 
 ## D16. Graceful shutdown
 
-- **Choice:** uvicorn `--timeout-graceful-shutdown 10`, Compose `stop_grace_period: 30s`. Open streams are cancelled after 10 s, the gateway waits up to 2 s for them to end and queue their rows, the usage queue and refusal counters flushed. `tests/integration/test_shutdown.py` covers it.
+- **Choice:** uvicorn `--timeout-graceful-shutdown 10`, Compose `stop_grace_period: 30s`. Open streams are cancelled after 10 s, the gateway waits up to 2 s for them to end and queue their rows, and then writes the usage queue and the refusal counters. `tests/integration/test_shutdown.py` covers it.
 - **Rejected:** uvicorn's default, which waits for every stream to end. Docker kills the container after its own 10 s, so a long stream was killed before its row was written.
 - **Why:** A normal restart should lose no accounting.
 
@@ -121,7 +121,7 @@ Each entry says what I chose, the main alternative I rejected, and why.
 
 ## D18. Aliases: main, small, mock
 
-- **Choice:** Clients ask for an alias; `providers.yaml` maps it. `main` = hf then sasta, `small` = sasta then hf, `mock` = mock then mock-b (tests and demos). A provider with an empty `api_key_env` is skipped. With no usable real provider the caller gets 503 `no_provider_available`.
+- **Choice:** Clients ask for an alias; `providers.yaml` maps it. `main` = hf then sasta, `small` = sasta then hf, `mock` = mock then mock-b (tests and demos). A provider whose key variable is empty is skipped. With no usable real provider the caller gets 503 `no_provider_available`.
 - **Rejected:** The mock inside `main`/`small` (a demo could look real).
 - **Why:** I can change providers without touching Diablo.
 - **Note:** Diablo sends `main` for its chat turns and `small` for one short email-cleanup call, so with `HF_TOKEN` set every chat turn goes to Hugging Face first and spends credit.
@@ -147,7 +147,7 @@ Each entry says what I chose, the main alternative I rejected, and why.
 ## D22. Stack
 
 - **Choice:** Python 3.13 and FastAPI, asyncpg with hand-written SQL and numbered migrations, one VM with Compose, a real mock provider with runtime controls, k6 for load.
-- **Rejected:** Go (learning cost), an ORM and Alembic (four tables), Kubernetes, patching HTTP in tests, a Python load tool (it could be the bottleneck).
+- **Rejected:** Go (learning cost), an ORM and Alembic (five tables), Kubernetes, patching HTTP in tests, a Python load tool (it could be the bottleneck).
 - **Why:** Smallest real thing. Postgres, Redis and both mocks publish on 127.0.0.1 only.
 - **Note:** It is a single process, so the breaker, health, fallback buckets, refusal counters and the usage queue are per process.
 
@@ -159,7 +159,7 @@ Each entry says what I chose, the main alternative I rejected, and why.
 
 ## D24. Dashboard: one live indicator
 
-- **Choice:** A top-bar dot reads the TanStack Query cache: "Live, updated 3 s ago" or "Reconnecting". A red banner only shows when a page has no data yet. Data older than 15 s is dimmed.
+- **Choice:** A top-bar dot reads the TanStack Query cache: "Live, updated 3 s ago" or "Reconnecting". A red banner only shows when a page has no data yet. When the gateway stops answering, the keys, refusals and providers pages say after 15 s from when their numbers are.
 - **Rejected:** A banner per failed section (two on the overview, both read by screen readers).
 - **Why:** One place answers "is this live", and old numbers stay on screen.
 
@@ -167,7 +167,7 @@ Each entry says what I chose, the main alternative I rejected, and why.
 
 - **Choice:** Limits (requests and tokens per minute, per-user, daily budget) belong to the gateway key and are checked there, before any provider is called.
 - **Rejected:** A limiter inside Diablo and one inside Sasta Ollama, each with its own counters.
-- **Why:** Both projects call models, and the provider's cost and capacity are shared, so one budget per key has to be counted in one place. A limit inside each app cannot see what the other spent, cannot stop a leaked key (the gateway can revoke it at once), and would need the same code twice. A caller that is slow or buggy cannot skip a limit that it does not enforce itself.
+- **Why:** Both projects call models, and the provider's cost and capacity are shared, so one budget per key has to be counted in one place. A limit inside each app cannot see what the other spent, cannot stop a leaked key (the gateway can revoke it at once), and would need the same code twice. A bug in one app cannot switch the limit off, because the app does not enforce it.
 - **Note:** The apps handle a 429 and read `Retry-After`. D3 says what happens when Redis is down.
 
 ## D26. One admin key, with failed logins limited per address
@@ -188,11 +188,11 @@ Each entry says what I chose, the main alternative I rejected, and why.
   - Counting every call (the dashboard polls every 5 s).
   - Failing closed when Redis is down.
 - **Why:** The real protection is the key: 32 random characters from `secrets.token_urlsafe` is about 190 bits, which no number of HTTP requests gets through. The limit is a second layer for a weaker key and turns floods of guesses into cheap 429s. When Redis is down or slow I fall back to the in-process bucket for every kind of failure, unlike D3: a few extra attempts during a Redis problem cost nothing, while refusing everyone would lock me out when I need the dashboard most.
-- **Note:** Behind a proxy `TRUST_X_FORWARDED_FOR` must be on, or all visitors share the proxy's bucket. With no proxy in front it must stay off, or a caller can pick a new address for every guess. People behind one address share its bucket, so wrong keys from there can lock the dashboard for up to 10 minutes.
+- **Note:** Behind a proxy `TRUST_X_FORWARDED_FOR` must be on, or all visitors share the proxy's bucket. With no proxy in front it must stay off, or a caller can pick a new address for every guess. People behind one address share its bucket, so wrong keys from there lock the dashboard until an attempt comes back, about a minute after the last wrong one. The overview sends four calls at once and each needs a free attempt, so right after 7 to 9 wrong keys some of them can get a 429.
 
 ## D27. Dashboard: confirm what stops traffic, keep filters in the URL
 
-- **Choice:** Disabling a key or a provider asks once, inline, and says what will happen; enabling does not ask. Request filters, the refusal reason and the key search live in the query string, so a reload or a shared link keeps them; the admin key never goes there. Every time on the page uses one format: the time alone for today, with the day otherwise, local time, and the full date with the time zone on hover. Keys are listed newest first, so a new key lands at the top and is marked.
+- **Choice:** Disabling a key or a provider asks once, inline, and says what will happen; enabling does not ask. Request filters, the refusal reason and the key search live in the query string, so a reload or a shared link keeps them; the admin key never goes there. Times are local, with the day only when it is not today, and the full date with the time zone on hover. The provider views say how long ago something was. Keys are listed newest first, so a new key lands at the top and is marked.
 - **Rejected:** `window.confirm` (cannot be styled or tested, and it blocks the page). A separate page for a new key.
 - **Why:** A mis-click on a production key stops a caller at once. A reload logs me out ([D26](#d26-one-admin-key-with-failed-logins-limited-per-address)); filters in the query string are still there after it.
 
@@ -219,9 +219,10 @@ How a commit reaches the server is in [DEPLOYMENT.md](DEPLOYMENT.md). These are 
 
 ## The public dashboard
 
-The site's root is a working example that anyone can open without logging in. A button sends 45 requests over about 25 seconds through the real gateway path to a simulated provider, and a second panel sends one request at a time and shows the exact status, headers and JSON. [API.md](API.md#public-no-auth) has the endpoints and their fields.
+The site's root is open to anyone. It shows what I measured, and then a working example: one panel sends one request at a time and shows the exact status, headers and JSON, and a button sends 45 requests over about 25 seconds through the real gateway path to two simulated providers. [API.md](API.md#public-no-auth) has the endpoints and their fields.
 
-- **Only example data.** Every public number comes from the gateway key in `DEMO_KEY`, so a visitor cannot see real tokens or keys. Rows show the key as `demo`, without IP addresses, request ids or provider error text.
+- **Measured numbers come from files.** The load test figures at the top are copied from result files by a script (`scripts/measured.py`), and a test in CI compares them. A typed number gets old and nobody notices. The script names its files: with "the newest file", one run on a busy laptop would be on the front page.
+- **Only example data.** Every number below them comes from the gateway key in `DEMO_KEY`, so a visitor cannot see real tokens or keys. The rows carry no key, address or request id.
 - **A simulated provider, zero real tokens.** The demo key uses the `demo-*` aliases, which go to `sim-a` and `sim-b`: the test mock, mounted inside the gateway at `/sim`, with 150 to 900 ms of latency and about 8% failures so errors and failover appear. `/sim` answers only callers on the same machine.
 - **A run looks like real traffic.** Each request belongs to one of four made-up apps, and one of them sends a burst, so a per-user limit shows up as refused requests.
 - **A visitor starts it.** Loading the page does not start a run, because every crawler would spend one.

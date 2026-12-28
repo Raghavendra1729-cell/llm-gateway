@@ -18,12 +18,12 @@ How I watch the gateway, the server, the databases and the public sites. What to
 ## How it is wired
 
 ```mermaid
-flowchart LR
-    A["Gateway and Diablo<br/>/metrics"] --> P["Prometheus<br/>15 days or 4 GB"]
-    E["Caddy, and exporters for<br/>server, containers, Postgres,<br/>Redis and public URLs"] --> P
+flowchart TB
+    A["/metrics of Diablo<br/>and the gateway"] --> P["Prometheus<br/>15 days or 4 GB"]
+    E["Caddy, and the<br/>exporters for host,<br/>containers, stores<br/>and public URLs"] --> P
+    L["Container logs"] --> AL["Alloy"] --> LO["Loki<br/>3 days"] --> G
     P -->|"rules"| AM["Alertmanager"]
     P --> G["Grafana"]
-    L["Container logs"] --> AL["Alloy"] --> LO["Loki<br/>3 days"] --> G
     G -->|"one dashboard,<br/>through Caddy"| V["Everybody"]
     G -->|"all dashboards,<br/>ssh tunnel"| T["My laptop"]
 ```
@@ -47,13 +47,13 @@ Bearer tokens for scraping the gateway and Diablo live in `monitoring/metrics_to
 | Name | Type | Labels | What it tells you |
 |---|---|---|---|
 | `gateway_requests_total` | counter | `alias`, `provider`, `status` | every chat request that ended. `provider` is `none` when no provider was tried |
-| `gateway_added_latency_seconds` | histogram | none | time the gateway itself added to a request. For a stream this includes waiting for a client that reads slowly |
+| `gateway_added_latency_seconds` | histogram | none | time the gateway itself added to a request, from after the key check, in whole milliseconds. For a stream this includes waiting for a client that reads slowly |
 | `gateway_ttft_seconds` | histogram | `provider` | time to the first chunk with output; for non-streaming, until the whole answer arrived |
 | `gateway_tokens_total` | counter | `direction` (`prompt`, `completion`) | tokens served |
-| `gateway_rate_limited_total` | counter | `kind` | 429s by `error.code`: `rate_limit_exceeded`, `user_rate_limit_exceeded`, `budget_exceeded`. It does not count the two 503 refusals |
+| `gateway_rate_limited_total` | counter | `kind` | 429s by `error.code`: `rate_limit_exceeded`, `user_rate_limit_exceeded`, `budget_exceeded`. It does not count the 503 refusals |
 | `gateway_refused_total` | counter | `reason` | every request refused at admission, by `error.code` |
 | `gateway_failovers_total` | counter | `from_provider`, `to_provider` | requests moved to the next provider |
-| `gateway_provider_up` | gauge | `provider` | 1 when the provider can take traffic |
+| `gateway_provider_up` | gauge | `provider` | 1 when the provider is not down or disabled. The breaker has its own gauge |
 | `gateway_breaker_open` | gauge | `provider` | 1 when its breaker is open |
 | `gateway_usage_slots_held` | gauge | none | requests in flight holding a place for their usage row; 0 when idle |
 | `gateway_usage_rows_unwritten` | gauge | none | usage rows queued or being written, not yet in Postgres |
@@ -100,7 +100,7 @@ Rules live in `monitoring/rules/gateway.yml` (app) and `monitoring/rules/infrast
 | `SiteDown` | A public `/ready` probe does not answer HTTP 200 | `2m` | `critical` |
 | `SiteSlow` | Average `/ready` probe duration over 5 minutes is above 2 s | `10m` | `warning` |
 | `CertificateExpiring` | A TLS certificate expires in less than 14 days | `1h` | `warning` |
-| `BackupStale` | The last good gateway database dump is more than 26 hours old | `30m` | `warning` |
+| `BackupStale` | The last good database dump of the gateway or of Diablo is more than 26 hours old | `30m` | `warning` |
 
 `SiteDown` waits 2 minutes so a short deploy restart or one dropped probe does not fire a critical alert. `ContainerRestarting` counts start-time changes on the same container series, so a normal deploy (which creates a new container) does not trigger it while a crash loop does. `BackupStale` uses 26 hours because cron runs once a night, leaving a 2-hour margin before flagging a missed dump.
 

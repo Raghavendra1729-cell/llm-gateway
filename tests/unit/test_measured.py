@@ -27,3 +27,8 @@ def test_the_readme_has_the_same_numbers():
 def test_the_rollback_time_is_the_one_in_the_deployment_document():
     document = (measured.ROOT / "docs" / "DEPLOYMENT.md").read_text()
     assert f"put the previous image back after {measured.ROLLBACK_S} s" in document
+
+
+def test_every_result_file_is_named_in_the_load_test_document():
+    document = (measured.ROOT / "docs" / "load-test.md").read_text()
+    assert [file.name for file in measured.RESULTS.iterdir() if file.name not in document] == []

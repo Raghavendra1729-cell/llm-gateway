@@ -100,7 +100,7 @@ When a provider answers with a 4xx other than 401, 402, 403, 404 or 429 (or a 20
 
 `state` is `up` when the last good answer or ping is at most 10 minutes old, `idle` when nothing recent shows that the provider works, and `down` when the gateway will not use it. A provider without a health URL, like the Hugging Face router, goes to `idle` when nobody sends it a request: the gateway does not spend tokens to check it.
 
-`healthy` only means that the gateway would try the provider, so it stays true while the state is `idle`. It is also not live. A provider is marked down after two failed pings in a row, one every `HEALTH_INTERVAL_S` (5 s by default, `.env.example`) with a 2 s ping timeout. After a provider dies it can still show `healthy: true` for about 10 s when connections are refused, and up to about 14 s when it hangs instead. A failed chat request does not change `healthy` by itself; it only counts toward the breaker, which makes `healthy` false after 5 failures in 30 s.
+`healthy` only means that the gateway would try the provider, so it stays true while the state is `idle`. It is also not live. A provider is marked down after two failed pings in a row, one every `HEALTH_INTERVAL_S` (5 s by default, `.env.example`) with a 2 s ping timeout. After a provider dies it can still show `healthy: true` for about 10 s when connections are refused, and up to about 14 s when it hangs instead. A failed chat request only counts toward the breaker, which makes `healthy` false after 5 failures in 30 s. The exception is a 401, 402 or 403, which marks the provider down at once.
 
 The `/metrics` series are listed in [OBSERVABILITY.md](OBSERVABILITY.md#gateway-metrics).
 
@@ -204,7 +204,7 @@ GET /admin/refusals?status=rate_limited&limit=2
 
 `status` is one of `rate_limited`, `user_rate_limited`, `budget_exceeded`, `limiter_unavailable`, `usage_backlog_full`. These are counters per minute, key and reason, not rows ([D15](DECISIONS.md#d15-refused-requests-are-counters-not-rows)).
 
-Usage row `status` values: `ok`, `upstream_error`, `upstream_timeout`, `upstream_rejected`, `no_provider_available` (after admission, every target was skipped), `stream_error`, `client_cancelled`. Requests refused at admission (401, 400, 429, the 503s above) write no usage row; the five refusal reasons are counted instead.
+Usage row `status` values: `ok`, `upstream_error`, `upstream_timeout`, `upstream_rejected`, `no_provider_available` (admitted, but every provider for it was skipped or had no free connection), `stream_error`, `client_cancelled`. Requests refused at admission (401, 400, 429, the 503s above) write no usage row; the five refusal reasons are counted instead.
 
 ## A walk through it on a laptop
 

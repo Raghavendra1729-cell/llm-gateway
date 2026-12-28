@@ -6,19 +6,20 @@ How the gateway works inside, and where it runs. How a commit gets onto the serv
 
 ```mermaid
 flowchart TD
-    A["POST /v1/chat/completions<br/>Auth: is the key good?"]
+    A["Chat request:<br/>is the key good?"]
     A -->|"no"| E1["401"]
-    A -->|"yes"| R["Router: providers of the alias<br/>that fit and are usable"]
+    A -->|"yes"| R["Router: providers<br/>of the alias that fit<br/>and are usable"]
     R -->|"unknown model,<br/>or none usable"| E2["400 or 503"]
     R --> Q["Reserve a place in<br/>the usage queue"]
     Q -->|"queue full"| E3["503"]
-    Q --> L["Admit: one Lua script checks<br/>requests, tokens, budget, user"]
+    Q --> L["Admit: one Lua<br/>script checks<br/>requests, tokens,<br/>budget and user"]
     L -->|"over a limit,<br/>or Redis unsure"| E4["429 or 503"]
     L --> P["Call a provider"]
-    P -->|"failed before the first chunk:<br/>next provider"| P
-    P --> S["Relay the answer"]
-    P -->|"all failed: error<br/>of the last failure"| CL
-    S --> CL["Call.finish: queue the usage row,<br/>settle the limits by real usage"]
+    P -->|"it answers"| S["Relay the answer"]
+    P -->|"it fails before<br/>the first chunk"| N{"Another<br/>target?"}
+    N -->|"yes"| P
+    N -->|"no: error of<br/>the last failure"| CL
+    S --> CL["Call.finish: queue<br/>the usage row and<br/>settle the limits"]
     CL -->|"background writer,<br/>in batches"| PG[("Postgres")]
 ```
 
@@ -37,7 +38,7 @@ The router runs before the queue and the limits, so a request for an unknown mod
 | `mock_provider/` | A fake OpenAI-style provider for the tests, the load tests and the public example |
 | `scripts/`, `ops/` | Deploy, backup and setup scripts, the deploy key's command |
 | `monitoring/` | Prometheus, Grafana, Loki and Alloy config |
-| `loadtest/` | k6 scripts and results |
+| `loadtest/` | k6 scripts and results. `scripts/measured.py` copies the numbers for the public page out of them |
 
 The route in `app/api/chat.py` also watches for a client that leaves, because Starlette does not cancel a handler then. The modules in `app/services/`:
 
@@ -168,7 +169,7 @@ The refusal counters are held in process and written with one upsert every `REFU
 
 | Key | Value |
 |---|---|
-| `key:{hmac}` | JSON of the key record, TTL `KEY_CACHE_TTL_S`; or `revoked`, a tombstone written when a key is turned off |
+| `key:{hmac}` | JSON of the key record, TTL `KEY_CACHE_TTL_S`; or `revoked`, a tombstone written when a key is turned off; or `unknown` for 10 s when there is no such key |
 | `rl:req:{key_id}` | request bucket |
 | `rl:tok:{key_id}` | token bucket |
 | `rl:user:{key_id}:{h}` | per-user request bucket |
@@ -189,15 +190,18 @@ A key is `gw_` plus a random string. Only its sha256 is stored, plus a 10 charac
 
 ```mermaid
 flowchart TD
-    T["Bearer token"] -->|"not gw_ plus<br/>32 characters"| N["401 invalid_api_key"]
-    T --> C["Redis: GET key:{hmac}"]
+    T["Bearer token"]
+    T -->|"gw_ plus<br/>32 characters"| C["Redis:<br/>GET key:{hmac}"]
+    T -->|"any other shape"| N1["401<br/>invalid_api_key"]
     C -->|"key record"| OK["Go on with<br/>the key's limits"]
-    C -->|"revoked or unknown"| N
     C -->|"no entry,<br/>or no Redis"| P["Postgres: api_keys<br/>by key_hash"]
-    P -->|"active"| S["SET NX the record,<br/>60 s"] --> OK
-    P -->|"no such key"| U["SET NX unknown,<br/>10 s"] --> N
-    P -->|"inactive"| N
-    P -->|"cannot be read"| E["503 auth_unavailable"]
+    C -->|"revoked<br/>or unknown"| N2["401<br/>invalid_api_key"]
+    P -->|"active"| S["SET NX the<br/>record, 60 s"]
+    P -->|"cannot be read"| E["503<br/>auth_unavailable"]
+    P -->|"no such key"| U["SET NX<br/>unknown, 10 s"]
+    P -->|"inactive"| N3["401<br/>invalid_api_key"]
+    S --> OK
+    U --> N3
 ```
 
 Most requests take the short way through Redis. Wrong tokens cost little: a bad shape is refused before Redis or Postgres is asked, and an unknown key is remembered for 10 seconds. The 60 seconds are `KEY_CACHE_TTL_S`.
@@ -218,7 +222,7 @@ sequenceDiagram
     A->>R: SET revoked, without NX
     L->>R: SET NX the active record
     R-->>L: not set, the name is taken
-    Note over L,R: The next lookup finds revoked and answers 401
+    Note over L,R: The next lookup finds<br/>revoked and answers 401
 ```
 
 With a plain delete instead of the tombstone, the late `SET NX` would have put the active record back for 60 seconds. The one request that was already in the lookup still goes through.
@@ -265,11 +269,11 @@ A refused connection and a timeout look alike to a caller, but they mean differe
 ```mermaid
 flowchart TD
     A["Limiter.admit"] --> G{"Is Redis being<br/>skipped?"}
-    G -->|"no"| L["Run admit.lua<br/>in Redis"]
     G -->|"yes, it was down"| F["Buckets in<br/>this process"]
+    G -->|"no"| L["Run admit.lua<br/>in Redis"]
     G -->|"yes, it was unsure"| U["503<br/>limiter_unavailable"]
     L -->|"it answers"| D["Admitted, or 429"]
-    L -->|"refused, or<br/>host not found"| Q{"Unsure failure in the<br/>last REDIS_RETRY_S?"}
+    L -->|"refused, or<br/>host not found"| Q{"Unsure failure<br/>in the last<br/>REDIS_RETRY_S?"}
     L -->|"timeout, dropped<br/>connection, other"| U
     Q -->|"no"| F
     Q -->|"yes"| U
@@ -322,19 +326,13 @@ This is a stream whose first provider fails:
 sequenceDiagram
     participant C as Client
     participant G as Gateway
-    participant R as Redis
     participant A as First provider
     participant B as Second provider
-    participant W as UsageWriter
-    participant P as Postgres
     C->>G: POST, stream true
-    Note over G: key checked, two usable targets
-    G->>W: reserve a slot
-    G->>R: admit.lua takes the estimate
-    R-->>G: allowed
+    Note over G: key checked, two<br/>usable targets, slot<br/>and limits reserved
     G->>A: attempt 1
     A--xG: 5xx, or no event in time
-    Note over G: breaker counts a failure
+    Note over G: breaker counts<br/>a failure
     G->>B: attempt 2
     B-->>G: first event
     G-->>C: 200 and the first event
@@ -342,20 +340,14 @@ sequenceDiagram
         B-->>G: next event
         G-->>C: the same event
     end
-    Note over G: Call.close, Call.finish
-    G->>W: the usage row fills the slot
-    par in the background
-        G->>R: settle.lua corrects the estimate
-    and
-        W->>P: insert rows in batches
-    end
+    Note over G: Call.close, Call.finish:<br/>one usage row,<br/>limits settled
 ```
 
 The client gets nothing until the second provider has sent its first event. "In time" is `first_token_timeout_s`. The headers say `X-Gateway-Failovers: 1`, and there is one reservation and one usage row, whatever the number of attempts.
 
 How the relay works:
 
-- It forwards upstream SSE lines as they arrive without re-serialising them, and parses a copy to read usage.
+- It sends on the data of each event as it came, and parses a copy to read usage.
 - It reads upstream only after the client took the previous chunk, so nothing is buffered without bound.
 - The gateway sets `stream_options.include_usage`; without provider usage, tokens are estimated from the characters of content, reasoning and tool calls, and `tokens_estimated` is true.
 - `ok` is set only after `[DONE]`; an unexpected end is `stream_error`.
@@ -377,23 +369,23 @@ Before admit, a request reserves a slot (`UsageWriter.reserve`). If unwritten ro
 One free Oracle Cloud VM (arm64, 2 cores, 12 GB) runs both of my services with Docker Compose, as two Compose projects. The gateway project (`/srv/gateway`) has the gateway, its Postgres and Redis, Caddy, and the whole monitoring stack ([OBSERVABILITY.md](OBSERVABILITY.md)). The Diablo project (`/srv/diablo`) has the Diablo app, its Postgres and Qdrant. One Caddy, from the gateway project, serves both public host names with Let's Encrypt certificates: https://gateway-raghav.duckdns.org and https://diablo-raghav.duckdns.org.
 
 ```mermaid
-flowchart LR
-    U["Visitors"] -->|"HTTPS 443"| C
-    subgraph VM["Oracle Cloud VM, Docker Compose"]
-        subgraph G["gateway project"]
-            C["Caddy"] -->|"gateway host,<br/>and caddy:8081"| GW["gateway"]
-            GW --> PG1[("Postgres")]
-            GW --> R[("Redis")]
-            C -->|"/grafana,<br/>one dashboard"| M["Monitoring stack"]
-        end
-        subgraph D["diablo project"]
-            DB["diablo app"] --> PG2[("Postgres")]
-            DB --> QD[("Qdrant")]
-        end
-        C -->|"diablo host"| DB
-        DB -->|"model calls to<br/>caddy:8081"| C
+flowchart TB
+    U["Visitors"] -->|"HTTPS"| C
+    subgraph D["diablo project"]
+        DB["diablo app"]
+        DB --> PG2[("Postgres")]
+        DB --> QD[("Qdrant")]
     end
-    GW -->|"HTTPS"| HF["Hugging Face router"]
+    subgraph G["gateway project"]
+        C["Caddy"]
+        C -->|"gateway host"| GW["gateway"]
+        C -->|"/grafana,<br/>one dashboard"| M["Monitoring stack"]
+        GW --> PG1[("Postgres")]
+        GW --> R[("Redis")]
+    end
+    C -->|"diablo host"| DB
+    DB -->|"model calls,<br/>through caddy:8081"| GW
+    GW -->|"HTTPS"| HF["Hugging Face<br/>router"]
 ```
 
 The monitoring stack scrapes both apps and reads the logs of all containers. Its own picture is in [OBSERVABILITY.md](OBSERVABILITY.md#how-it-is-wired).

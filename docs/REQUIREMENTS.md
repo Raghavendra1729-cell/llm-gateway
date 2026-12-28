@@ -28,12 +28,12 @@ My apps need LLM answers. I cannot pay to host a model. I have a Hugging Face to
 | F7 | Check provider health in the background and skip unhealthy ones |
 | F8 | Fail over to the next provider when one fails before the first chunk is sent to the client |
 | F9 | Rest a provider that keeps failing (circuit breaker) |
-| F11 | Record one usage row per request |
-| F12 | Cancel the upstream call when the client disconnects |
-| F13 | Admin API and a small React dashboard: keys, usage, provider health, request log, counts of refused requests |
-| F14 | Public status endpoint with provider health |
-| F15 | Metrics endpoint for Prometheus |
-| F16 | Carry `X-Request-Id` from client to provider and into logs |
+| F10 | Record one usage row per request |
+| F11 | Cancel the upstream call when the client disconnects |
+| F12 | Admin API and a small React dashboard: keys, usage, provider health, request log, counts of refused requests |
+| F13 | Public status endpoint with provider health |
+| F14 | Metrics endpoint for Prometheus |
+| F15 | Carry `X-Request-Id` from client to provider and into logs |
 
 The dashboard is small on purpose: keys, usage (with refused counts), provider health and the request log.
 
@@ -53,9 +53,9 @@ The dashboard is small on purpose: keys, usage (with refused counts), provider h
 
 How it does against these targets:
 
-- **N1, N2.** On my laptop, at 300 requests per second every request succeeded and the gateway's own time was at most 1 ms at p99; at 400, every request succeeded with 0 ms at p50 and 3 ms at p99. [load-test.md](load-test.md) has every run.
+- **N1, N2.** On my laptop, at 300 requests per second every request succeeded and the gateway's own time was at most 1 ms at p99; at 400, every request succeeded with 0 ms at p50 and 3 ms at p99. The step at 200 missed the target with 29 ms at p99. It ran first, and the run straight at the mock before it had a long tail too. [load-test.md](load-test.md) has every run.
 - **N3.** 50 runs of each concurrency test in a row passed ([TESTING.md](TESTING.md)).
-- **N5.** A failed call moves to the next provider within that request. After 5 failures in 30 s the breaker opens, and two failed health pings, 5 s apart, mark a provider down. A provider that hangs costs each waiting request its own timeout (`timeout_s`) first.
+- **N5.** A failed call moves to the next provider within that request. After 5 failures in 30 s the breaker opens, and two failed health pings, 5 s apart, mark a provider down. That takes about 10 s when it refuses connections and up to 14 s when it hangs, unless the breaker opens first. A provider that hangs costs each waiting request its own timeout (`timeout_s`).
 - **N6.** In the failure runs every request got an answer when one provider was killed.
 
 ## 5. Scope

@@ -26,7 +26,7 @@ npm run lint && npm run typecheck && npx vitest run && npm run build
 
 | Requirement | Test | How |
 |---|---|---|
-| Streaming passes through unchanged | `test_chat.py`, `test_tokens_sse.py` | Streams from the mock end with `[DONE]`; the official `openai` Python client works against the gateway, both plain and streaming |
+| Every event of a stream is passed on | `test_chat.py`, `test_tokens_sse.py` | Streams from the mock end with `[DONE]`; the official `openai` Python client works against the gateway, both plain and streaming |
 | Keys stored hashed, revoke works at once | `test_admin_keys.py`, `test_keys.py` | The full key is shown once and never listed again, lookups go by its sha256, a revoked key is refused on the next request, also when a lookup was in flight |
 | Admin login | `test_admin_auth.py`, `test_admin_attempts.py`, `test_health.py` | Wrong keys are limited per address, right ones never are ([below](#admin-login)) |
 | The rate limit is exact under concurrency | `test_concurrency.py` | 200 parallel requests against a key limit of 20 and a per-user limit of 5. Exactly the limit passes, plus at most what refilled during the burst |
@@ -37,7 +37,7 @@ npm run lint && npm run typecheck && npx vitest run && npm run build
 | Every answered request has a usage row | `test_usage_slots.py`, `test_limits.py` | With Postgres locked, 10 requests in flight and a queue of 3, the extra ones get 503 `usage_backlog_full` and every 200 has its row |
 | Queue slots are given back | `test_usage_slots.py`, `test_stream_abandon.py` | Each way a request ends frees its slot ([below](#usage-rows)) |
 | Streams are charged for what was sent | `test_stream_abandon.py`, `test_usage.py` | A stream whose first send fails still writes its row; a client leaving mid-stream is charged for the text streamed, not the whole reservation |
-| Postgres down | `test_keys.py`, `test_admin_keys.py` | A key that is not cached gets 503 `auth_unavailable` |
+| Postgres down | `test_keys.py` | A key that is not cached gets 503 `auth_unavailable` |
 | Key changes with Redis down | `test_admin_keys.py`, `test_keys.py` | 503 `cache_unavailable`, and the revoke is still saved in Postgres; limits above the int4 column are a 400 |
 | Usage totals match what was sent | `test_usage.py` | The token sums in Postgres equal exactly what the mock says it sent ([below](#usage-rows)) |
 | Failover before the first byte only | `test_failover.py`, `test_routing.py`, `test_provider_killed.py`, `test_proxy.py` | Which failures move on, and which count for the breaker ([below](#failover)) |
@@ -60,6 +60,7 @@ npm run lint && npm run typecheck && npx vitest run && npm run build
 | Loopback-only simulated provider | `test_sim.py` | `/sim` answers loopback callers only and returns 404 to external callers or forged `X-Forwarded-For` headers |
 | Public stats TTL cache | `test_ttl_cache.py` | TTL expiry, per-call TTL override, single-flight coalescing on parallel misses, failed loads not cached, and `max_entries` eviction |
 | Prometheus alert rules | `monitoring/rules/tests/infrastructure_test.yml` | `promtool test rules` feeds made-up series to check `HostDiskFilling`, `HostDiskAlmostFull`, `SiteDown`, `ContainerRestarting`, and `BackupStale` |
+| The measured numbers are the ones in the files | `test_measured.py` | The numbers on the page and in the README are computed again from the result files, and every result file is named in [load-test.md](load-test.md) |
 | Keys page numbers | `test_admin_read.py` | Tokens used today match the usage rows even after Redis lost the budget counter |
 
 ### Admin login
@@ -88,13 +89,13 @@ npm run lint && npm run typecheck && npx vitest run && npm run build
 
 - Each way a request ends (answer, provider 400, provider 500, client leaves, 429) frees its slot, and ten hang-ups against a queue of 3 still leave room. A request cancelled before the response started is cleaned up by the middleware.
 - The exact match with the mock's count is for finished requests, plain and streaming. A stream the client cuts off has no provider usage, so its tokens are estimated from the relayed text and the test checks they are between 1 and what could have been sent.
-- A non-streaming call whose client leaves is cancelled within 1.5 s and keeps its full reservation, so repeated hang-ups reach a 429.
+- A non-streaming call whose client leaves is cancelled at the provider and keeps its full reservation, so repeated hang-ups reach a 429.
 
 ### Failover
 
 - **Moves on and counts for the breaker:** a 500, a stream that ends before any content, a refused connection (killed provider test), a 200 carrying a `server_error` (body or first event). Five answers of the last kind open the breaker.
 - **Moves on without counting:** a 401, a 429, a provider 400. The caller gets the 400 as `upstream_rejected` only when nothing else answers.
-- **A 200 carrying a request-caused error** goes back as `upstream_rejected`, and six in a row leave the breaker closed for other keys.
+- **A 200 carrying a request-caused error** moves on without counting too. When nothing else answers it goes back as `upstream_rejected`, and six in a row leave the breaker closed for other keys.
 - **A slow provider** gives 504 when nothing else is left, also one that keeps sending single bytes (`test_proxy.py`).
 - **A failure mid-stream** ends with an error event.
 
