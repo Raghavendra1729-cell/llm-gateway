@@ -1,8 +1,5 @@
 import asyncio
-import json
-import re
-from datetime import datetime, timedelta
-from itertools import pairwise
+from datetime import UTC, datetime, timedelta
 
 import asyncpg
 import httpx
@@ -10,19 +7,16 @@ import pytest
 import redis
 
 from app.api import public
-from app.repositories import public_stats
+from app.repositories import demo_runs, public_stats
 from app.services import demo
-from tests.conftest import HTTP_TIMEOUT, TEST_DB_URL, TEST_REDIS_URL, create_key, usage_rows
+from tests.conftest import HTTP_TIMEOUT, TEST_DB_URL, create_key, usage_rows
 
 pytestmark = pytest.mark.integration
 OWNER_NAME = "secret-owner-name"
 EVENT_DETAIL = "upstream said: secret-event-detail"
-ROW_IDS = [("gw_secret_one", "client-secret-one"), ("gw_secret_two", "client-secret-two")]
-INSERT_ROW = (
-    "insert into usage_records (request_id, client_request_id, key_id, alias, provider, model,"
-    " prompt_tokens, completion_tokens, status, failovers, ttft_ms, total_ms, gateway_ms)"
-    " values ($1, $2, $3::uuid, 'mock', $4, 'mock-1', $5, $6, $7, $8, $9, $10, 5)"
-)
+REAL_EVENT_DETAIL = "real upstream broke: real-event-detail"
+RUN = "0123456789abcdef"
+OLDER_RUN = "fedcba9876543210"
 
 
 async def sql(query: str, *args):
@@ -33,47 +27,39 @@ async def sql(query: str, *args):
         await conn.close()
 
 
-REAL_ROW = ("gw_real_row_77", "client-real-row-77")
-REAL_EVENT_DETAIL = "real upstream broke: real-event-detail"
+async def add_row(key_id: str, client_request_id: str, *, minutes_ago: int = 0, **fields) -> None:
+    row = {
+        "request_id": f"gw_{key_id}_{client_request_id}",
+        "client_request_id": client_request_id,
+        "key_id": key_id,
+        "alias": "demo-chat",
+        "provider": "sim-a",
+        "model": "sim-large",
+        "prompt_tokens": 10,
+        "completion_tokens": 20,
+        "status": "ok",
+        "total_ms": 100,
+        "gateway_ms": 5,
+        "created_at": datetime.now(UTC) - timedelta(minutes=minutes_ago),
+    } | fields
+    marks = ", ".join(f"${i}" for i in range(1, len(row) + 1))
+    await sql(f"insert into usage_records ({', '.join(row)}) values ({marks})", *row.values())
 
 
-async def seed(demo_id: str, real_id: str) -> None:
-    (one, client_one), (two, client_two) = ROW_IDS
-    await sql(INSERT_ROW, one, client_one, demo_id, "sim-a", 10, 20, "ok", 1, 40, 100)
-    await sql(INSERT_ROW, two, client_two, demo_id, "sim-b", 5, 0, "upstream_error", 0, None, 300)
+async def add_finished_run(key_id: str, run_id: str = RUN, *, minutes_ago: int = 0) -> None:
+    ended = datetime.now(UTC) - timedelta(minutes=minutes_ago)
     await sql(
-        INSERT_ROW, *REAL_ROW[:1], REAL_ROW[1], real_id, "real-provider", 777, 888, "ok", 0, 9, 9
+        "insert into last_demo_runs (key_id, run_id, started_at, finished_at, refused_at)"
+        " values ($1::uuid, $2, $3, $4, '{1.2, 1.4}')",
+        key_id,
+        run_id,
+        ended - timedelta(seconds=26),
+        ended,
     )
-    refusal = (
-        "insert into refused_requests (minute, key_id, status, count)"
-        " values (date_trunc('minute', now()), $1::uuid, 'rate_limited', $2)"
-    )
-    await sql(refusal, demo_id, 3)
-    await sql(refusal, real_id, 999)
-    event = "insert into provider_events (provider, event, detail) values ($1, 'down', $2)"
-    await sql(event, "sim-a", EVENT_DETAIL)
-    await sql(event, "hf", REAL_EVENT_DETAIL)
 
 
-@pytest.fixture
-async def seeded(mock, make_gateway, tmp_path):
-    providers = tmp_path / "sim-providers.yaml"
-    providers.write_text(
-        "providers:\n"
-        + "".join(
-            f"  {name}:\n    base_url: {mock.url}/v1\n    health_url: {mock.url}/health\n"
-            for name in ("sim-a", "sim-b", "real-provider")
-        )
-        + "aliases:\n  mock: [{provider: sim-a, model: mock-1}]\n"
-    )
-    gw = make_gateway(mock.url, providers_file=str(providers))
-    created = await create_key(gw, name="demo")
-    gw.settings.demo_key = created["key"]
-    real = await create_key(gw, name=OWNER_NAME)
-    key_hash = (await sql("select key_hash from api_keys where name = 'demo'"))[0]["key_hash"]
-    await seed(created["id"], real["id"])
-    gw.real = real
-    return gw, created, key_hash
+async def left_in_usage() -> set[str]:
+    return {r["client_request_id"] for r in await sql("select * from usage_records")}
 
 
 async def get(gw, path: str, **params) -> httpx.Response:
@@ -81,178 +67,188 @@ async def get(gw, path: str, **params) -> httpx.Response:
         return await client.get(f"{gw.url}{path}", params=params)
 
 
-async def test_summary_needs_no_auth_and_adds_up(seeded):
-    gw, _, _ = seeded
-    r = await get(gw, "/public/summary")
-    assert r.status_code == 200
-    body = r.json()
-    assert body["window_hours"] == 24
-    assert body["all_time"]["requests"] == 2
-    assert body["all_time"]["tokens"] == 35
-    assert body["all_time"]["first_request_at"]
-    window = body["window"]
-    assert (window["requests"], window["ok"], window["errors"]) == (2, 1, 1)
-    assert window["success_rate"] == 0.5
-    assert (window["prompt_tokens"], window["completion_tokens"]) == (15, 20)
-    assert (window["failovers"], window["requests_with_failover"]) == (1, 1)
-    assert window["p50_ms"] == 100
-    assert window["p95_ms"] == 300
-    assert window["ttft_p50_ms"] == 40
-    assert window["by_status"] == {"ok": 1, "upstream_error": 1}
-    assert window["by_provider"] == {"sim-a": 1, "sim-b": 1}
-    assert body["refused"]["rate_limited"] == 3
-    assert body["refused"]["budget_exceeded"] == 0
-    assert body["refused_total"] == 3
+async def get_page(gw) -> dict:
+    r = await get(gw, "/public/page")
+    assert r.status_code == 200, r.text
+    return r.json()
 
 
-async def test_empty_summary_has_nulls_not_errors(gateway):
-    body = (await get(gateway, "/public/summary")).json()
-    assert body["window"]["requests"] == 0
-    assert body["window"]["success_rate"] is None
-    assert body["window"]["p50_ms"] is None
-    assert body["all_time"]["first_request_at"] is None
+async def post_demo(gw, address: str = "127.0.0.1") -> httpx.Response:
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        return await client.post(f"{gw.url}/public/demo", headers={"X-Forwarded-For": address})
 
 
-async def test_summary_shows_the_demo_keys_own_limits_and_nothing_else_about_it(seeded):
-    gw, created, key_hash = seeded
+async def wait_until_finished(gw, started_at: str) -> dict:
+    """The page's run, once the run that started then is over."""
+    for _ in range(100):
+        run = (await get_page(gw))["run"]
+        if run["started_at"] == started_at and not run["live"]:
+            return run
+        await asyncio.sleep(0.1)
+    raise AssertionError("the example run did not finish")
+
+
+@pytest.fixture
+async def seeded(mock, make_gateway, tmp_path):
+    """The example key has a finished run of two requests, another key has real traffic."""
+    providers = tmp_path / "sim-providers.yaml"
+    names = ("sim-a", "sim-b", "real-provider")
+    providers.write_text(
+        "providers:\n"
+        + "".join(f"  {name}:\n    base_url: {mock.url}/v1\n" for name in names)
+        + "aliases:\n  mock: [{provider: sim-a, model: mock-1}]\n"
+    )
+    gw = make_gateway(mock.url, providers_file=str(providers))
+    gw.demo = await create_key(gw, name="demo")
+    gw.real = await create_key(gw, name=OWNER_NAME)
+    gw.settings.demo_key = gw.demo["key"]
+    await add_finished_run(gw.demo["id"])
+    await add_row(gw.demo["id"], f"demo-{RUN}-0-search")
+    await add_row(
+        gw.demo["id"], f"demo-{RUN}-1-chat-app", provider="sim-b", status="upstream_error",
+        failovers=1, total_ms=300, completion_tokens=0,
+    )  # fmt: skip
+    # The same request id as in the run, sent with another key.
+    await add_row(
+        gw.real["id"], f"demo-{RUN}-2-search", provider="real-provider", prompt_tokens=7_777_777,
+    )  # fmt: skip
+    event = "insert into provider_events (provider, event, detail) values ($1, 'down', $2)"
+    await sql(event, "sim-a", EVENT_DETAIL)
+    await sql(event, "real-provider", REAL_EVENT_DETAIL)
+    return gw
+
+
+async def test_the_page_shows_the_last_finished_run_and_its_requests(seeded):
+    run = (await get_page(seeded))["run"]
+    assert (run["live"], run["total"], run["refused_at"]) == (False, 45, [1.2, 1.4])
+    took = datetime.fromisoformat(run["finished_at"]) - datetime.fromisoformat(run["started_at"])
+    assert took == timedelta(seconds=26)
+    newest, oldest = run["requests"]
+    assert (newest["n"], newest["app"], newest["status"]) == (1, "chat-app", "upstream_error")
+    assert (oldest["n"], oldest["app"], oldest["provider"]) == (0, "search", "sim-a")
+    assert set(oldest) == {
+        "n", "created_at", "app", "alias", "provider", "model", "status", "prompt_tokens",
+        "completion_tokens", "tokens_estimated", "failovers", "total_ms", "gateway_ms",
+    }  # fmt: skip
+
+
+async def test_a_run_from_last_week_is_still_there(seeded):
+    await sql("update usage_records set created_at = created_at - interval '7 days'")
+    for _ in range(2):
+        seeded.app.state.public_cache.clear()
+        assert len((await get_page(seeded))["run"]["requests"]) == 2
+
+
+async def test_single_requests_are_not_counted_in_the_run(seeded):
+    await add_row(seeded.demo["id"], f"demo-{OLDER_RUN}-0-visitor")
+    assert len((await get_page(seeded))["run"]["requests"]) == 2
+
+
+async def test_after_30_minutes_only_the_last_finished_run_is_left(seeded):
+    demo_id, real_id = seeded.demo["id"], seeded.real["id"]
+    old = {"minutes_ago": 31}
+    await sql("update usage_records set created_at = created_at - interval '2 hours'")
+    await add_row(demo_id, f"demo-{OLDER_RUN}-3-search", **old)
+    await add_row(demo_id, "demo-00000000000000aa-0-visitor", **old)
+    await add_row(demo_id, "demo-00000000000000bb-0-visitor")
+    await add_row(real_id, "real-1", **old)
+    await sql(
+        "insert into refused_requests (minute, key_id, status, count)"
+        " select now() - interval '31 minutes', id, 'rate_limited', 3 from api_keys"
+    )
+    await get_page(seeded)
+    assert await left_in_usage() == {
+        f"demo-{RUN}-0-search",
+        f"demo-{RUN}-1-chat-app",
+        f"demo-{RUN}-2-search",
+        "demo-00000000000000bb-0-visitor",
+        "real-1",
+    }
+    refusals = await sql("select key_id::text from refused_requests")
+    assert [r["key_id"] for r in refusals] == [real_id]
+
+
+async def test_old_rows_go_too_when_no_run_ever_finished(gateway):
+    created = await create_key(gateway, name="demo")
+    gateway.settings.demo_key = created["key"]
+    await add_row(created["id"], "demo-00000000000000aa-0-visitor", minutes_ago=31)
+    await add_row(created["id"], "demo-00000000000000bb-0-visitor", minutes_ago=29)
+    await get_page(gateway)
+    assert await left_in_usage() == {"demo-00000000000000bb-0-visitor"}
+
+
+async def test_sending_a_request_clears_old_rows_too(seeded):
+    """So the rows stay few even when nobody opens the page."""
+    await add_row(seeded.demo["id"], "demo-00000000000000aa-0-visitor", minutes_ago=31)
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        r = await client.post(f"{seeded.url}/public/try", json={"case": "wrong_key"})
+    assert r.status_code == 200, r.text
+    assert "demo-00000000000000aa-0-visitor" not in await left_in_usage()
+
+
+async def test_without_a_run_the_page_says_so_and_still_has_the_limits(gateway):
+    created = await create_key(gateway, name="demo")
+    gateway.settings.demo_key = created["key"]
+    page = await get_page(gateway)
+    assert page["run"] is None
+    assert page["limits"]["rpm"] == 1000
+
+
+async def test_a_finished_run_without_a_recorded_request_is_not_shown(seeded):
+    await sql("delete from usage_records")
+    assert (await get_page(seeded))["run"] is None
+
+
+async def test_without_an_example_key_the_page_is_empty_even_with_real_traffic(gateway):
+    real = await create_key(gateway, name="someone")
+    await add_finished_run(real["id"])
+    await add_row(real["id"], f"demo-{RUN}-0-search")
+    page = await get_page(gateway)
+    assert (page["run"], page["limits"]) == (None, None)
+
+
+async def test_a_new_example_key_does_not_show_the_run_of_the_old_one(seeded):
+    seeded.settings.demo_key = (await create_key(seeded, name="demo"))["key"]
+    assert (await get_page(seeded))["run"] is None
+
+
+async def test_the_page_has_the_example_keys_own_limits(seeded):
     await sql(
         "update api_keys set rpm_limit = 41, tpm_limit = 4200, daily_tokens = 43000,"
         " user_rpm_limit = 4 where id = $1::uuid",
-        created["id"],
+        seeded.demo["id"],
     )
-    r = await get(gw, "/public/summary")
-    body = r.json()
-    assert body["limits"] == {"rpm": 41, "tpm": 4200, "daily_tokens": 43000, "user_rpm": 4}
-    assert body["try_limits"] == {
+    page = await get_page(seeded)
+    assert page["limits"] == {"rpm": 41, "tpm": 4200, "daily_tokens": 43000, "user_rpm": 4}
+    assert page["try_limits"] == {
         "per_address_rpm": public.TRIES_PER_ADDRESS,
         "all_visitors_rpm": demo.TRIES_PER_MINUTE,
     }
-    for value in (created["id"], created["key"], created["key_prefix"], key_hash):
-        assert value not in r.text
-
-
-async def test_summary_without_a_demo_key_has_no_limits_even_with_other_keys(gateway):
-    await create_key(gateway, name="someone")
-    assert (await get(gateway, "/public/summary")).json()["limits"] is None
-
-
-async def test_timeseries_has_every_slot_while_requests_arrive(seeded):
-    gw, _, _ = seeded
-    body = (await get(gw, "/public/timeseries")).json()
-    points = body["points"]
-    assert (body["bucket_s"], len(points)) == (5, 24)
-    assert sum(p["requests"] for p in points[-2:]) == 2
-    assert sum(p["errors"] for p in points[-2:]) == 1
-    assert points[0] == {**points[0], "requests": 0, "errors": 0, "p50_ms": None, "p95_ms": None}
-    times = [datetime.fromisoformat(p["t"]) for p in points]
-    assert {b - a for a, b in pairwise(times)} == {timedelta(seconds=5)}
-
-
-async def test_timeseries_keeps_showing_a_run_that_ended_minutes_ago(seeded):
-    gw, _, _ = seeded
-    await sql("update usage_records set created_at = created_at - interval '10 minutes'")
-    points = (await get(gw, "/public/timeseries")).json()["points"]
-    assert sum(p["requests"] for p in points) == 2
 
 
 async def test_providers_and_events_are_only_the_simulated_ones(seeded):
-    gw, _, _ = seeded
-    body = (await get(gw, "/public/providers")).json()
-    first, second = body["providers"]
-    assert (first["name"], second["name"]) == ("sim-a", "sim-b")
-    assert first["health_check"] is True
-    assert (first["requests_24h"], first["errors_24h"], first["p50_ms_24h"]) == (1, 0, 100)
-    assert (second["requests_24h"], second["errors_24h"]) == (1, 1)
-    assert {"state", "breaker", "last_latency_ms", "last_seen", "since"} <= first.keys()
-    assert [(e["provider"], e["event"]) for e in body["events"]] == [("sim-a", "down")]
-    assert set(body["events"][0]) == {"provider", "event", "created_at"}
-
-
-async def test_requests_page_with_cursor(seeded):
-    gw, created, _ = seeded
-    first = (await get(gw, "/public/requests", limit=1)).json()
-    assert len(first["data"]) == 1
-    row = first["data"][0]
-    assert row["status"] == "upstream_error"
-    assert row["key"] == "demo"
-    assert row["app"] is None
-    assert set(row) == {
-        "id", "created_at", "key", "alias", "provider", "model", "status", "prompt_tokens",
-        "completion_tokens", "tokens_estimated", "failovers", "ttft_ms", "total_ms", "gateway_ms",
-        "app",
-    }  # fmt: skip
-    second = (await get(gw, "/public/requests", limit=1, cursor=first["next_cursor"])).json()
-    assert second["data"][0]["status"] == "ok"
-    assert second["next_cursor"] is None
-    assert (await get(gw, "/public/requests", limit=51)).status_code == 400
-
-
-async def test_real_traffic_never_shows_up(seeded):
-    gw, created, key_hash = seeded
-    real = gw.real
-    real_hash = (await sql("select key_hash from api_keys where name = $1", OWNER_NAME))[0][
-        "key_hash"
+    page = await get_page(seeded)
+    assert page["providers"] == [
+        {"name": "sim-a", "breaker": "closed"},
+        {"name": "sim-b", "breaker": "closed"},
     ]
-    hidden = [
-        real["id"],
-        real["key_prefix"],
-        real["key"],
-        real_hash,
-        REAL_EVENT_DETAIL,
-        "real-provider",
-        *REAL_ROW,
-    ]
-    for path in ("/public/summary", "/public/timeseries", "/public/providers", "/public/requests"):
-        text = (await get(gw, path)).text
-        for value in hidden:
-            assert value not in text, f"{value} leaked in {path}"
-    summary = (await get(gw, "/public/summary")).json()
-    assert summary["all_time"] == {
-        "requests": 2,
-        "tokens": 35,
-        "first_request_at": summary["all_time"]["first_request_at"],
-    }
-    assert summary["refused_total"] == 3
-    assert [m["model"] for m in summary["window"]["tokens_by_model"]] == ["mock-1"]
-    rows = (await get(gw, "/public/requests", limit=50)).json()["data"]
-    assert len(rows) == 2
+    assert [(e["provider"], e["event"]) for e in page["events"]] == [("sim-a", "down")]
+    assert set(page["events"][0]) == {"provider", "event", "created_at"}
 
 
-async def test_without_a_demo_key_everything_is_empty(gateway):
-    real = await create_key(gateway, name="someone")
-    await sql(INSERT_ROW, "gw_r", "c-r", real["id"], "mock", 5, 5, "ok", 0, 1, 1)
-    summary = (await get(gateway, "/public/summary")).json()
-    assert summary["all_time"]["requests"] == 0
-    assert summary["window"]["requests"] == 0
-    assert summary["window"]["tokens_by_model"] == []
-    assert (await get(gateway, "/public/requests")).json()["data"] == []
-    assert (await get(gateway, "/public/timeseries")).json()["points"][-1]["requests"] == 0
-
-
-async def test_responses_hide_keys_ids_and_details(seeded):
-    gw, created, key_hash = seeded
-    hidden = [
-        OWNER_NAME,
-        created["id"],
-        created["key_prefix"],
-        created["key"],
-        key_hash,
-        EVENT_DETAIL,
-        "secret-event-detail",
-        *(value for pair in ROW_IDS for value in pair),
-    ]
-    for path in ("/public/summary", "/public/timeseries", "/public/providers", "/public/requests"):
-        text = (await get(gw, path)).text
-        for value in hidden:
-            assert value not in text, f"{value} leaked in {path}"
+async def test_the_page_hides_real_traffic_keys_ids_and_details(seeded):
+    text = (await get(seeded, "/public/page")).text
+    hashes = [r["key_hash"] for r in await sql("select key_hash from api_keys")]
+    keys = [k[name] for k in (seeded.demo, seeded.real) for name in ("id", "key", "key_prefix")]
+    details = [EVENT_DETAIL, REAL_EVENT_DETAIL, OWNER_NAME, "real-provider", "7777777"]
+    for value in [*hashes, *keys, *details, RUN, "gw_"]:
+        assert value not in text, f"{value} leaked"
 
 
 async def test_answers_are_cached_for_a_few_seconds(seeded):
-    gw, created, _ = seeded
-    before = (await get(gw, "/public/summary")).json()["all_time"]["requests"]
-    await sql(INSERT_ROW, "gw_late", "client-late", created["id"], "mock", 1, 1, "ok", 0, 1, 1)
-    after = (await get(gw, "/public/summary")).json()["all_time"]["requests"]
-    assert before == after == 2
+    assert len((await get_page(seeded))["run"]["requests"]) == 2
+    await add_row(seeded.demo["id"], f"demo-{RUN}-9-search")
+    assert len((await get_page(seeded))["run"]["requests"]) == 2
 
 
 async def test_root_redirects_to_the_dashboard(gateway):
@@ -261,146 +257,141 @@ async def test_root_redirects_to_the_dashboard(gateway):
     assert r.headers["location"] == "/dashboard/"
 
 
-async def test_paging_stops_at_the_newest_500_rows(seeded):
-    gw, created, _ = seeded
-    await sql(
-        "insert into usage_records (request_id, key_id, alias, status, total_ms, gateway_ms)"
-        " select 'bulk' || g, $1::uuid, 'mock', 'ok', 10, 1 from generate_series(1, 600) g",
-        created["id"],
-    )
-    seen, cursor = [], None
-    while True:
-        params = {"limit": 50} | ({"cursor": cursor} if cursor else {})
-        page = (await get(gw, "/public/requests", **params)).json()
-        seen += [r["id"] for r in page["data"]]
-        cursor = page["next_cursor"]
-        if cursor is None:
-            break
-    assert len(seen) == 500
-    assert seen == sorted(seen, reverse=True)
-
-
-async def post_demo(gw, **body) -> httpx.Response:
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-        return await client.post(f"{gw.url}/public/demo", json=body or None)
-
-
 async def test_demo_is_off_without_a_key(gateway):
     r = await post_demo(gateway)
     assert r.status_code == 503
     assert r.json()["error"]["code"] == "demo_disabled"
 
 
-async def test_summary_lists_tokens_by_model(seeded):
-    gw, _, _ = seeded
-    models = (await get(gw, "/public/summary")).json()["window"]["tokens_by_model"]
-    assert models == [{"model": "mock-1", "prompt_tokens": 15, "completion_tokens": 20}]
-
-
-async def wait_finished(gw, run_id: str) -> dict:
-    for _ in range(100):
-        progress = (await get(gw, f"/public/demo/{run_id}")).json()
-        if progress["finished"]:
-            return progress
-        await asyncio.sleep(0.1)
-    raise AssertionError("the demo run did not finish")
-
-
-async def test_demo_run_starts_at_once_and_the_next_run_deletes_it(
-    mock, make_gateway, tmp_path, monkeypatch
-):
+@pytest.fixture
+def quick_runs(monkeypatch):
     monkeypatch.setattr(demo, "SPREAD_S", 0.5)
+    monkeypatch.setattr(demo, "SETTLE_S", 0.3)
+
+
+@pytest.fixture
+def demo_settings(mock, tmp_path) -> dict:
     providers = tmp_path / "demo-providers.yaml"
     providers.write_text(
-        f"providers:\n  mock:\n    base_url: {mock.url}/v1\n    first_token_timeout_s: 2\n"
-        "aliases:\n  demo-fast: [{provider: mock, model: sim-small}]\n"
-        "  demo-chat: [{provider: mock, model: sim-large}]\n"
-        "  demo-long: [{provider: mock, model: sim-xl}]\n"
+        f"providers:\n  sim-a:\n    base_url: {mock.url}/v1\n    first_token_timeout_s: 2\n"
+        "aliases:\n  demo-fast: [{provider: sim-a, model: sim-small}]\n"
+        "  demo-chat: [{provider: sim-a, model: sim-large}]\n"
+        "  demo-long: [{provider: sim-a, model: sim-xl}]\n"
     )
-    gw = make_gateway(mock.url, providers_file=str(providers), demo_key="placeholder")
-    demo_key = await create_key(gw, name="demo", rpm_limit=1000)
-    other = await create_key(gw, name="someone")
-    gw.settings.demo_key = demo_key["key"]
+    return {"providers_file": str(providers), "trust_x_forwarded_for": True}
+
+
+@pytest.fixture
+async def with_runs(mock, make_gateway, demo_settings, quick_runs):
+    """A gateway that can play example runs. An address is taken from X-Forwarded-For."""
+    gw = make_gateway(mock.url, **demo_settings)
+    gw.demo = await create_key(gw, name="demo")
+    gw.settings.demo_key = gw.demo["key"]
     gw.settings.demo_base_url = gw.url
+    return gw
 
-    first = await post_demo(gw)
-    assert first.status_code == 200, first.text
-    run = first.json()
-    assert set(run) == {"run_id", "total", "expires_in_s"}
-    assert (run["total"], run["expires_in_s"], len(run["run_id"])) == (45, 1800, 16)
-    assert demo_key["key"] not in first.text
-    done = await wait_finished(gw, run["run_id"])
-    assert (done["sent"], done["ok"], done["failed"], done["refused"]) == (45, 45, 0, 0)
 
-    rows = await usage_rows(45, key_id=demo_key["id"])
-    ids = {r["client_request_id"] for r in rows}
-    parts = [re.fullmatch(r"(demo-[0-9a-f]{16}-\d+)-([a-z-]+)", i) for i in ids]
-    assert {p.group(1) for p in parts} == {f"demo-{run['run_id']}-{n}" for n in range(45)}
-    assert {p.group(2) for p in parts} <= set(demo.APPS)
-    assert {r["alias"] for r in rows} <= {"demo-fast", "demo-chat", "demo-long"}
+async def test_a_run_is_live_on_the_page_and_then_stays_as_the_last_run(with_runs):
+    started = await post_demo(with_runs)
+    assert started.status_code == 200, started.text
+    assert with_runs.demo["key"] not in started.text
+    run = started.json()
+    assert (run["live"], run["total"], run["finished_at"]) == (True, 45, None)
+    during = (await get_page(with_runs))["run"]
+    assert (during["live"], during["started_at"]) == (True, run["started_at"])
 
-    page = (await get(gw, "/public/requests", limit=50)).json()
-    assert {r["app"] for r in page["data"]} <= set(demo.APPS)
-    assert all(r["app"] for r in page["data"])
-    assert run["run_id"] not in json.dumps(page)
+    done = await wait_until_finished(with_runs, run["started_at"])
+    assert (done["refused_at"], len(done["requests"])) == ([], 45)
+    assert {r["n"] for r in done["requests"]} == set(range(45))
+    assert {r["app"] for r in done["requests"]} <= set(demo.APPS)
+    assert {r["alias"] for r in done["requests"]} <= {"demo-fast", "demo-chat", "demo-long"}
 
-    limited = await post_demo(gw)
-    assert limited.status_code == 429
-    assert limited.json()["error"]["code"] == "demo_limited"
-    assert int(limited.headers["retry-after"]) > 0
+    again = await post_demo(with_runs)
+    assert (again.status_code, again.json()["error"]["code"]) == (429, "demo_limited")
+    assert int(again.headers["retry-after"]) > 0
 
-    # Same client request id, another key: it must survive the delete.
-    await sql(
-        INSERT_ROW, "gw_keep", f"demo-{run['run_id']}-0", other["id"], "mock", 1, 1, "ok", 0, 1, 1
+
+async def test_the_run_says_when_a_limit_refused_a_request(with_runs):
+    await sql("update api_keys set user_rpm_limit = 4 where id = $1::uuid", with_runs.demo["id"])
+    run = await wait_until_finished(with_runs, (await post_demo(with_runs)).json()["started_at"])
+    refused = run["refused_at"]
+    assert len(refused) >= demo.BURST - 4
+    assert len(run["requests"]) + len(refused) == 45
+    assert refused == sorted(refused)
+    assert refused[0] >= 0
+    assert refused[-1] < demo.SPREAD_S + 5
+
+
+async def test_the_last_run_stays_until_a_newer_one_has_finished(with_runs):
+    key_id = with_runs.demo["id"]
+    await add_finished_run(key_id, OLDER_RUN, minutes_ago=90)
+    await add_row(key_id, f"demo-{OLDER_RUN}-0-search", minutes_ago=90)
+    assert len((await get_page(with_runs))["run"]["requests"]) == 1
+
+    run = (await post_demo(with_runs)).json()
+    await get_page(with_runs)
+    assert f"demo-{OLDER_RUN}-0-search" in await left_in_usage()
+
+    await wait_until_finished(with_runs, run["started_at"])
+    with_runs.app.state.public_cache.clear()
+    await get_page(with_runs)
+    left = await left_in_usage()
+    assert f"demo-{OLDER_RUN}-0-search" not in left
+    assert len(left) == 45
+
+
+async def test_two_visitors_at_the_same_time_watch_the_same_run(with_runs):
+    first, second = await asyncio.gather(
+        post_demo(with_runs, "10.0.0.1"), post_demo(with_runs, "10.0.0.2")
     )
-    client = redis.Redis.from_url(TEST_REDIS_URL)
-    client.delete("demo:ip:127.0.0.1")
-    client.close()
-    second = await post_demo(gw, previous_run_id=run["run_id"])
-    assert second.status_code == 200
-    assert second.json()["run_id"] != run["run_id"]
-    await wait_finished(gw, second.json()["run_id"])
-    left = await sql(
-        "select key_id::text, client_request_id from usage_records where client_request_id like $1",
-        f"demo-{run['run_id']}-%",
-    )
-    assert [(r["key_id"], r["client_request_id"]) for r in left] == [
-        (other["id"], f"demo-{run['run_id']}-0")
-    ]
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert first.json()["started_at"] == second.json()["started_at"]
+    await wait_until_finished(with_runs, first.json()["started_at"])
+    assert len(await left_in_usage()) == 45
 
 
-async def test_progress_of_an_unknown_run_is_404(gateway):
-    for run_id in ("0123456789abcdef", "nope", "../etc"):
-        r = await get(gateway, f"/public/demo/{run_id}")
-        assert r.status_code == 404
+async def test_watching_a_run_does_not_use_up_a_visitors_own_run(with_runs):
+    run = (await post_demo(with_runs, "10.0.0.1")).json()
+    joined = await post_demo(with_runs, "10.0.0.2")
+    assert joined.json()["started_at"] == run["started_at"]
+    await wait_until_finished(with_runs, run["started_at"])
+    own = await post_demo(with_runs, "10.0.0.2")
+    assert own.status_code == 200
+    assert own.json()["started_at"] != run["started_at"]
+    await wait_until_finished(with_runs, own.json()["started_at"])
 
 
-async def test_old_demo_rows_are_deleted_when_the_summary_loads(gateway):
-    demo_key = await create_key(gateway, name="demo")
-    gateway.settings.demo_key = demo_key["key"]
-    other = await create_key(gateway, name="someone")
-    for name, key in (("gw_demo_old", demo_key), ("gw_other_old", other)):
-        await sql(INSERT_ROW, name, name, key["id"], "mock", 1, 1, "ok", 0, 1, 1)
-    await sql("update usage_records set created_at = now() - interval '2 hours'")
-    await sql(INSERT_ROW, "gw_demo_new", "c-new", demo_key["id"], "mock", 1, 1, "ok", 0, 1, 1)
-    await get(gateway, "/public/summary")
-    left = await sql("select request_id from usage_records order by id")
-    assert [r["request_id"] for r in left] == ["gw_other_old", "gw_demo_new"]
+async def test_a_run_cut_off_by_a_restart_leaves_the_one_before_on_the_page(
+    with_runs, make_gateway, mock, demo_settings, monkeypatch
+):
+    await add_finished_run(with_runs.demo["id"], OLDER_RUN)
+    await add_row(with_runs.demo["id"], f"demo-{OLDER_RUN}-0-search")
+    monkeypatch.setattr(demo, "SPREAD_S", 30.0)
+    cut_off = (await post_demo(with_runs, "10.0.0.1")).json()
+    await usage_rows(3, key_id=with_runs.demo["id"])
+    await asyncio.to_thread(with_runs.stop)
+
+    after = make_gateway(mock.url, demo_key=with_runs.demo["key"], **demo_settings)
+    after.settings.demo_base_url = after.url
+    run = (await get_page(after))["run"]
+    assert (run["live"], len(run["requests"])) == (False, 1)
+    assert run["started_at"] != cut_off["started_at"]
+    monkeypatch.setattr(demo, "SPREAD_S", 0.5)
+    next_run = await post_demo(after, "10.0.0.2")
+    assert next_run.status_code == 200
+    await wait_until_finished(after, next_run.json()["started_at"])
 
 
-async def test_paged_requests_do_not_grow_the_public_cache(seeded):
-    gw, _, _ = seeded
-    assert (await get(gw, "/public/requests")).status_code == 200
-    before = set(gw.app.state.public_cache.entries)
-    assert "requests" in before
-    for cursor in (1, 2, 3, 4, 5):
-        assert (await get(gw, "/public/requests", cursor=cursor)).status_code == 200
-    assert (await get(gw, "/public/requests", limit=10)).status_code == 200
-    assert set(gw.app.state.public_cache.entries) == before
+async def test_a_run_that_cannot_be_saved_does_not_block_the_next_one(with_runs, monkeypatch):
+    async def broken(*args):
+        raise asyncpg.InterfaceError("down")
 
-
-async def test_requests_cursor_past_bigint_is_rejected(gateway):
-    assert (await get(gateway, "/public/requests", cursor=2**63)).status_code == 400
+    monkeypatch.setattr(demo_runs, "save", broken)
+    assert (await post_demo(with_runs, "10.0.0.1")).status_code == 200
+    while with_runs.app.state.demo_run is not None:
+        await asyncio.sleep(0.05)
+    assert (await get_page(with_runs))["run"] is None
+    assert (await post_demo(with_runs, "10.0.0.2")).json()["live"] is True
 
 
 @pytest.fixture
@@ -447,9 +438,9 @@ async def test_try_failover_is_answered_by_the_second_provider(with_sims):
     assert shown["status"] == 200
     assert shown["headers"]["x-gateway-provider"] == "sim-b"
     assert shown["headers"]["x-gateway-failovers"] == "1"
-    await usage_rows(1)
-    row = (await get(with_sims, "/public/requests")).json()["data"][0]
-    assert (row["app"], row["failovers"]) == ("visitor", 1)
+    (row,) = await usage_rows(1)
+    assert row["client_request_id"].endswith("-0-visitor")
+    assert row["failovers"] == 1
 
 
 @pytest.mark.parametrize("case", ["answer", "failover"])
@@ -515,21 +506,6 @@ async def test_try_refuses_when_redis_cannot_check_the_limit(with_sims, monkeypa
     assert (r.status_code, r.json()["error"]["code"]) == (503, "demo_unavailable")
 
 
-async def test_only_a_try_that_leaves_a_row_clears_the_cached_numbers_and_not_each_time(with_sims):
-    cached = with_sims.app.state.public_cache.entries
-
-    async def is_cleared_by(case: str) -> bool:
-        await get(with_sims, "/public/summary")
-        assert "summary" in cached
-        assert (await try_case(with_sims, case)).status_code == 200
-        return "summary" not in cached
-
-    assert not await is_cleared_by("wrong_key")
-    assert not await is_cleared_by("unknown_model")
-    assert await is_cleared_by("answer")
-    assert not await is_cleared_by("answer")
-
-
 async def test_the_public_error_names_only_example_models(with_sims):
     with_sims.app.state.providers.aliases["main"] = []
     message = (await try_case(with_sims, "unknown_model")).json()["body"]["error"]["message"]
@@ -542,5 +518,5 @@ async def test_repeating_the_broken_provider_opens_its_breaker_and_then_skips_it
     assert {a["headers"]["x-gateway-provider"] for a in answers} == {"sim-b"}
     failovers = [a["headers"]["x-gateway-failovers"] for a in answers]
     assert failovers == ["1"] * failures + ["0"]
-    (first, _) = (await get(with_sims, "/public/providers")).json()["providers"]
+    (first, _) = (await get_page(with_sims))["providers"]
     assert (first["name"], first["breaker"]) == ("sim-a", "open")

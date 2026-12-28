@@ -23,6 +23,7 @@ def test_a_database_error_is_a_clean_503():
     app.state.db = BrokenPool()
     app.state.settings = SimpleNamespace(demo_key="gw_test")
     app.state.public_cache = TTLCache()
-    r = TestClient(app).get("/public/requests")
+    app.state.demo_run = None
+    r = TestClient(app).get("/public/page")
     assert r.status_code == 503
     assert r.json()["error"]["code"] == "stats_unavailable"

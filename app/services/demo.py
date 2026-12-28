@@ -6,7 +6,7 @@ import secrets
 import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -14,9 +14,11 @@ import httpx
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
+from app.clients.db import DB_ERRORS
 from app.errors import GatewayError
+from app.repositories import demo_runs
+from app.repositories.demo_runs import DemoRun, request_ids
 from app.services.router import alias_list
-from app.services.ttl_cache import TTLCache
 
 RUNS_PER_DAY = 50
 REQUESTS_PER_RUN = 45
@@ -25,20 +27,16 @@ CALL_TIMEOUT_S = 20
 ADDRESS_WAIT_S = 60
 # Single requests per minute, from all visitors together.
 TRIES_PER_MINUTE = 60
-EXPIRES_IN_S = 1800
 # A run is spread over about this long (a test can shorten it).
 SPREAD_S = 25.0
+# The last usage rows are written just after the last answers.
+SETTLE_S = 1.0
 # chat-app sends this many requests close together near the start, to trip a per-user limit.
 BURST = 10
 BURST_START, BURST_END = 0.04, 0.16  # as fractions of SPREAD_S
-KEEP_FINISHED_S = 600
-MAX_RUNS = 100
-# While a run is going (and shortly after), the public numbers are cached for only this long.
-LIVE_GRACE_S = 4
 
 APPS = ["support-bot", "search", "summarizer", "chat-app"]
 VISITOR = "visitor"
-LABELS = [*APPS, VISITOR]
 ALIAS_FOR = {
     "support-bot": "demo-chat",
     "chat-app": "demo-chat",
@@ -149,51 +147,6 @@ def new_run_id() -> str:
     return secrets.token_hex(8)
 
 
-def valid_run_id(value: str | None) -> bool:
-    return value is not None and len(value) == 16 and all(c in "0123456789abcdef" for c in value)
-
-
-@dataclass
-class Progress:
-    run_id: str
-    total: int = REQUESTS_PER_RUN
-    sent: int = 0
-    ok: int = 0
-    failed: int = 0
-    refused: int = 0
-    failovers: int = 0
-    finished: bool = False
-    finished_at: float | None = field(default=None, repr=False)
-
-    def public(self) -> dict:
-        return {k: v for k, v in asdict(self).items() if k != "finished_at"}
-
-
-# In this process only, newest last. Nothing here is stored in a database.
-RUNS: dict[str, Progress] = {}
-
-
-def prune(now: float | None = None) -> None:
-    now = time.monotonic() if now is None else now
-    for run_id, progress in list(RUNS.items()):
-        if progress.finished_at is not None and now - progress.finished_at > KEEP_FINISHED_S:
-            del RUNS[run_id]
-    while len(RUNS) > MAX_RUNS:
-        del RUNS[next(iter(RUNS))]
-
-
-def progress_of(run_id: str) -> dict | None:
-    prune()
-    progress = RUNS.get(run_id) if valid_run_id(run_id) else None
-    return progress.public() if progress else None
-
-
-def live() -> bool:
-    """True while a run is going or ended a moment ago, so the numbers are cached briefly."""
-    now = time.monotonic()
-    return any(p.finished_at is None or now - p.finished_at < LIVE_GRACE_S for p in RUNS.values())
-
-
 def plan() -> list[tuple[float, str, str]]:
     """(start offset in seconds, app, user) for each request, in the order they start."""
     items: list[tuple[float, str, str]] = []
@@ -217,21 +170,29 @@ def request_body(app: str, user: str) -> dict:
     }
 
 
-def forget_numbers(cache: TTLCache) -> None:
-    """Cached numbers would hide the rows that are about to arrive."""
-    for name in [k for k in cache.entries if not k.startswith("demo_")]:
-        del cache.entries[name]
+def start(state, key_id: str) -> DemoRun:
+    """Starts a run in the background and returns at once. state.demo_run is the run that is going:
+    one at a time, in this process only, so a restart in the middle just ends it."""
+    run = state.demo_run = DemoRun(new_run_id(), started_at=datetime.now(UTC))
+    task = asyncio.create_task(play(state, key_id, run))
+    state.background.add(task)
+    task.add_done_callback(state.background.discard)
+    return run
 
 
-def start(state, base_url: str, key: str, run_id: str, background: set[asyncio.Task]) -> dict:
-    """Starts a run as a background task and returns at once."""
-    prune()
-    progress = RUNS[run_id] = Progress(run_id)
-    forget_numbers(state.public_cache)
-    task = asyncio.create_task(run(state.http, base_url, key, progress))
-    background.add(task)
-    task.add_done_callback(background.discard)
-    return {"run_id": run_id, "total": progress.total, "expires_in_s": EXPIRES_IN_S}
+async def play(state, key_id: str, run: DemoRun) -> None:
+    base_url = state.settings.demo_base_url.rstrip("/")
+    try:
+        await send_all(state.http, base_url, state.settings.demo_key, run)
+        finished_at = datetime.now(UTC)
+        await asyncio.sleep(SETTLE_S)
+        await demo_runs.save(state.db, key_id, replace(run, finished_at=finished_at))
+    except DB_ERRORS as exc:
+        log.warning("could not save the example run", extra={"reason": type(exc).__name__})
+    finally:
+        state.demo_run = None
+        # What was read during the run may miss its last rows.
+        state.public_cache.clear()
 
 
 async def send(
@@ -275,33 +236,19 @@ async def try_case(
     }
 
 
-async def run(client: httpx.AsyncClient, base_url: str, key: str, progress: Progress) -> None:
+async def send_all(client: httpx.AsyncClient, base_url: str, key: str, run: DemoRun) -> None:
     gate = asyncio.Semaphore(CONCURRENCY)
-    started_at = time.monotonic()
+    began = time.monotonic()
 
     async def one(n: int, offset: float, app: str, user: str) -> None:
-        await asyncio.sleep(max(0.0, offset - (time.monotonic() - started_at)))
+        await asyncio.sleep(max(0.0, offset - (time.monotonic() - began)))
+        request_id = f"{request_ids(run.run_id)}{n}-{app}"
         async with gate:
             try:
-                request_id = f"demo-{progress.run_id}-{n}-{app}"
                 r = await send(client, base_url, key, request_body(app, user), request_id)
-                code = r.status_code
-                failovers = int(r.headers.get("x-gateway-failovers", "0") or 0)
-            except (httpx.HTTPError, ValueError):
-                code, failovers = 0, 0
-        progress.sent += 1
-        progress.failovers += failovers
-        if code == 200:
-            progress.ok += 1
-        elif code == 429:
-            progress.refused += 1
-        else:
-            progress.failed += 1
+                if r.status_code == 429:
+                    run.refused_at.append(round(time.monotonic() - began, 1))
+            except httpx.HTTPError as exc:
+                log.warning("an example request got no answer", extra={"reason": repr(exc)})
 
-    try:
-        await asyncio.gather(
-            *(one(n, *item) for n, item in enumerate(plan())), return_exceptions=True
-        )
-    finally:
-        progress.finished = True
-        progress.finished_at = time.monotonic()
+    await asyncio.gather(*(one(n, *item) for n, item in enumerate(plan())))

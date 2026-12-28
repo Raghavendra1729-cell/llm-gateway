@@ -225,8 +225,10 @@ The site's root is a working example that anyone can open without logging in. A 
 - **A simulated provider, zero real tokens.** The demo key uses the `demo-*` aliases, which go to `sim-a` and `sim-b`: the test mock, mounted inside the gateway at `/sim`, with 150 to 900 ms of latency and about 8% failures so errors and failover appear. `/sim` answers only callers on the same machine.
 - **A run looks like real traffic.** Each request belongs to one of four made-up apps, and one of them sends a burst, so a per-user limit shows up as refused requests.
 - **A visitor starts it.** Loading the page does not start a run, because every crawler would spend one.
-- **Rows are deleted.** Each run replaces the last one of the same visitor, and anything older than 30 minutes goes when the summary loads or a run starts, so cleanup needs no job of its own. That is also why the chart covers two minutes and not a day.
+- **The last run stays.** Rows of the example key go after 30 minutes, except those of the last finished run. At first everything went, and most visitors saw an empty page. A run counts as finished only when its last answer is in and it is written to `last_demo_runs`, so a run that a restart cuts off never replaces a whole one. Cleanup happens when somebody uses the page, so it needs no job of its own.
+- **One run at a time.** A visitor who presses the button during a run watches that run. Two runs at once would mix in the per-minute limits of the key and make both look wrong.
+- **One answer for the whole page.** The page gets the requests of the run and adds up its figures and charts itself. With one endpoint per chart, two of them could show a different moment.
 - **Limits.** One run per address per minute and 50 a day. Single requests: 10 a minute per address and 60 a minute for all visitors together, because a limit per address alone does not hold against many addresses. Both refuse when Redis cannot count.
-- **Answers are cached in memory** for 20 s (10 for the request list), or 2 s while a run is going, so many visitors share one query per endpoint. The request list goes back 500 rows and no further.
-- **No new index.** The public queries filter on the demo key, and the existing indexes cover that: on a local copy with 260,000 rows the all-time count took 0.9 ms and the 24-hour query 0.1 ms (`EXPLAIN ANALYZE`).
+- **Answers are cached in memory** for 20 s, or 2 s while a run is going, so many visitors share one query.
+- **No new index.** The query for a run reads the rows of the example key through the index on (key_id, created_at), and the cleanup keeps those few.
 - **Postgres down gives a 503** (`stats_unavailable`) instead of old numbers.
