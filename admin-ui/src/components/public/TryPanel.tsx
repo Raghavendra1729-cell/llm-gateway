@@ -94,7 +94,7 @@ export function TryPanel() {
                 key={c.name}
                 variant={c === chosen ? "primary" : "secondary"}
                 aria-pressed={variables === c.name}
-                disabled={isPending || left > 0}
+                paused={isPending || left > 0}
                 onClick={() => mutate(c.name)}
               >
                 {c.label}

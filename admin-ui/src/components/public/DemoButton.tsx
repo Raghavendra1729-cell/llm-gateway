@@ -50,7 +50,7 @@ export function DemoButton({ run, now }: { run: Run | null; now: string }) {
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <Button onClick={() => mutate()} disabled={busy || left > 0}>
+      <Button onClick={() => mutate()} paused={busy || left > 0}>
         {busy ? "Sending example traffic" : "Run example traffic"}
       </Button>
       {run && <When run={run} now={now} />}
