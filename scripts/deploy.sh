@@ -247,7 +247,7 @@ hand_secret_files_to_monitoring() {
 # changed. Restarting them is quick and their data is in volumes.
 restart_monitoring() {
   local services=()
-  mapfile -t services < <(compose config --services | grep -xE 'prometheus|grafana|loki|alloy')
+  mapfile -t services < <(compose config --services | grep -xE 'prometheus|grafana|loki|alloy|alertmanager|blackbox-exporter')
   if [ -n "$(compose ps -q prometheus 2>/dev/null)" ]; then
     compose restart "${services[@]}" >/dev/null && say "restarted ${services[*]} so they read their config files"
   fi

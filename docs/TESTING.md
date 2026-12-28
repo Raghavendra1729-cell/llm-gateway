@@ -138,6 +138,7 @@ CI runs all of it on every push, except the 50-run concurrency check, which I ru
 | A new image that never becomes healthy | exit 1, the previous image runs again, the tree is back on its commit, `deploys.log` says `rolled-back` |
 | The same, and the previous image is unhealthy too | exit 2, `rollback-failed` |
 | A commit that changes the `Caddyfile`, and one that does not | Caddy is recreated only in the first case, before the gateway, and again on the way back |
+| Monitoring on, with and without Diablo on the machine | Diablo's Compose file is used only when Diablo is there, and the containers that read their config only at the start are restarted |
 | `rollback` | the `previous` image runs, and `current` and `previous` swap |
 | Another deploy holds the host lock | it waits and then deploys; with a 1 s limit it exits 3 and starts nothing |
 

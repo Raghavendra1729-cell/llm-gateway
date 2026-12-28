@@ -68,7 +68,7 @@ flowchart TD
    5. Writes the token files for the monitoring, replaces Caddy if the `Caddyfile` changed, and then replaces the containers.
    6. Waits up to 120 s for the health check. Then it asks `/health`, `/ready` and `/v1/status` from inside the container, checks that `TRUST_X_FORWARDED_FOR` is on, and compares the version with the commit.
    7. If any of that fails, it puts back what was running before.
-   8. If all is well, it writes `/srv/deploy/gateway.state` and a line in `deploys.log`, restarts Prometheus, Grafana, Loki and Alloy so they read their config, shares the public Grafana dashboard, and keeps the newest three images plus the ones a rollback needs. A problem in this last step only prints a warning.
+   8. If all is well, it restarts the monitoring containers that read their config only at the start (Prometheus, Grafana, Loki, Alloy, Alertmanager and the blackbox exporter), shares the public Grafana dashboard, writes `/srv/deploy/gateway.state` and a line in `deploys.log`, and keeps the newest three images plus the ones a rollback needs. A problem with the monitoring or the old images only prints a warning.
 6. **Public check.** The workflow asks the public URL for `/health` (200), `/ready` (200), `/metrics` (404) and `/v1/status` (this commit) for up to 2 minutes. This goes through Caddy and TLS. If it fails, the workflow runs `rollback` over ssh and checks the health again.
 
 ### How a bad release goes back

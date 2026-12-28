@@ -22,8 +22,18 @@ compose() {
   local sub=$1
   shift
   case "$sub" in
-    ps) if [ "${*: -1}" = gateway ] && [ -n "$(running)" ]; then echo gateway-container; fi ;;
-    config) printf '%s\n' postgres redis gateway caddy ;;
+    ps)
+      case "${*: -1}" in
+        gateway) if [ -n "$(running)" ]; then echo gateway-container; fi ;;
+        prometheus) if [[ "$files" == *monitoring* ]]; then echo prometheus-container; fi ;;
+      esac
+      ;;
+    config)
+      printf '%s\n' postgres redis gateway caddy
+      if [[ "$files" == *monitoring* ]]; then
+        printf '%s\n' alertmanager alloy blackbox-exporter grafana loki prometheus redis-exporter
+      fi
+      ;;
     pull) [ ! -e "$FAKE/fail_compose_pull" ] ;;
     up)
       if [[ " $* " == *" --force-recreate "* ]]; then
