@@ -7,6 +7,7 @@ it.each([
   ["upstream_error", "Upstream error", "bad"],
   ["upstream_timeout", "Timed out", "bad"],
   ["upstream_rejected", "Rejected by provider", "bad"],
+  ["no_provider_available", "No provider available", "bad"],
   ["stream_error", "Stream broke", "bad"],
   ["client_cancelled", "Cancelled", "muted"],
   ["something_new", "Something new", "bad"],

@@ -10,6 +10,7 @@ export const REQUEST_STATUSES: RequestStatus[] = [
   { value: "upstream_error", label: "Upstream error", tone: "bad" },
   { value: "upstream_timeout", label: "Timed out", tone: "bad" },
   { value: "upstream_rejected", label: "Rejected by provider", tone: "bad" },
+  { value: "no_provider_available", label: "No provider available", tone: "bad" },
   { value: "stream_error", label: "Stream broke", tone: "bad" },
   { value: "client_cancelled", label: "Cancelled", tone: "muted" },
 ];
