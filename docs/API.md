@@ -281,8 +281,9 @@ HTTP/1.1 200 OK
 x-gateway-provider: mock-b
 x-gateway-failovers: 1
 $ curl -s localhost:8100/v1/status          # about 10 seconds later
-{"providers":[{"name":"sasta","healthy":true,...},{"name":"hf","healthy":false,"last_seen":null},
-              {"name":"mock","healthy":false,"last_seen":"2026-12-15T00:28:45.381338Z"},{"name":"mock-b","healthy":true,...}]}
+{"version":"dev","providers":[{"name":"sasta","healthy":false,"state":"down","last_seen":null},{"name":"hf",...},
+ {"name":"mock","healthy":false,"state":"down","last_seen":"2026-12-28T20:09:50.797798Z"},
+ {"name":"mock-b","healthy":true,"state":"up","last_seen":"2026-12-28T20:10:05.814106Z"},{"name":"sim-a",...},{"name":"sim-b",...}]}
 $ curl ... | grep -iE "^HTTP|x-gateway-(provider|failovers)"
 HTTP/1.1 200 OK
 x-gateway-provider: mock-b

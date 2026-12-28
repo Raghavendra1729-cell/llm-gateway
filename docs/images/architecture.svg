@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 830 422" width="830" height="422" role="img" aria-labelledby="title desc">
+  <title id="title">How one request goes through the LLM Gateway</title>
+  <desc id="desc">The caller, Diablo or any OpenAI client, sends a request to one FastAPI process. 1, Key: is the key active? The result is cached in Redis for 60 seconds. 2, Route: which providers have this model and are up. 3, Limits: requests, tokens and the daily budget, counted in Redis. 4, Provider: it calls the first provider, and the next one if that fails. 5, Answer: it streams the answer back, then saves one usage row in Postgres.</desc>
+
+  <style>
+    /* Colours: architecture-dark.svg is this file with only these lines changed. */
+    text { fill: #59636e }
+    .title { fill: #1f2328 }
+    .number { fill: #ffffff }
+    .frame { fill: #f6f8fa; stroke: #d1d9e0 }
+    .box { fill: #ffffff; stroke: #afb8c1 }
+    .call { stroke: #818b98 }
+    .call-tip { fill: #818b98 }
+    .request { stroke: #2b4acb }
+    .request-tip, .stop { fill: #2b4acb }
+
+    /* Shapes and text */
+    text { font: 400 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif }
+    .title { font-size: 20px; font-weight: 600 }
+    .frame-title { font-size: 15px }
+    .number { font-size: 14px; font-weight: 600; text-anchor: middle }
+    .frame, .box { stroke-width: 1.25 }
+    .call { fill: none; stroke-width: 1.5 }
+    .request { fill: none; stroke-width: 2.5 }
+    .if-it-fails { stroke-dasharray: 5 4 }
+  </style>
+
+  <defs>
+    <marker id="call-tip" viewBox="0 0 8 8" refX="5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="call-tip" d="M0 0.5 8 4 0 7.5z"/>
+    </marker>
+    <marker id="request-tip" viewBox="0 0 12 12" refX="8" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="request-tip" d="M0 1 12 6 0 11z"/>
+    </marker>
+  </defs>
+
+  <g id="gateway" transform="translate(34 88)">
+    <rect class="frame" width="762" height="180" rx="10"/>
+    <text x="18" y="28"><tspan class="title frame-title">LLM Gateway</tspan>, one FastAPI process</text>
+  </g>
+
+  <g id="calls">
+    <path class="call" d="M65 230V312" marker-end="url(#call-tip)"/>
+    <path class="call" d="M361 230V312" marker-end="url(#call-tip)"/>
+    <path class="call" d="M657 230V312" marker-end="url(#call-tip)"/>
+    <path class="call if-it-fails" d="M509 292H423Q413 292 413 302V388Q413 398 423 398H430" marker-end="url(#call-tip)"/>
+  </g>
+
+  <g id="request">
+    <path class="request" d="M15 61V218Q15 230 27 230H803Q815 230 815 218V43Q815 31 803 31H255" marker-end="url(#request-tip)"/>
+    <path class="request" d="M509 230V311" marker-end="url(#request-tip)"/>
+  </g>
+
+  <g id="step-1-key" transform="translate(52 158)">
+    <text class="title">Key</text>
+    <text y="23">is it active?</text>
+    <text y="42">cached for 60 s</text>
+    <circle class="stop" cx="13" cy="72" r="14"/>
+    <text class="number" x="13" y="77">1</text>
+  </g>
+  <g id="step-2-route" transform="translate(200 158)">
+    <text class="title">Route</text>
+    <text y="23">who has this</text>
+    <text y="42">model and is up</text>
+    <circle class="stop" cx="13" cy="72" r="14"/>
+    <text class="number" x="13" y="77">2</text>
+  </g>
+  <g id="step-3-limits" transform="translate(348 158)">
+    <text class="title">Limits</text>
+    <text y="23">requests, tokens,</text>
+    <text y="42">daily budget</text>
+    <circle class="stop" cx="13" cy="72" r="14"/>
+    <text class="number" x="13" y="77">3</text>
+  </g>
+  <g id="step-4-provider" transform="translate(496 158)">
+    <text class="title">Provider</text>
+    <text y="23">if it fails,</text>
+    <text y="42">the next one</text>
+    <circle class="stop" cx="13" cy="72" r="14"/>
+    <text class="number" x="13" y="77">4</text>
+  </g>
+  <g id="step-5-answer" transform="translate(644 158)">
+    <text class="title">Answer</text>
+    <text y="23">streamed back,</text>
+    <text y="42">then usage saved</text>
+    <circle class="stop" cx="13" cy="72" r="14"/>
+    <text class="number" x="13" y="77">5</text>
+  </g>
+
+  <g id="caller" transform="translate(1 1)">
+    <rect class="box" width="248" height="60" rx="8"/>
+    <text class="title" x="18" y="27">Caller</text>
+    <text x="18" y="48">Diablo or any OpenAI client</text>
+  </g>
+  <g id="redis" transform="translate(34 316)">
+    <rect class="box" width="358" height="60" rx="8"/>
+    <text class="title" x="18" y="27">Redis</text>
+    <text x="18" y="48">cached keys, rate limits, daily budgets</text>
+  </g>
+  <g id="first-provider" transform="translate(434 316)">
+    <rect class="box" width="184" height="44" rx="8"/>
+    <text class="title" x="18" y="29">First provider</text>
+  </g>
+  <g id="next-provider" transform="translate(434 376)">
+    <rect class="box if-it-fails" width="184" height="44" rx="8"/>
+    <text class="title" x="18" y="29">Next provider</text>
+  </g>
+  <g id="postgres" transform="translate(634 316)">
+    <rect class="box" width="162" height="60" rx="8"/>
+    <text class="title" x="18" y="27">Postgres</text>
+    <text x="18" y="48">keys, usage rows</text>
+  </g>
+</svg>
