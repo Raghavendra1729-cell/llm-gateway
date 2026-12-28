@@ -1,0 +1,42 @@
+{
+  "load": [
+    {
+      "rate": 200,
+      "sent": 6000,
+      "answered": 6000,
+      "direct_p50_ms": 21.61,
+      "gateway_p50_ms": 23.087
+    },
+    {
+      "rate": 300,
+      "sent": 9001,
+      "answered": 9001,
+      "direct_p50_ms": 21.586,
+      "gateway_p50_ms": 22.936
+    },
+    {
+      "rate": 400,
+      "sent": 12001,
+      "answered": 12001,
+      "direct_p50_ms": 21.48,
+      "gateway_p50_ms": 23.462
+    }
+  ],
+  "overload": {
+    "rate": 500,
+    "sent": 14421,
+    "answered": 8292,
+    "direct_p50_ms": 21.671,
+    "gateway_p50_ms": 322.463
+  },
+  "killed": {
+    "sent": 1501,
+    "answered": 1501
+  },
+  "hang": {
+    "rate": 100,
+    "before_p50_ms": 2616.913,
+    "after_p50_ms": 24.538
+  },
+  "rollback_s": 21
+}

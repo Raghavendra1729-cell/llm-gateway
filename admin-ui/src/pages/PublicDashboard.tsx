@@ -1,6 +1,7 @@
 import { SkipLink } from "../components/SkipLink";
 import { ExampleTraffic } from "../components/public/ExampleTraffic";
 import { LimitsPanel } from "../components/public/LimitsPanel";
+import { Measured } from "../components/public/Measured";
 import { PublicFooter } from "../components/public/PublicFooter";
 import { PublicHeader } from "../components/public/PublicHeader";
 import { TryPanel } from "../components/public/TryPanel";
@@ -28,6 +29,7 @@ export function PublicDashboard() {
       <PublicHeader />
       <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1240px] space-y-12 px-4 py-6 outline-none md:space-y-16 md:px-6 md:pb-16">
         <Intro />
+        <Measured />
         <TryPanel />
         <ExampleTraffic page={page} failing={isError} />
         <LimitsPanel page={page} />

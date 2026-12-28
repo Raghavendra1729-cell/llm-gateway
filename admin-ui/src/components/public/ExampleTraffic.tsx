@@ -1,8 +1,6 @@
 import type { PublicPage, Run } from "../../api/public";
 import { POLL_S } from "../../hooks/usePublicPage";
-import { fullTime } from "../../lib/format";
-import { SLOT_S, timeAgo } from "../../lib/run";
-import { StatusDot } from "../StatusChip";
+import { SLOT_S } from "../../lib/run";
 import { ChartTable, LATENCY_LEGEND, LatencyChart, Legend, TRAFFIC_LEGEND, TrafficChart } from "./Charts";
 import { DemoButton } from "./DemoButton";
 import { KpiStrip } from "./KpiStrip";
@@ -12,22 +10,6 @@ import { ProviderPanel } from "./ProviderPanel";
 import { RequestsPanel } from "./RequestsPanel";
 import { Section } from "./Section";
 import { SpeedPanel } from "./SpeedPanel";
-
-function When({ run, now }: { run: Run; now: string }) {
-  if (run.finished_at === null) {
-    return (
-      <p className="flex items-center gap-2 text-md font-medium">
-        <StatusDot dot="filled" tone="ok" />
-        Live
-      </p>
-    );
-  }
-  return (
-    <p className="text-md text-ink-2">
-      Last run <time dateTime={run.finished_at} title={fullTime(run.finished_at)}>{timeAgo(run.finished_at, now)}</time>
-    </p>
-  );
-}
 
 function RunPanels({ page, run }: { page: PublicPage; run: Run }) {
   return (
@@ -68,9 +50,8 @@ export function ExampleTraffic({ page, failing }: { page: PublicPage | undefined
     <Section
       title="Example traffic"
       note="Four made-up apps send 45 requests through this gateway to two simulated providers, which costs no AI tokens. Some of them meet a failing provider or go over a limit. My real traffic is not on this page."
-      actions={page && run && <When run={run} now={page.generated_at} />}
     >
-      {page?.limits && <DemoButton run={run} />}
+      {page?.limits && <DemoButton run={run} now={page.generated_at} />}
       {failing && (
         <p role="status" className="rounded-sm border border-rule bg-warn-soft px-3 py-2 text-sm text-warn">
           The numbers cannot be read right now. The page tries again every {POLL_S} seconds.

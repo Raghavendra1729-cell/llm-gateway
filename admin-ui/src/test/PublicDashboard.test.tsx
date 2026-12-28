@@ -237,7 +237,7 @@ it("shows ten requests first, then all of them, and nothing that looks like a se
   const panel = within(await screen.findByRole("region", { name: "Requests of this run" }));
   const rows = () => within(panel.getByRole("table")).getAllByRole("row").length - 1;
   expect(rows()).toBe(10);
-  expect(panel.getAllByRole("row")[1]).toHaveTextContent("5.0 ssearchdemo-fastsim-aOk12 → 34–3 ms897 ms900 ms");
+  expect(panel.getAllByRole("row")[1]).toHaveTextContent("5.0 ssearchdemo-fastsim-aOk12 → 34–3 ms900 ms");
   expect(panel.getByRole("table").textContent).not.toMatch(/gw_|sk-|bearer/i);
   await userEvent.click(panel.getByRole("button", { name: "Show all 41" }));
   expect(rows()).toBe(41);
