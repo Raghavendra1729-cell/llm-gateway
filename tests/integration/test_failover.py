@@ -16,7 +16,7 @@ from tests.conftest import (
     post,
     stream_lines,
     usage_rows,
-    write_providers_with,
+    write_providers_file,
 )
 
 pytestmark = pytest.mark.integration
@@ -67,7 +67,7 @@ async def test_all_providers_failing_gives_502_and_refunds(start_mocks, make_gat
 
 async def test_slow_provider_times_out_with_504(mock, make_gateway, tmp_path):
     mock.set_behaviour(hang=True)
-    providers = write_providers_with(tmp_path / "slow.yaml", [mock.url], timeout_s=1)
+    providers = write_providers_file(tmp_path / "slow.yaml", mock.url, timeout_s=1)
     gw = make_gateway(mock.url, providers_file=providers)
     key = (await create_key(gw))["key"]
     r = await post(gw, key)
@@ -93,7 +93,7 @@ async def test_stream_idle_longer_than_timeout_s_ends_with_error_event(
     mock, make_gateway, tmp_path
 ):
     mock.set_behaviour(tokens_per_second=0.5)
-    providers = write_providers_with(tmp_path / "idle.yaml", [mock.url], timeout_s=1)
+    providers = write_providers_file(tmp_path / "idle.yaml", mock.url, timeout_s=1)
     gw = make_gateway(mock.url, providers_file=providers)
     key = (await create_key(gw))["key"]
     _, lines = await stream_lines(gw, key, max_tokens=10)
@@ -295,7 +295,7 @@ async def test_alias_without_usable_provider_is_503_and_costs_nothing(mock, make
 
 
 def providers_file(tmp_path, urls: list[str], first_supports: str) -> str:
-    path = write_providers_with(tmp_path / "caps.yaml", urls)
+    path = write_providers_file(tmp_path / "caps.yaml", urls)
     text = Path(path).read_text()
     first = "    first_token_timeout_s: 2\n"
     text = text.replace(first, first + f"    supports: {first_supports}\n", 1)

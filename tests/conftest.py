@@ -154,17 +154,17 @@ def mock(start_mocks) -> MockHandle:
     return start_mocks(1)[0]
 
 
-def write_providers_file(path: Path, mock_urls: str | list[str]) -> Path:
+def write_providers_file(path: Path, mock_urls: str | list[str], timeout_s: float = 2) -> str:
     urls = [mock_urls] if isinstance(mock_urls, str) else mock_urls
     names = ["mock"] + [f"mock{i}" for i in range(1, len(urls))]
     providers = "".join(
         f"  {name}:\n    base_url: {url}/v1\n    health_url: {url}/health\n"
-        "    first_token_timeout_s: 2\n    timeout_s: 2\n"
+        f"    first_token_timeout_s: 2\n    timeout_s: {timeout_s}\n"
         for name, url in zip(names, urls, strict=True)
     )
     targets = ", ".join(f"{{provider: {name}, model: mock-1}}" for name in names)
     path.write_text(f"providers:\n{providers}aliases:\n  mock: [{targets}]\n")
-    return path
+    return str(path)
 
 
 @pytest.fixture
@@ -177,7 +177,7 @@ def make_gateway(infra, clean_stores, tmp_path):
             "database_url": TEST_DB_URL,
             "redis_url": TEST_REDIS_URL,
             "admin_key": ADMIN_KEY,
-            "providers_file": str(providers),
+            "providers_file": providers,
             "log_level": "WARNING",
         } | overrides
         settings = Settings(_env_file=None, **values)
@@ -242,20 +242,6 @@ async def post(gw: GatewayHandle, key: str, body: dict | None = None, headers=No
             json=body or chat_body(),
             headers=auth(key) | (headers or {}),
         )
-
-
-def write_providers_with(path: Path, urls: list[str], **provider_fields) -> str:
-    """Like write_providers_file, but every provider also gets `provider_fields`."""
-    extra = "".join(f"    {name}: {value}\n" for name, value in provider_fields.items())
-    names = ["mock"] + [f"mock{i}" for i in range(1, len(urls))]
-    providers = "".join(
-        f"  {name}:\n    base_url: {url}/v1\n    health_url: {url}/health\n"
-        f"    first_token_timeout_s: 2\n{extra}"
-        for name, url in zip(names, urls, strict=True)
-    )
-    targets = ", ".join(f"{{provider: {name}, model: mock-1}}" for name in names)
-    path.write_text(f"providers:\n{providers}aliases:\n  mock: [{targets}]\n")
-    return str(path)
 
 
 @pytest.fixture
