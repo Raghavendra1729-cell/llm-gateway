@@ -72,6 +72,24 @@
 		respond 404
 	}
 
+	# The built page files have a hash in their name, so a browser may keep them for a year. Only they are
+	# compressed, because answers are event streams and must never wait in a compressor. The app sends its start
+	# page for a file it does not have, and that must not be kept under the name of the file.
+	handle /dashboard/assets/* {
+		encode zstd gzip
+		header {
+			match status 200
+			Cache-Control "public, max-age=31536000, immutable"
+		}
+		reverse_proxy gateway:8100 {
+			import app
+			@page header Content-Type text/html*
+			handle_response @page {
+				respond 404
+			}
+		}
+	}
+
 	handle {
 		reverse_proxy gateway:8100 {
 			import app
