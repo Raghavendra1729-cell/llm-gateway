@@ -89,7 +89,7 @@ The token file must match the app's `METRICS_TOKEN` and be readable by user 6553
 
 ## Logs
 
-Every log line is one JSON object on stdout (`docker compose logs gateway`). Fields: `ts` (UTC, milliseconds), `level`, `logger`, `msg`, `request_id`, plus any extra fields of that line. The access log of uvicorn is off; the gateway writes its own line instead.
+Every log line is one JSON object on stdout (`docker compose logs gateway`). Only uvicorn's own lines at the start and the stop are plain text. Fields: `ts` (UTC, milliseconds), `level`, `logger`, `msg`, `request_id`, plus any extra fields of that line. The access log of uvicorn is off; the gateway writes its own line instead.
 
 - **Request id.** The `request_id` field. It is the client's `X-Request-Id` when that is valid, otherwise `req_` plus 12 hex characters. The response carries it back in `X-Request-Id`. Diablo sends its own id to the gateway, so one request can be followed through both services:
 
