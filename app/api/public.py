@@ -53,22 +53,23 @@ async def cached(
 
 
 async def demo_id(request: Request) -> str | None:
-    """The key in DEMO_KEY. Asking for it also clears its old rows, at most once a minute."""
     state = request.app.state
-    key_id = await cached(
+    return await cached(
         request,
         "demo_id",
         lambda: public_stats.demo_key_id(state.db, state.settings.demo_key),
         DEMO_KEY_TTL_S,
     )
-    if key_id is not None:
-        await cached(
-            request,
-            "old_rows_cleared",
-            lambda: demo_runs.expire_rows(state.db, key_id, DEMO_EXPIRY_MINUTES),
-            DEMO_CLEANUP_EVERY_S,
-        )
-    return key_id
+
+
+async def clear_old_rows(request: Request, key_id: str) -> None:
+    """At most once a minute: the cache remembers that it was done."""
+    await cached(
+        request,
+        "old_rows_cleared",
+        lambda: demo_runs.expire_rows(request.app.state.db, key_id, DEMO_EXPIRY_MINUTES),
+        DEMO_CLEANUP_EVERY_S,
+    )
 
 
 def public_run(run: DemoRun, live: bool) -> dict:
@@ -114,6 +115,7 @@ async def page(request: Request) -> dict:
     key_id = await demo_id(request)
     run = limits = None
     if key_id is not None:
+        await clear_old_rows(request, key_id)
         run = await shown_run(request, key_id)
         limits = await cached(request, "limits", lambda: public_stats.key_limits(state.db, key_id))
     return {
@@ -137,6 +139,7 @@ async def require_demo_key(request: Request) -> str:
     key_id = await demo_id(request)
     if key_id is None:
         raise GatewayError(503, "demo_disabled", "DEMO_KEY is not a key in this gateway")
+    await clear_old_rows(request, key_id)
     return key_id
 
 
