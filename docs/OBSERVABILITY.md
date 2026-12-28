@@ -106,7 +106,7 @@ Rules live in `monitoring/rules/gateway.yml` (app) and `monitoring/rules/infrast
 
 Alertmanager (`monitoring/alertmanager/alertmanager.yml`) groups alerts by `alertname` and `job` (`group_wait: 30s`, `group_interval: 5m`, `repeat_interval: 4h`, or `1h` for `critical`). Its inhibit rules mute symptoms when the cause is firing:
 
-- A `critical` alert mutes a `warning` with the same `alertname` and `instance`.
+- `HostDiskAlmostFull` mutes `HostDiskFilling` on the same machine.
 - `PostgresDown` mutes `PostgresConnectionsHigh` and `UsageBacklog`.
 - `RedisDown` mutes `RedisMemoryHigh` and `RedisErrors`.
 - `GatewayDown` mutes `ProviderDown`, `BreakerOpen`, `ErrorRate`, and `RefusalRate`.
