@@ -28,7 +28,7 @@ install_docker() {
 }
 
 add_to_docker_group() {
-  if id -nG "$USER" | tr ' ' '\n' | grep -qx docker; then
+  if [[ " $(id -nG "$USER") " == *" docker "* ]]; then
     echo "$USER is already in the docker group"
   else
     sudo usermod -aG docker "$USER"
@@ -55,7 +55,7 @@ open_web_ports() {
 }
 
 make_swap() {
-  if swapon --show=NAME --noheadings | grep -qx "$SWAP_FILE"; then
+  if grep -qx "$SWAP_FILE" < <(swapon --show=NAME --noheadings); then
     echo "swap file is already on"
     return
   fi
