@@ -251,8 +251,11 @@ async def test_answers_are_cached_for_a_few_seconds(seeded):
     assert len((await get_page(seeded))["run"]["requests"]) == 2
 
 
-async def test_root_redirects_to_the_dashboard(gateway):
-    r = await get(gateway, "/")
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+async def test_root_redirects_to_the_dashboard(gateway, method):
+    """A link checker may only send HEAD."""
+    async with httpx.AsyncClient() as client:
+        r = await client.request(method, f"{gateway.url}/")
     assert r.status_code == 307
     assert r.headers["location"] == "/dashboard/"
 

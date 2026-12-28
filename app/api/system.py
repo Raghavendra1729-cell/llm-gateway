@@ -19,7 +19,7 @@ async def check_postgres(request: Request) -> None:
         await conn.fetchval("select 1")
 
 
-@router.get("/", include_in_schema=False)
+@router.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
 async def root() -> RedirectResponse:
     return RedirectResponse("/dashboard/", status_code=307)
 
