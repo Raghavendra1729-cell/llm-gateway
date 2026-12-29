@@ -28,7 +28,7 @@ Nothing else was running on the laptop. Files `20261215-054923.jsonl` (200 and 3
 | 500 | 21.7 / 22.4 | 322.5 / 13,850 | 42 / 88 | 8,292 of 14,421 | 6,129 | 580 |
 
 - At 400 the median through the gateway is 2.0 ms above the direct one.
-- The slow requests at 200 are not only the gateway's: the direct run just before it had a long tail as well (p99 82 ms).
+- The 200 step came first, and the direct run just before it had a long tail as well (p99 82 ms).
 - At 500 the mock alone stayed at 22.4 ms at p99, so the slowdown is in the gateway. There are 8,292 answers and 8,292 usage rows, so no row was lost.
 - **What the 503s are.** I ran 500 a second time (`20261215-130812.jsonl`: 8,862 answered, 5,454 got 503, 684 not started). In `/admin/refusals` all 5,454 are `usage_backlog_full` (`refusals-20261215-130812.json`): the process was behind, and the queue refused new work.
 

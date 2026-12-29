@@ -20,7 +20,7 @@ Links: [live site](https://gateway-raghav.duckdns.org), [running version](https:
 
 The picture with the networks and ports is in [ARCHITECTURE.md](ARCHITECTURE.md#where-it-runs).
 
-`docker-compose.prod.yml` is what differs from my laptop. It refuses to start without the passwords and `SITE_ADDRESS`, publishes only Caddy's ports 80 and 443, leaves the mocks out, uses `providers.prod.yaml`, runs the gateway with no Linux capabilities, and sets memory limits and log rotation.
+`docker-compose.prod.yml` is what differs from my laptop. It refuses to start without the passwords and `SITE_ADDRESS`, and publishes only Caddy's ports 80 and 443. It leaves the mocks out, uses `providers.prod.yaml`, and sets memory limits and log rotation. The gateway runs without Linux capabilities.
 
 ## From push to live
 
