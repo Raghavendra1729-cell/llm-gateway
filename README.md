@@ -21,7 +21,7 @@ On the page you can send one request and see every step it takes, break a provid
 | A provider is killed during 50 requests per second | 1,501 of 1,501 answered |
 | A provider hangs during 100 requests per second | median 25 ms, down from 2,617 ms after I gave every provider its own connection pool (one run each). Requests already waiting on it wait out its 10 s timeout |
 | CPU per request at 400 per second | about 15% less after moving to uvloop, httptools and hiredis (1.8 to 1.55 ms) |
-| A new version starts, at about 10 requests per second | 0 of 1,810 failed in six deploys, because the web server holds the requests meanwhile. Before that it was 336 of 1,578 ([29 December 2026](docs/DEPLOYMENT.md#what-a-visitor-notices)) |
+| A new version starts, at about 10 requests per second | 0 of 1,810 failed in six deploys, because the web server (Caddy) holds the requests meanwhile. Before that it was 336 of 1,578 ([29 December 2026](docs/DEPLOYMENT.md#what-a-visitor-notices)) |
 | A release that cannot start | the server went back to the old version by itself after 21 s |
 | Live site, 24 hours on 27 December 2026 | the gateway added at most 1 ms to half of the requests, counted in whole milliseconds after the key check (mostly my own tests and example traffic) |
 
