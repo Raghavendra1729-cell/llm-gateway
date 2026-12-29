@@ -1,0 +1,1 @@
+{"run": "provider_killed", "clients": {"target":"gateway","rate":50,"duration":"30s","requests":1501,"failed_rate":0,"dropped":0,"p50_ms":4.528,"p90_ms":6.13,"p99_ms":7.827,"max_ms":3008.81,"status":{"200":1501,"429":0,"503":0,"other":0}}, "usage": {"rows" : 1501, "by_provider_status" : { "mock-b:ok" : 997, "mock:ok" : 504 }}}

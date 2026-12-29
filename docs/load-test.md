@@ -4,7 +4,7 @@ Every number here is in a result file under `loadtest/results/`, named next to i
 
 In short, for the current design:
 
-- One process handles 400 requests per second on this laptop. Above that it refuses part of them with a 503 (`usage_backlog_full`).
+- One process handles 400 requests per second on this laptop. 500 was clean in two of six runs. In the others the gateway fell behind and refused a part with a 503 (`usage_backlog_full`).
 - A provider that is killed costs no request. A provider that hangs costs the waiting requests its timeout, and no others.
 - With Redis or Postgres stopped, the gateway keeps answering within its fallback rules.
 
@@ -15,6 +15,22 @@ In short, for the current design:
 - Each step is 30 seconds at a constant arrival rate, first straight at the mock, then through the gateway. The difference is what the gateway adds.
 - `gateway_ms` is the gateway's own measurement, without the wait for the provider. It starts after the key check and counts whole milliseconds. k6 sees the whole way, so it measures more: at 400 per second 2.0 ms at the median, where `gateway_ms` says 0.
 - Commands: `loadtest/run.sh "<rates>" 30s`, `loadtest/failure.sh <case>`, `loadtest/compare.sh <old image> <new image>`. After a new run, `python -m scripts.measured` copies the numbers for the public page out of the result files.
+
+## The newest run, 29 December 2026
+
+The code of this day, with nothing else running on the laptop, one run each. Files `20261229-072159.jsonl` (load), `failure-20261229-072644.jsonl` (killed) and `failure-20261229-072816.jsonl` (hangs).
+
+| Requests/s | Direct p50 / p99 (ms) | Through gateway p50 / p99 (ms) | `gateway_ms` p50 / p99 | Answered 200 |
+|---|---|---|---|---|
+| 200 | 20.8 / 22.3 | 22.0 / 24.2 | 0 / 1 | 6,001 of 6,001 |
+| 300 | 20.8 / 22.6 | 21.9 / 24.2 | 0 / 1 | 9,001 of 9,001 |
+| 400 | 20.7 / 22.4 | 22.5 / 25.9 | 0 / 1 | 12,000 of 12,000 |
+| 500 | 20.6 / 22.2 | 22.1 / 31.5 | 0 / 2 | 15,001 of 15,001 |
+
+- Every request was started and answered, and each has its usage row.
+- **A provider is killed** at 50 requests per second: 1,501 of 1,501 answered.
+- **A provider hangs** at 100 requests per second: all 2,546 requests that were started got an answer, the slowest after 10.1 s. 455 were not started.
+- The public page and the README keep the numbers of 15 and 26 December.
 
 ## Load, 15 December 2026
 
