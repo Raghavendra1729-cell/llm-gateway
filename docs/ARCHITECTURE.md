@@ -229,7 +229,7 @@ A call that was admitted without Redis, or that ends while Redis is away, is not
 
 ### When Redis refuses or hangs
 
-After a refused connection nothing can have run in Redis. After a timeout the script may still run there, so using the gateway's own buckets as well could let twice the limit through.
+The gateway falls back to its own buckets only when Redis cannot have run the script ([why](DECISIONS.md#d3-redis-down-or-slow-fall-back-only-when-it-refused)).
 
 ```mermaid
 flowchart TD
