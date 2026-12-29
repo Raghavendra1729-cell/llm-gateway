@@ -33,7 +33,7 @@ On the server every command below runs in `/srv/gateway`, where a plain `docker 
 - **Exit 2:** the rollback failed too, see [When a rollback fails](DEPLOYMENT.md#when-a-rollback-fails).
 - **Exit 3:** refused with nothing touched. Read the message (pull failed, wrong image, older commit).
 
-If the new version passed the checks but is wrong, roll back [by hand](DEPLOYMENT.md#deploy-and-roll-back-by-hand). That changes the code only: if the last deploy changed the database, restore the pre-deploy dump as well.
+If the new version passed the checks but is wrong, roll back [by hand](DEPLOYMENT.md#deploy-and-roll-back-by-hand). That changes the code only, and it is enough: the previous version runs on the new database too. Restore a dump only when the data itself is wrong.
 
 ### Redis or Postgres is not ready
 
@@ -76,7 +76,15 @@ The token file (`monitoring/metrics_token` for the gateway, `monitoring/diablo_t
   ```
 
 - **Restore test,** once a month by hand. `scripts/restore-test.sh` restores the newest dump into a throwaway Postgres container and compares the row counts of four tables with the live database. I ran it on fresh dumps before the reboot in December 2026.
-- **Restore for real.** `docker compose stop gateway`, then `docker compose exec -T postgres pg_restore -U gateway -d gateway --clean --if-exists < /srv/backups/gateway/<file>.dump`, then start it. Try it first on a throwaway database.
+- **Restore for real.** Into a new, empty database, so that nothing of the old one is left. Everything after the dump is lost:
+
+  ```bash
+  docker compose stop gateway
+  docker compose exec -T postgres dropdb -U gateway --force gateway
+  docker compose exec -T postgres createdb -U gateway gateway
+  docker compose exec -T postgres pg_restore -U gateway -d gateway < /srv/backups/gateway/<file>.dump
+  docker compose start gateway
+  ```
 
 ## Logs
 
