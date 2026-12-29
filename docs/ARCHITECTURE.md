@@ -153,14 +153,12 @@ Providers have no table: `provider` is a name from the providers file. `usage_re
 
 | Key | Value |
 |---|---|
-| `key:{hmac}` | the key record as JSON for 60 s (`KEY_CACHE_TTL_S`), or `revoked`, or `unknown` for 10 s when there is no such key |
+| `key:{hmac}` ([why an HMAC](DECISIONS.md#d6-key-cache-in-redis-with-hmac-names-and-a-revoke-tombstone)) | the key record as JSON for 60 s (`KEY_CACHE_TTL_S`), or `revoked`, or `unknown` for 10 s when there is no such key |
 | `rl:req:{key_id}`, `rl:tok:{key_id}` | the buckets for requests and tokens |
 | `rl:user:{key_id}:{h}` | the request bucket of one user inside a key |
 | `budget:{key_id}:{yyyymmdd}` | tokens used today, expires after 48 hours |
 | `rl:admin:{address}` | failed admin logins from one address |
 | `demo:*` | the limits of the public example ([API.md](API.md#public-no-auth)) |
-
-Why the cached key has an HMAC as its name is in [D6](DECISIONS.md#d6-key-cache-in-redis-with-hmac-names-and-a-revoke-tombstone).
 
 ### Keys
 
@@ -203,7 +201,7 @@ sequenceDiagram
     Note over L,R: The next lookup finds<br/>revoked and answers 401
 ```
 
-After a plain delete, the late `SET NX` would have put the active record back for 60 seconds. A changed limit does only delete the record, so in the same race the old limit can stay for up to 60 seconds.
+After a plain delete, the late `SET NX` would have put the active record back for 60 seconds. When a limit changes, the record is only deleted, so in the same race the old limit can stay for up to 60 seconds.
 
 ### Admission and settle
 
@@ -257,19 +255,19 @@ The router takes the providers of the alias in order, drops those that do not su
 
 **Health.** A background task pings each health URL every `HEALTH_INTERVAL_S` (5 s). Two failures in a row mark a provider down, one success marks it up. These changes and those of the breaker are written to `provider_events`. Hugging Face has no health URL, so only the breaker or a credential error takes it out.
 
-**Breaker,** one per provider. 5 failures within 30 s open it for 20 s:
+**Breaker,** one per provider (the numbers are `BREAKER_FAILURES`, `BREAKER_WINDOW_S` and `BREAKER_COOLDOWN_S`):
 
 ```mermaid
 stateDiagram-v2
     [*] --> CLOSED
-    CLOSED --> OPEN: BREAKER_FAILURES failures within BREAKER_WINDOW_S
-    OPEN --> HALF_OPEN: BREAKER_COOLDOWN_S passed, one trial allowed
+    CLOSED --> OPEN: 5 failures in 30 s
+    OPEN --> HALF_OPEN: after 20 s, one trial request
     HALF_OPEN --> CLOSED: trial succeeds (a stream only when it reaches DONE)
     HALF_OPEN --> OPEN: trial fails
     HALF_OPEN --> HALF_OPEN: no verdict (429, 4xx, client left)
 ```
 
-The first request after the cooldown is the trial. A trial without a verdict leaves its place to the next request. The outcome of a request that started before the last change is ignored, so a slow one cannot close a breaker that opened meanwhile.
+A trial without a verdict leaves its place to the next request. The outcome of a request that started before the last change is ignored, so a slow one cannot close a breaker that opened meanwhile.
 
 ### Failover and relay
 
