@@ -34,9 +34,9 @@ Nothing else was running on the laptop. Files `20261215-054923.jsonl` (200 and 3
 
 ## Faster server libraries and a pool per provider, 26 December 2026
 
-**What was slow.** The gateway container used up to 100% of one core during the 400 step on 14 December, so the limit is the CPU time of one Python process. The image ran uvicorn on plain asyncio and `h11`, both pure Python. I added `uvloop`, `httptools` and `hiredis`, which uvicorn and redis-py pick up by themselves. In a `cProfile` of the new build at 200 requests per second the HTTP client (`httpx` and `httpcore`) is the largest part of what is left.
+**What was slow.** The gateway container used up to 100% of one core during the 400 step on 14 December, so the limit is the CPU time of one Python process. The image ran uvicorn on plain asyncio and `h11`, both pure Python. I added `uvloop`, `httptools` and `hiredis`, which uvicorn and redis-py pick up by themselves. In a `cProfile` of the new build at 200 requests per second the HTTP client (`httpx` and `httpcore`) is the largest part of what is left. `httpcore` looks at every idle connection on each request, so I kept the limit of 50 idle ones.
 
-**How I compare.** `loadtest/compare.sh` runs old, new, new, old, so a slow drift of the laptop hits both. Every turn starts with 3 seconds that are not counted. The script reads the CPU time of the gateway container, which says more than latency on a busy laptop. It does not run on battery, and throws the result away when the mock alone is slow.
+**How I compare.** `loadtest/compare.sh` runs old, new, new, old, so a slow drift of the laptop hits both. Every turn starts with 3 seconds that are not counted. The script reads the CPU time of the gateway container, which says more than latency on a busy laptop. It does not run on battery, waits up to 3 minutes until the laptop is calm (load average under 4), and throws the result away when the mock alone is slow.
 
 Two full comparisons, `loadtest/compare.sh gateway:e71d334 gateway:final "400 600" 8s`, files `compare-20261226-234844.jsonl` and `compare-20261226-233423.jsonl`. "Before" is commit e71d334. Each line is one 8 second step.
 
