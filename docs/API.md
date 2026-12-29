@@ -60,7 +60,7 @@ data: [DONE]
 | 503 | `usage_backlog_full` | unwritten usage rows plus requests in flight reached `USAGE_BUFFER_MAX` |
 | 503 | `budget_unavailable` | the budget counter is missing in Redis and Postgres cannot rebuild it |
 | 503 | `limiter_unavailable` | Redis did not answer in time; `Retry-After` |
-| 503 | `cache_unavailable` | a key change is saved in Postgres, but the old record may still be in the Redis cache; retry |
+| 503 | `cache_unavailable` | a key change is saved in Postgres, but the old record may still be in the Redis cache. Send it again; `Retry-After` |
 | 503 | `auth_unavailable` | key not cached and Postgres cannot be read; `Retry-After` |
 | 504 | `upstream_timeout` | no answer in time and nothing left to try |
 
