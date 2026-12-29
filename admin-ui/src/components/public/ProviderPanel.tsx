@@ -5,7 +5,7 @@ import { byProvider, timeAgo, type ProviderShare } from "../../lib/run";
 import { Chip } from "../StatusChip";
 import { Panel } from "./Panel";
 
-const breakerWords: Record<Breaker, string> = { closed: "breaker closed", open: "Breaker open", half_open: "Breaker probing" };
+const breakerWords: Record<Breaker, string> = { closed: "breaker closed", open: "Breaker open", half_open: "Breaker half open" };
 
 function ProviderRow({ provider, share, max }: { provider: PublicProvider; share: ProviderShare; max: number }) {
   const { name, breaker } = provider;
@@ -54,7 +54,7 @@ export function ProviderPanel({ page, run }: { page: PublicPage; run: Run }) {
   const shares = byProvider(run, page.providers.map((provider) => provider.name));
   const max = Math.max(1, ...shares.map((share) => share.answered));
   return (
-    <Panel title="Simulated providers" note="Five failures in 30 seconds open the circuit breaker, and the provider is skipped for a while.">
+    <Panel title="Simulated providers" note="Five failures in 30 seconds open the circuit breaker, and the provider is skipped for a while. Then it is half open: one request tries it again.">
       <ul className="divide-y divide-rule">
         {page.providers.map((provider, index) => (
           <ProviderRow key={provider.name} provider={provider} share={shares[index]!} max={max} />

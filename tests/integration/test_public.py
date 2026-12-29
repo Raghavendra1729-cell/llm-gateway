@@ -89,8 +89,9 @@ async def wait_until_finished(gw, started_at: str) -> dict:
 
 
 async def wait_until_none_is_going(gw) -> None:
-    while gw.app.state.demo_run is not None:
-        await asyncio.sleep(0.05)
+    async with asyncio.timeout(10):
+        while gw.app.state.demo_run is not None:
+            await asyncio.sleep(0.05)
 
 
 @pytest.fixture
@@ -364,6 +365,13 @@ async def test_watching_a_run_does_not_use_up_a_visitors_own_run(with_runs):
     await wait_until_finished(with_runs, own.json()["started_at"])
 
 
+async def test_all_visitors_together_have_a_limit_on_runs_per_day(with_runs, monkeypatch):
+    monkeypatch.setattr(demo, "RUNS_PER_DAY", 0)
+    r = await post_demo(with_runs)
+    assert (r.status_code, r.json()["error"]["code"]) == (429, "demo_limited")
+    assert with_runs.app.state.demo_run is None
+
+
 async def test_a_run_cut_off_by_a_restart_leaves_the_one_before_on_the_page(
     with_runs, make_gateway, mock, demo_settings, monkeypatch
 ):
@@ -537,3 +545,8 @@ async def test_repeating_the_broken_provider_opens_its_breaker_and_then_skips_it
     assert failovers == ["1"] * failures + ["0"]
     (first, _) = (await get_page(with_sims))["providers"]
     assert (first["name"], first["breaker"]) == ("sim-a", "open")
+
+    breaker = with_sims.app.state.provider_status.breakers["sim-a"]
+    breaker.opened_at -= breaker.cooldown_s
+    (first, _) = (await get_page(with_sims))["providers"]
+    assert first["breaker"] == "half_open", "the wait is over, although no request came"
