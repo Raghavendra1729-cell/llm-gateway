@@ -307,7 +307,7 @@ There is one reservation and one usage row, whatever the number of attempts.
 
 Before admit, a request reserves a place in the queue. If unwritten rows plus reserved places are already `USAGE_BUFFER_MAX` (1000), it gets 503 `usage_backlog_full`. A background writer inserts the rows in batches and retries. A row that comes twice is ignored, because `request_id` is unique.
 
-One function, `Call.close`, ends every call. It closes the provider's stream, and then either gives the place back (never admitted) or queues the row and settles the limits. The middleware runs it when the request is over, however it ended. The chat route also watches for a client that leaves, because Starlette does not cancel a handler then.
+One function, `Call.close`, ends every call. It closes the provider's stream, and then either gives the place back (never admitted) or queues the row and settles the limits. An answer without streaming is settled a moment earlier, by `Call.finish`, because its headers say what is left of the limit. The middleware runs `Call.close` when the request is over, however it ended. The chat route also watches for a client that leaves, because Starlette does not cancel a handler then.
 
 ## Where it runs
 

@@ -78,7 +78,7 @@ I measured it on 29 December 2026 on my laptop, in a copy of the server with the
 
 On the live site, before the change, a check once a second had failed 6 of 235, 4 of 304 and 2 of 259 times in three deploys.
 
-- **An answer that is running** is finished by the old version, for up to 10 seconds. New requests wait until then.
+- **An answer that is running** is finished by the old version, for up to 10 seconds. New requests wait until then. On the server, which starts slower than my laptop, that and the start together can be more than 15 seconds, and then a few requests still fail.
 - **A POST is sent once,** because Caddy tries again only while it cannot connect. I sent 60 questions with their own ids during a deploy: 60 answers, and one usage row for each.
 - **A release that cannot start.** In the same copy the old version was back after 15 seconds, and 0 of 400 requests failed. The longest waited 8.7 seconds.
 - **When the `Caddyfile` changes,** Caddy is replaced too, and both sites are unreachable for about 0.3 s. With an answer running it is about 2 s, and that answer is cut off.
