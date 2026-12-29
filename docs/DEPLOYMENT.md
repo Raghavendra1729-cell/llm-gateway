@@ -62,18 +62,7 @@ A dropped ssh connection does not stop a deploy halfway.
 | `deploy.sh`, on the server | It starts the image that ran before. The state file still names that one, because it is only written after all checks passed |
 | The workflow, from outside | It calls `rollback` over ssh, and `vm-deploy` deploys the `previous` line of the state file |
 
-In both cases the workflow run is red.
-
-### Exit codes
-
-| Exit code of `deploy.sh` | Meaning |
-|---|---|
-| 0 | deployed |
-| 1 | failed, and the old version is back |
-| 2 | failed, and the rollback failed too: see [below](#when-a-rollback-fails) |
-| 3 | refused, nothing was touched |
-
-`vm-deploy` itself exits 2 for a command it does not allow.
+In both cases the workflow run is red. The exit code of `deploy.sh` says how it ended: 0 deployed, 1 failed and the old version is back, 2 failed and [the rollback failed too](#when-a-rollback-fails), 3 refused with nothing touched.
 
 ### What a visitor notices
 
