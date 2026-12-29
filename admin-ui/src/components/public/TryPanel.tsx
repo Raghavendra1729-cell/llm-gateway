@@ -33,7 +33,7 @@ function explain(name: TryCase, { status, headers }: TryResult): string {
   const provider = headers["x-gateway-provider"];
   if (status === 429) return KEY_LIMITED;
   if (status === 400 || status === 401) return "Refused before any provider was asked, so it cost no tokens.";
-  if (status !== 200) return "No provider could answer this time. The error code says why.";
+  if (status !== 200) return "No provider could answer this time. The simulated ones fail now and then, so send it again.";
   if (headers["x-gateway-failovers"] !== "0") return `The first provider failed, so the gateway asked ${provider}. The caller just gets the answer.`;
   if (name === "failover") return `sim-a was skipped because its circuit breaker is open: it failed 5 times in 30 seconds. ${provider} answered directly.`;
   return `${provider} answered. The headers show who served it and what is left of the key's limits.`;

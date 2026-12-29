@@ -151,8 +151,8 @@ async def require_demo_key(request: Request) -> str:
 @router.post("/try")
 async def try_one(request: Request, body: TryBody) -> dict:
     """Sends one request through the gateway and returns the status, gateway headers and JSON a
-    caller would get back. One difference: an error lists only the example models. Next to them is
-    how long the gateway and the provider took, null when no provider was asked."""
+    caller would get back. Next to them is how long the gateway and the provider took, null when no
+    provider was asked."""
     state = request.app.state
     key_id = await require_demo_key(request)
     address = f"demo:try:{client_address(request)}"
@@ -161,8 +161,7 @@ async def try_one(request: Request, body: TryBody) -> dict:
         raise demo.limited(f"{TRIES_PER_ADDRESS} single requests per minute, try again soon", wait)
     await demo.take_try(state.redis)
     base_url = state.settings.demo_base_url.rstrip("/")
-    aliases = state.providers.aliases
-    answer = await demo.try_case(state.http, base_url, state.settings.demo_key, body.case, aliases)
+    answer = await demo.try_case(state.http, base_url, state.settings.demo_key, body.case)
     timing = None
     if body.case in demo.CASES_WITH_A_ROW:
         timing = await recorded_timing(state.db, key_id, answer)

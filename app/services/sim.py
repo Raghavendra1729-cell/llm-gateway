@@ -35,6 +35,6 @@ def sim_app() -> ASGIApp:
         error_rate=0.08,
         error_status=503,
         text="Hello from the simulated provider. A real model would answer here.",
-        broken_models=["sim-broken"],
+        model_error_rates={"sim-broken": 1, "sim-steady": 0},
     )
     return LoopbackOnly(create_mock_app(behaviour))

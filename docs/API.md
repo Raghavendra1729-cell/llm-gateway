@@ -99,7 +99,7 @@ What the public page reads, and its two buttons. All of it comes from one gatewa
 - **Errors.** 503 `demo_disabled` without a working `DEMO_KEY`, 503 `demo_unavailable` when Redis cannot count, 503 `stats_unavailable` when Postgres cannot be read.
 - **Cleanup.** Rows of the example key go after 30 minutes, except those of the last finished run.
 
-`sim-a` and `sim-b` are the mock provider, mounted inside the gateway at `/sim`. They answer after 150 to 900 ms and fail about 8% of the calls. The alias `demo-failover` asks `sim-a` for a model that always fails, so `sim-b` answers, and after 5 failures in 30 s `sim-a` is skipped, as with a real provider. Callers from another machine get a 404 from `/sim`.
+`sim-a` and `sim-b` are the mock provider, mounted inside the gateway at `/sim`. They answer after 150 to 900 ms and fail about 8% of the calls. The model `sim-steady` never fails, so a single request ends with an answer. The alias `demo-failover` asks `sim-a` for a model that always fails, so `sim-b` answers, and after 5 failures in 30 s `sim-a` is skipped, as with a real provider. Callers from another machine get a 404 from `/sim`.
 
 ## Admin (header `X-Admin-Key`)
 

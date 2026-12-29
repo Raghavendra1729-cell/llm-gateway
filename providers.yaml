@@ -37,9 +37,10 @@ aliases:
   mock:
     - {provider: mock, model: mock-1}
     - {provider: mock-b, model: mock-1}
+  # sim-steady never fails by chance, so the buttons on the public page end with an answer.
   demo-fast:
     - {provider: sim-a, model: sim-small}
-    - {provider: sim-b, model: sim-small}
+    - {provider: sim-b, model: sim-steady}
   demo-chat:
     - {provider: sim-b, model: sim-large}
     - {provider: sim-a, model: sim-large}
@@ -49,4 +50,4 @@ aliases:
   # sim-broken always fails, so this one shows a failover every time.
   demo-failover:
     - {provider: sim-a, model: sim-broken}
-    - {provider: sim-b, model: sim-small}
+    - {provider: sim-b, model: sim-steady}

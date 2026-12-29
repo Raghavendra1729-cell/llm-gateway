@@ -108,8 +108,8 @@ def create_mock_app(behaviour: Behaviour | None = None) -> FastAPI:
             if delay and not await wait_unless_disconnected(request, delay):
                 stats.cancelled += 1
                 return JSONResponse(error_body(499), status_code=499)
-            broken = body.get("model") in behaviour.broken_models
-            if broken or random.random() < behaviour.error_rate:
+            rate = behaviour.model_error_rates.get(body.get("model"), behaviour.error_rate)
+            if random.random() < rate:
                 status = behaviour.error_status
                 return JSONResponse(error_body(status), status_code=status, headers=echo)
 
