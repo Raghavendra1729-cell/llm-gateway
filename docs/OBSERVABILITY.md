@@ -40,22 +40,22 @@ The arrows follow the data. Numbers and logs take separate ways and meet in Graf
 
 `GET /metrics` is Prometheus text, from `app/services/metrics.py`. No label is a key, a user or a prompt.
 
-| Name | Type | Labels | What it tells you |
-|---|---|---|---|
-| `gateway_requests_total` | counter | `alias`, `provider`, `status` | every chat request that ended, with the [status](API.md#admin-header-x-admin-key) of its usage row. `provider` is `none` when no provider was tried |
-| `gateway_added_latency_seconds` | histogram | none | time the gateway itself added, from after the key check, in whole milliseconds. For a stream this includes waiting for a client that reads slowly |
-| `gateway_ttft_seconds` | histogram | `provider` | time to the first chunk with output; for non-streaming, until the whole answer arrived |
-| `gateway_tokens_total` | counter | `direction` (`prompt`, `completion`) | tokens served |
-| `gateway_refused_total` | counter | `reason` | requests refused before a provider was called, by `error.code` |
-| `gateway_rate_limited_total` | counter | `kind` | only the 429s of these |
-| `gateway_failovers_total` | counter | `from_provider`, `to_provider` | requests moved to the next provider |
-| `gateway_provider_up` | gauge | `provider` | 1 when the provider is not down or disabled. The breaker has its own gauge |
-| `gateway_breaker_open` | gauge | `provider` | 1 when its breaker is open |
-| `gateway_usage_slots_held` | gauge | none | requests in flight holding a place for their usage row; 0 when idle |
-| `gateway_usage_rows_unwritten` | gauge | none | usage rows not yet in Postgres |
-| `gateway_usage_rows_dropped_total` | counter | none | usage rows that Postgres rejected. A database that is down is retried and never counted here |
-| `gateway_redis_errors_total` | counter | none | Redis calls that failed |
-| `gateway_build_info` | gauge | `version` | always 1; the label is the running version |
+| Name | Labels | What it tells you |
+|---|---|---|
+| `gateway_requests_total` | `alias`, `provider`, `status` | every chat request that ended, with the [status](API.md#admin-header-x-admin-key) of its usage row. `provider` is `none` when no provider was tried |
+| `gateway_added_latency_seconds` | | histogram of the time the gateway itself added, from after the key check, in whole milliseconds. For a stream this includes waiting for a client that reads slowly |
+| `gateway_ttft_seconds` | `provider` | histogram of the time to the first chunk with output, or to the whole answer when it is not a stream |
+| `gateway_tokens_total` | `direction` (`prompt`, `completion`) | tokens served |
+| `gateway_refused_total` | `reason` | requests refused before a provider was called, by `error.code` |
+| `gateway_rate_limited_total` | `kind` | only the 429s of these |
+| `gateway_failovers_total` | `from_provider`, `to_provider` | requests moved to the next provider |
+| `gateway_provider_up` | `provider` | 1 when the provider is not down or disabled |
+| `gateway_breaker_open` | `provider` | 1 when its breaker is open |
+| `gateway_usage_slots_held` | | requests in flight holding a place for their usage row, 0 when idle |
+| `gateway_usage_rows_unwritten` | | usage rows not yet in Postgres |
+| `gateway_usage_rows_dropped_total` | | usage rows that Postgres rejected. A database that is down is retried and never counted here |
+| `gateway_redis_errors_total` | | Redis calls that failed |
+| `gateway_build_info` | `version` | always 1, the label is the running version |
 
 When `METRICS_TOKEN` is set, `/metrics` needs `Authorization: Bearer <token>`. From outside Caddy answers 404, whatever the token.
 
@@ -63,35 +63,35 @@ When `METRICS_TOKEN` is set, `/metrics` needs `Authorization: Bearer <token>`. F
 
 The rules are in `monitoring/rules/`. On the server, Prometheus also loads Diablo's from its own repo.
 
-| Alert | Fires when | For | Severity |
-|---|---|---|---|
-| `GatewayDown` | Prometheus cannot scrape the gateway | 1 min | critical |
-| `ProviderDown` | a real provider is down or disabled | 2 min | warning |
-| `BreakerOpen` | the breaker of a real provider is open | 1 min | warning |
-| `ErrorRate` | over 5% of the requests ended in an error, without the example traffic | 5 min | critical |
-| `RefusalRate` | more than 1 request per second is refused | 10 min | warning |
-| `RedisErrors` | Redis calls fail | 2 min | warning |
-| `UsageRowsDropped` | a usage row was dropped | none | warning |
-| `UsageBacklog` | over 800 rows wait for Postgres (new requests are refused at 1000) | 2 min | warning |
-| `TargetDown` | an exporter, Caddy or a part of the monitoring cannot be scraped | 3 min | warning |
-| `LogLinesDropped` | Alloy could not deliver lines to Loki | 5 min | warning |
-| `HostDiskFilling` | less than 15% of the disk is free | 10 min | warning |
-| `HostDiskAlmostFull` | less than 5% of the disk is free | 5 min | critical |
-| `HostMemoryLow` | less than 10% of the memory is available | 10 min | warning |
-| `HostHighLoad` | the load is more than twice the number of CPUs | 15 min | warning |
-| `ContainerRestarting` | the same container restarted twice in 15 minutes | 2 min | critical |
-| `ContainerOutOfMemory` | a container was killed at its memory limit | none | critical |
-| `ContainerMemoryNearLimit` | a container uses over 90% of its limit | 10 min | warning |
-| `PostgresDown` | the exporter cannot log in to Postgres | 1 min | critical |
-| `PostgresConnectionsHigh` | over 80% of the connections are in use | 5 min | warning |
-| `RedisDown` | the exporter cannot reach Redis | 1 min | critical |
-| `RedisMemoryHigh` | Redis uses over 128 MB; it starts to drop keys at 192 MB | 10 min | warning |
-| `SiteDown` | a public `/ready` does not answer 200 | 2 min | critical |
-| `SiteSlow` | a public `/ready` takes over 2 s | 10 min | warning |
-| `CertificateExpiring` | a certificate expires in less than 14 days | 1 h | warning |
-| `BackupStale` | the last good dump of either app is more than 26 hours old (one is made every night) | 30 min | warning |
+| Alert | Fires when |
+|---|---|
+| `GatewayDown`, critical | Prometheus cannot scrape the gateway for 1 min |
+| `ProviderDown` | a real provider is down or disabled for 2 min |
+| `BreakerOpen` | the breaker of a real provider is open for 1 min |
+| `ErrorRate`, critical | over 5% of the requests end in an error for 5 min, without the example traffic |
+| `RefusalRate` | more than 1 request per second is refused for 10 min |
+| `RedisErrors` | Redis calls fail for 2 min |
+| `UsageRowsDropped` | a usage row was dropped |
+| `UsageBacklog` | over 800 rows wait for Postgres for 2 min (new requests are refused at 1000) |
+| `TargetDown` | an exporter, Caddy or a part of the monitoring cannot be scraped for 3 min |
+| `LogLinesDropped` | Alloy could not deliver lines to Loki for 5 min |
+| `HostDiskFilling` | less than 15% of the disk is free for 10 min |
+| `HostDiskAlmostFull`, critical | less than 5% of the disk is free for 5 min |
+| `HostMemoryLow` | less than 10% of the memory is available for 10 min |
+| `HostHighLoad` | the load is more than twice the number of CPUs for 15 min |
+| `ContainerRestarting`, critical | the same container restarted twice in 15 minutes |
+| `ContainerOutOfMemory`, critical | a container was killed at its memory limit |
+| `ContainerMemoryNearLimit` | a container uses over 90% of its limit for 10 min |
+| `PostgresDown`, critical | the exporter cannot log in to Postgres for 1 min |
+| `PostgresConnectionsHigh` | over 80% of the connections are in use for 5 min |
+| `RedisDown`, critical | the exporter cannot reach Redis for 1 min |
+| `RedisMemoryHigh` | Redis uses over 128 MB for 10 min; it starts to drop keys at 192 MB |
+| `SiteDown`, critical | a public `/ready` does not answer 200 for 2 min |
+| `SiteSlow` | a public `/ready` takes over 2 s for 10 min |
+| `CertificateExpiring` | a certificate expires in less than 14 days |
+| `BackupStale` | the last good dump of either app is more than 26 hours old (one is made every night) |
 
-`SiteDown` waits 2 minutes, so a short gap does not fire it. `ContainerRestarting` counts restarts of the same container, and a deploy makes a new one, so a crash loop fires it and a deploy does not.
+The others are warnings. `SiteDown` waits 2 minutes, so a short gap does not fire it. `ContainerRestarting` counts restarts of the same container, and a deploy makes a new one, so a crash loop fires it and a deploy does not.
 
 Alertmanager groups alerts that start together, and repeats one that stays every 4 hours, or every hour when it is critical. When the cause is firing, it mutes the symptoms. For example `GatewayDown` mutes `ProviderDown`, `BreakerOpen`, `ErrorRate` and `RefusalRate`. `PostgresDown`, `RedisDown` and `HostDiskAlmostFull` do the same for theirs.
 
