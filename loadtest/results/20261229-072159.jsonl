@@ -1,0 +1,12 @@
+{"target":"direct","rate":200,"duration":"30s","requests":6001,"failed_rate":0,"dropped":0,"p50_ms":20.833,"p90_ms":21.572,"p99_ms":22.323,"max_ms":34.547,"status":{"200":6001,"429":0,"503":0,"other":0}}
+{"target":"gateway","rate":200,"duration":"30s","requests":6001,"failed_rate":0,"dropped":0,"p50_ms":22.039,"p90_ms":23.051,"p99_ms":24.198,"max_ms":42.567,"status":{"200":6001,"429":0,"503":0,"other":0}}
+{"target" : "gateway_ms", "rate" : 200, "rows" : 6001, "p50_ms" : 0, "p99_ms" : 1}
+{"target":"direct","rate":300,"duration":"30s","requests":9000,"failed_rate":0,"dropped":0,"p50_ms":20.76,"p90_ms":21.9301,"p99_ms":22.64601,"max_ms":28.171,"status":{"200":9000,"429":0,"503":0,"other":0}}
+{"target":"gateway","rate":300,"duration":"30s","requests":9001,"failed_rate":0,"dropped":0,"p50_ms":21.864,"p90_ms":23.105,"p99_ms":24.168,"max_ms":45.571,"status":{"200":9001,"429":0,"503":0,"other":0}}
+{"target" : "gateway_ms", "rate" : 300, "rows" : 9001, "p50_ms" : 0, "p99_ms" : 1}
+{"target":"direct","rate":400,"duration":"30s","requests":12001,"failed_rate":0,"dropped":0,"p50_ms":20.706,"p90_ms":21.878,"p99_ms":22.39,"max_ms":29.556,"status":{"200":12001,"429":0,"503":0,"other":0}}
+{"target":"gateway","rate":400,"duration":"30s","requests":12000,"failed_rate":0,"dropped":0,"p50_ms":22.4575,"p90_ms":24.274,"p99_ms":25.902289999999997,"max_ms":54.518,"status":{"200":12000,"429":0,"503":0,"other":0}}
+{"target" : "gateway_ms", "rate" : 400, "rows" : 12000, "p50_ms" : 0, "p99_ms" : 1}
+{"target":"direct","rate":500,"duration":"30s","requests":15001,"failed_rate":0,"dropped":0,"p50_ms":20.597,"p90_ms":20.82,"p99_ms":22.192,"max_ms":24.751,"status":{"200":15001,"429":0,"503":0,"other":0}}
+{"target":"gateway","rate":500,"duration":"30s","requests":15001,"failed_rate":0,"dropped":0,"p50_ms":22.112,"p90_ms":23.911,"p99_ms":31.531,"max_ms":103.005,"status":{"200":15001,"429":0,"503":0,"other":0}}
+{"target" : "gateway_ms", "rate" : 500, "rows" : 15001, "p50_ms" : 0, "p99_ms" : 2}

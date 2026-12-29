@@ -1,0 +1,1 @@
+{"run": "provider_hang", "clients": {"target":"gateway","rate":100,"duration":"30s","requests":2546,"failed_rate":0,"dropped":455,"p50_ms":2.59,"p90_ms":10003.0545,"p99_ms":10007.2677,"max_ms":10067.919,"status":{"200":2546,"429":0,"503":0,"other":0}}, "usage": {"rows" : 2546, "by_provider_status" : { "mock-b:ok" : 1545, "mock:ok" : 1001 }}}
