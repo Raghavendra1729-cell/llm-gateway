@@ -2,7 +2,7 @@
 
 How a commit of this repo gets onto the server, how it comes back off, and how to set the server up again from zero. Why I chose this way is in [DECISIONS.md](DECISIONS.md#deployment).
 
-This repo owns the shared half of the server: Caddy, the monitoring stack, `scripts/vm-setup.sh`, and `ops/vm-deploy`, the command that both apps' deploy keys run. Diablo's side is in [its own DEPLOYMENT.md](https://github.com/Raghavendra1729-cell/Diablo/blob/main/docs/DEPLOYMENT.md).
+This repo also owns what both apps share on the server: Caddy, the monitoring stack and `vm-deploy`, the one command their deploy keys can run. Diablo's side is in [its own DEPLOYMENT.md](https://github.com/Raghavendra1729-cell/Diablo/blob/main/docs/DEPLOYMENT.md).
 
 Links: [live site](https://gateway-raghav.duckdns.org), [running version](https://gateway-raghav.duckdns.org/v1/status), [CI and deploy runs](https://github.com/Raghavendra1729-cell/llm-gateway/actions), [container image](https://github.com/Raghavendra1729-cell/llm-gateway/pkgs/container/llm-gateway).
 
@@ -18,14 +18,9 @@ Links: [live site](https://gateway-raghav.duckdns.org), [running version](https:
 | Compose project | `gateway`: gateway, Postgres, Redis, Caddy, Prometheus, Grafana, Loki, Alloy, Alertmanager and five exporters |
 | Image | `ghcr.io/raghavendra1729-cell/llm-gateway`, tags `sha-<commit>` and `main`, public |
 
-The picture with the networks and ports is in [ARCHITECTURE.md](ARCHITECTURE.md#where-it-runs), memory limits, backups and logs are in [OPERATIONS.md](OPERATIONS.md).
+The picture with the networks and ports is in [ARCHITECTURE.md](ARCHITECTURE.md#where-it-runs).
 
-Compared with the local file, `docker-compose.prod.yml`:
-
-- refuses to start until `.env` has `POSTGRES_PASSWORD`, `REDIS_PASSWORD` and `SITE_ADDRESS`;
-- publishes no host port except Caddy's 80 and 443;
-- leaves the mocks out and uses `providers.prod.yaml`;
-- runs the gateway with no Linux capabilities, sets memory limits and rotates the container logs.
+`docker-compose.prod.yml` is what differs from my laptop. It refuses to start without the passwords and `SITE_ADDRESS`, publishes only Caddy's ports 80 and 443, leaves the mocks out, uses `providers.prod.yaml`, runs the gateway with no Linux capabilities, and sets memory limits and log rotation.
 
 ## From push to live
 
@@ -45,57 +40,29 @@ flowchart TD
     I --> J["Live"]
 ```
 
-1. **Checks**, in parallel (`.github/workflows/ci.yml`, also on pull requests): `test` (ruff, and pytest with a real Postgres and Redis), `ui` (lint, types, tests and build of `admin-ui`), `checks` (shell scripts, workflow files, Compose files, monitoring config and rules, Caddyfile, and the tests of the deploy scripts), and `trivy-repo` (dependencies, secrets and the Dockerfile).
-2. **One image.** The `image` job needs all four. It builds on a native arm64 runner, because the server is arm64, imports the app inside the image, and scans that exact image for fixable high and critical findings. On a push to `main` it pushes the image and passes on its digest.
-3. **Deploy job.** Only for a push to `main`, one deploy at a time, and only when the repository variable `DEPLOY_ENABLED` is `true`. It connects with a pinned host key.
-4. **`vm-deploy`** is all the deploy key can run. It accepts `deploy <sha> <image>`, `rollback` and `status`, takes only this repo's image and a commit on `origin/main`, checks the commit out and starts `scripts/deploy.sh`.
-5. **`deploy.sh`**, in order:
-   1. Takes the host-wide lock, so a gateway deploy and a Diablo deploy never overlap.
-   2. Refuses a commit older than the running one, unless `--allow-older`.
-   3. Pulls all images before it touches anything. It refuses when a pull fails or when the image was not built from this commit.
-   4. Takes a database dump when `app/db/migrations` changed, and refuses if that fails.
-   5. Replaces Caddy if the `Caddyfile` changed, and then the containers.
-   6. Waits up to 120 s for the health check, asks `/health`, `/ready` and `/v1/status`, and compares the version with the commit.
-   7. If any of that fails, it puts back what was running before.
-   8. If all is well, it restarts the monitoring so it reads its config again, writes `/srv/deploy/gateway.state` and a line in `deploys.log`, and removes old images except the newest three and the ones a rollback needs. A problem with the monitoring or the old images only prints a warning.
-6. **Public check.** The workflow asks the public URL for `/health` (200), `/ready` (200), `/metrics` (404) and `/v1/status` (this commit) for up to 2 minutes. If that fails, it runs `rollback` over ssh and checks the health again.
+1. **Checks.** Four jobs in parallel (`.github/workflows/ci.yml`, also on pull requests): the tests with a real Postgres and Redis, the UI, the config files with the shell scripts and the tests of the deploy scripts, and a scan of the repo for known holes and secrets.
+2. **One image.** When all four are green, CI builds the image on an arm64 runner, because the server is arm64. It imports the app inside the image, and scans exactly this image for high and critical findings that have a fix. On a push to `main` it pushes the image and passes on its digest.
+3. **The ssh call.** Only for a push to `main`, one deploy at a time, and only when the repository variable `DEPLOY_ENABLED` is `true`. The key can start nothing but `vm-deploy`. That accepts `deploy <sha> <image>`, `rollback` and `status`, and takes only an image of this repo and a commit on `origin/main`.
+4. **`deploy.sh` on the server:**
+   - It takes a lock, so a gateway deploy and a Diablo deploy never overlap.
+   - It pulls all images before it touches anything. It refuses a commit older than the running one, and an image that was not built from this commit.
+   - It takes a database dump when `app/db/migrations` changed.
+   - It replaces Caddy if the `Caddyfile` changed, and then the containers.
+   - It waits up to 120 s for the health check and compares the running version with the commit. Without that a deploy could look green while the old container still answers.
+   - If any of that fails, it puts back what was running before.
+   - At the end it writes `/srv/deploy/gateway.state`, restarts the monitoring so it reads its config again, and removes old images except the newest three and the ones a rollback needs.
+5. **Public check.** The workflow asks the public URL for `/health` (200), `/ready` (200), `/metrics` (404) and `/v1/status` (this commit) for up to 2 minutes.
 
 A dropped ssh connection does not stop a deploy halfway.
 
 ### How a bad release goes back
 
-There are two ways back, and the state file is the difference. Here version A is running and B is the new one.
+| Who sees the problem | What happens |
+|---|---|
+| `deploy.sh`, on the server | It starts the image that ran before. The state file still names that one, because it is only written after all checks passed |
+| The workflow, from outside | It calls `rollback` over ssh, and `vm-deploy` deploys the `previous` line of the state file |
 
-```mermaid
-sequenceDiagram
-    participant W as deploy.yml
-    participant V as vm-deploy
-    participant D as deploy.sh
-    participant S as gateway.state
-    participant G as Gateway container
-    W->>V: ssh, deploy B
-    V->>D: run deploy.sh for B
-    D->>S: read current, it is A
-    D->>G: replace A with B
-    D->>G: check health and version
-    alt a check on the server fails
-        D->>G: put A back and check it
-        D-->>W: exit 1, the state still says A
-    else all pass
-        D->>S: current = B, previous = A
-        D-->>W: exit 0
-        W->>G: check the public URL
-        opt the public check fails
-            W->>V: ssh, rollback
-            V->>S: read previous, it is A
-            V->>D: run deploy.sh for A
-            D->>G: replace B with A and check it
-            D->>S: current = A, previous = B
-        end
-    end
-```
-
-`deploy.sh` writes the state file only after its own checks pass. So it can go back to `current` by itself, and only a failure seen from outside needs `previous`.
+In both cases the workflow run is red.
 
 ### Exit codes
 
@@ -106,13 +73,13 @@ sequenceDiagram
 | 2 | failed, and the rollback failed too: see [below](#when-a-rollback-fails) |
 | 3 | refused, nothing was touched |
 
-`vm-deploy` itself exits 2 for a command it does not allow and 3 when a precondition fails.
+`vm-deploy` itself exits 2 for a command it does not allow.
 
 ### What a visitor notices
 
-While a deploy replaces the container, nothing answers on its port. Caddy keeps the requests that come in that time and tries again until the new version answers, for up to 15 seconds. So a visitor waits a moment and does not see an error.
+While a deploy replaces the container, nothing answers on its port. Caddy keeps the requests that come in meanwhile and tries again until the new version answers, for up to 15 seconds. So a visitor waits a moment and sees no error.
 
-I measured it on 29 December 2026 on my laptop, in a copy of the server: the same images, Caddy files and deploy script, and about 10 requests a second (the page, `/health`, a small POST) for 20 to 50 seconds around each deploy.
+I measured it on 29 December 2026 on my laptop, in a copy of the server with the same images, Caddy files and deploy script. About 10 requests a second (the page, `/health`, a small POST) came in for 20 to 50 seconds around each deploy.
 
 | Three deploys each | Failed before | Failed now | Longest wait now |
 |---|---|---|---|
@@ -120,20 +87,19 @@ I measured it on 29 December 2026 on my laptop, in a copy of the server: the sam
 | A long answer is running | 244 of 880 | 0 of 1,164 | 14.2 s |
 | Together | 336 of 1,578 | 0 of 1,810 | |
 
-On the live site a probe that asked once a second during three deploys had counted 6 failed checks of 235, 4 of 304 and 2 of 259 before the change.
+On the live site, before the change, a check once a second had failed 6 of 235, 4 of 304 and 2 of 259 times in three deploys.
 
-- **An answer that is running** is finished by the old version, for up to 10 seconds. New requests wait in Caddy until then.
-- **A POST is sent once.** Caddy tries again only while it cannot connect. I sent 60 questions with their own ids while the container was replaced: 60 answers, and one usage row for each id.
-- **A release that cannot start** goes back by itself. I tried one in the same copy of the server: the old version was back after 15 seconds, and 0 of 400 requests failed. The longest waited 8.7 seconds.
-- **When the app is really down,** a visitor waits 15 seconds and then gets a 502.
-- **When the `Caddyfile` changes,** Caddy is replaced too, and both sites are unreachable for a moment: about 0.3 s when nobody is getting an answer. With an answer running it is about 2 s, and that answer is cut off.
+- **An answer that is running** is finished by the old version, for up to 10 seconds. New requests wait until then.
+- **A POST is sent once,** because Caddy tries again only while it cannot connect. I sent 60 questions with their own ids during a deploy: 60 answers, and one usage row for each.
+- **A release that cannot start.** In the same copy the old version was back after 15 seconds, and 0 of 400 requests failed. The longest waited 8.7 seconds.
+- **When the `Caddyfile` changes,** Caddy is replaced too, and both sites are unreachable for about 0.3 s. With an answer running it is about 2 s, and that answer is cut off.
 
 ## Credentials
 
 - **GitHub, `production` environment** (only for `main`): secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` and `DEPLOY_KNOWN_HOSTS` (the line from `ssh-keyscan -t ed25519 <host>`; compare its fingerprint with the Oracle console before saving), and the variable `PUBLIC_URL` (`https://gateway-raghav.duckdns.org`, no trailing slash).
-- **On the server, `~/.ssh/authorized_keys`:** one line per app, so one key cannot deploy the other app: `restrict,command="/usr/local/bin/vm-deploy gateway" ssh-ed25519 ... gh-deploy-gateway`. `restrict` turns off port forwarding, a terminal and agent forwarding.
-- **`/usr/local/bin/vm-deploy`** is a root-owned copy of `ops/vm-deploy`, so a deploy key cannot change what it runs. When `ops/vm-deploy` changes, install it again: `sudo install -m 0755 -o root -g root /srv/gateway/ops/vm-deploy /usr/local/bin/vm-deploy`.
-- **`/srv/gateway/.env`, mode 600,** has every application secret. `deploy.sh` stops if the mode is not 600 and never prints a value. No secret is in git or in the image, and Trivy scans the repo for secrets on every push.
+- **On the server, `~/.ssh/authorized_keys`:** one line per app, so one key cannot deploy the other app: `restrict,command="/usr/local/bin/vm-deploy gateway" ssh-ed25519 ... gh-deploy-gateway`. `restrict` turns off port forwarding and a terminal.
+- **`/usr/local/bin/vm-deploy`** is a root-owned copy of `ops/vm-deploy`, so a deploy key cannot change what it runs. When the file in the repo changes, install it again (step 4 [below](#a-new-server-from-zero)).
+- **`/srv/gateway/.env`, mode 600,** has every application secret. `deploy.sh` stops if the mode is not 600. No secret is in git or in the image, and Trivy scans the repo for secrets on every push.
 - **Workflows** have the minimum `permissions`, and every action is pinned to a commit.
 
 ## Settings
@@ -153,13 +119,13 @@ Everything the server needs is in `/srv/gateway/.env`. `.env.example` lists all 
 | `ALERT_WEBHOOK_URL` | Optional webhook address for alerts, see [OBSERVABILITY.md](OBSERVABILITY.md#alerts) | webhook provider |
 | `COMPOSE_FILE` | The Compose files a plain `docker compose` uses ([below](#compose-files-on-the-vm)) | copy it from `.env.example` |
 
-Not to set there: `GATEWAY_IMAGE` (`deploy.sh` sets it for every deploy), `GIT_SHA` (CI bakes the first 7 characters of the commit into the image) and `TRUST_X_FORWARDED_FOR` (the prod file forces it on, see [below](#dashboard-login-on-a-public-host)).
+Not to set there: `GATEWAY_IMAGE` (`deploy.sh` sets it), `GIT_SHA` (it is in the image) and `TRUST_X_FORWARDED_FOR` (the prod file [turns it on](#dashboard-login-on-a-public-host)).
 
 To demo failover on the VM, set `PROVIDERS_FILE` to `providers.yaml` and start the mocks with `--profile mocks`. Set it back afterwards.
 
 ### The example traffic key
 
-`DEMO_KEY` is a gateway key of its own. When it is set, the simulated providers are mounted at `/sim`, and the buttons on the public page send their requests with this key to the gateway itself. No real model is called, but the key still needs enough `rpm_limit`, `tpm_limit` and `daily_tokens` for 45 requests. Empty switches the example off.
+`DEMO_KEY` is a gateway key of its own, and the buttons on the public page send their requests with it. No real model is called, but the key needs enough `rpm_limit`, `tpm_limit` and `daily_tokens` for 45 requests. Empty switches the example off.
 
 ### Compose files on the VM
 
@@ -169,23 +135,23 @@ On the VM `COMPOSE_FILE` is this line, without a break. The last file is only fo
 docker-compose.yml:docker-compose.prod.yml:docker-compose.monitoring.yml:docker-compose.monitoring.prod.yml:docker-compose.monitoring.diablo.yml
 ```
 
-With it a plain `docker compose` in `/srv/gateway` means the production files and can never start the dev stack by mistake.
+So a plain `docker compose` in `/srv/gateway` never starts the dev stack by mistake.
 
 ### Dashboard login on a public host
 
-The `ADMIN_KEY` travels in a header on every admin call, so it must only be served over HTTPS: Caddy gets the certificate on its own, and port 8100 is never published.
+The `ADMIN_KEY` travels in a header on every admin call, so the dashboard must only be served over HTTPS. Caddy gets the certificate on its own, and port 8100 is never published.
 
-Failed logins are limited per client address, and behind Caddy every request comes from Caddy's address. That is what `TRUST_X_FORWARDED_FOR` is for:
+Failed logins are limited per client address. Behind Caddy every request comes from Caddy's address, so `TRUST_X_FORWARDED_FOR` tells the gateway to read the real one from the header that Caddy sets.
 
-- **On behind Caddy.** Caddy replaces the `X-Forwarded-For` header with the address it saw, and the gateway reads only the last entry. With the setting off, all visitors share one count and anyone can lock the dashboard. `deploy.sh` reads the startup log and fails the deploy when it is off.
-- **Off when nothing sits in front** (the local file alone). Otherwise any caller could send a new address with every guess.
+- **On behind Caddy.** Otherwise all visitors share one count, and anyone can lock the dashboard. `deploy.sh` fails the deploy when it is off.
+- **Off when nothing sits in front,** as on a laptop. Otherwise any caller could send a new address with every guess.
 
 How to clear the count of an address is in [OPERATIONS.md](OPERATIONS.md#too-many-admin-logins).
 
 ## A new server from zero
 
-1. Create the VM (Ubuntu 24.04, arm64). In the subnet's security list allow 80 and 443 from everywhere and 22 from my own address. Point both DuckDNS names at it before the first start, or Caddy cannot get a certificate.
-2. Copy `scripts/vm-setup.sh` over and run it as the normal user: `REPO_URL=https://github.com/Raghavendra1729-cell/llm-gateway.git bash vm-setup.sh`. It installs Docker, opens 80 and 443 in the iptables rules the Oracle image ships with, makes a 2 GB swap file, the networks `edge` and `monitor` and the folders under `/srv`, and clones the repo into `/srv/gateway`. It is safe to run twice. Log out and in again so the docker group applies.
+1. Create the VM (Ubuntu 24.04, arm64). In the subnet's security list allow 80 and 443 from everywhere and 22 from my own address. Point both DuckDNS names at it, or Caddy cannot get a certificate.
+2. Copy `scripts/vm-setup.sh` over and run it as the normal user: `REPO_URL=https://github.com/Raghavendra1729-cell/llm-gateway.git bash vm-setup.sh`. It installs Docker, opens 80 and 443 in the iptables rules of the Oracle image, makes the swap file, the networks `edge` and `monitor` and the folders under `/srv`, and clones the repo. It is safe to run twice. Log out and in again so the docker group applies.
 3. Create `/srv/gateway/.env` from `.env.example`, with the values under [Settings](#settings) and the `COMPOSE_FILE` line, then `chmod 600 .env`. The secrets are not in git, so keep a copy of this file somewhere safe.
 4. Install the deploy command: `sudo install -m 0755 -o root -g root /srv/gateway/ops/vm-deploy /usr/local/bin/vm-deploy`.
 5. Make one key pair per repo (`ssh-keygen -t ed25519 -f gateway-deploy -C gh-deploy-gateway`). The public half goes into `authorized_keys` and the private half into the `production` environment in GitHub, as shown under [Credentials](#credentials).
@@ -207,11 +173,9 @@ ssh -i <path to the gateway deploy key> <deploy user>@gateway-raghav.duckdns.org
 ssh -i <path to the gateway deploy key> <deploy user>@gateway-raghav.duckdns.org "deploy <full sha> ghcr.io/raghavendra1729-cell/llm-gateway@sha256:<digest>"
 ```
 
-`status` prints the state file and the running containers. `rollback` goes back to the `previous` line of the state file.
+`status` prints the state file and the running containers. The **deploy** workflow in the Actions tab can do the same `deploy` and `rollback`.
 
-From the Actions tab: run **deploy** from `main` with `action` = `deploy` or `rollback`. For a deploy, an empty `sha` means the head of `main`.
-
-On the VM, with my own login, `deploy.sh` can be run directly. This is also how to roll back when I know the target:
+On the VM, with my own login, I can also roll back to any version I know:
 
 ```bash
 cd /srv/gateway
@@ -220,7 +184,7 @@ scripts/deploy.sh <full sha> --image ghcr.io/raghavendra1729-cell/llm-gateway:sh
 scripts/deploy.sh <older full sha> --image <its image> --allow-older
 ```
 
-`--check-proxy` also asks Caddy on the VM for `/health` (200) and `/metrics` (404). Every deploy, refusal and rollback is a line in `/srv/deploy/deploys.log`, and the output of the last run over ssh is in `/srv/deploy/gateway.last.log`.
+With `--check-proxy` it also asks Caddy for `/health` and `/metrics`. Every deploy, refusal and rollback is a line in `/srv/deploy/deploys.log`, and the output of the last run over ssh is in `/srv/deploy/gateway.last.log`.
 
 ### When a rollback fails
 
@@ -228,18 +192,17 @@ Exit code 2 means the gateway may be down. Read `docker compose logs gateway` an
 
 ## Migrations
 
-The schema is numbered SQL files in `app/db/migrations`, applied when the gateway starts and recorded in `schema_migrations`. A rollback changes the code and does not undo a migration. So I write a migration so that the previous version still works on the new schema (add first, remove later). To go back further I restore the dump that `deploy.sh` took before ([OPERATIONS.md](OPERATIONS.md#backups-and-restore)).
+The schema is numbered SQL files in `app/db/migrations`, applied when the gateway starts and recorded in `schema_migrations`. A rollback does not undo a migration, so I write each one so that the previous version still works on the new schema (add first, remove later). To go back further I restore the dump that `deploy.sh` took before ([OPERATIONS.md](OPERATIONS.md#backups-and-restore)).
 
 ## What I ran
 
 On the server:
 
-- **A release that cannot start** (2026-12-16). I pushed a commit that passes CI but points at a providers file that does not exist. The deploy job ran, `deploy.sh` saw the container restarting and put the previous image back after 21 s, the run was red, and the public site was on the old version. I reverted the commit with a normal push, and it was live about 4 minutes after `git push` with no manual step.
+- **A release that cannot start** (2026-12-16). I pushed a commit that passes CI but points at a providers file that does not exist. `deploy.sh` saw the container restarting and put the previous image back after 21 s, the run was red, and the public site was on the old version. I reverted the commit with a normal push, which was live about 4 minutes after `git push`.
 - **Speed.** The first pull-by-digest deploy took 24 s, later ones 6 to 20 s, and the one that added the monitoring stack 36 s. Building Diablo on the server, as I did before, took about 5 minutes.
 - **The deploy key.** From my Mac, `status` worked. `id`, `ls /; id` and an ssh port forward were refused, and so was the Diablo key asking for the gateway image.
-- **Refusals and the lock.** A commit older than the running one was refused for both apps, and a Diablo deploy waited for the lock and then went on.
-- **Rollback to older images** worked for both apps, and so did going forward again.
+- **Refusals, the lock and rollbacks.** A commit older than the running one was refused, a Diablo deploy waited for the lock and then went on, and both apps went back to an older image and forward again.
 - **A reboot for a new kernel** (December 2026), after I had taken fresh backups and tested them by restoring them. Both sites were ready again within 54 s and all 15 containers came back by themselves.
 - **One question through both apps.** Diablo's answer came back with sources, and both logs had the same request id.
 
-The first real run also found a bug that my tests with a fake `docker` had passed: before a rollback the dispatcher checked out the old commit, so that commit's older `deploy.sh` ran and did not know `--image`. Now a rollback runs the `deploy.sh` that is on the host.
+The first real run also found a bug that my tests with a fake `docker` had not: a rollback checked out the old commit first, so that commit's older `deploy.sh` ran and did not know `--image`. Now a rollback runs the `deploy.sh` that is on the host.
