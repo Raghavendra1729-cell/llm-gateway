@@ -81,70 +81,36 @@ What moves a request to the next provider, and which error is left when all of t
 `/v1/status` returns `{"version": "0d5a0dd", "providers": [{"name": "mock", "healthy": true, "state": "up", "last_seen": "2026-12-14T08:49:10Z"}]}`:
 
 - **`version`** is the first 7 characters of the commit the image was built from, or `dev` for a local build.
-- **`state`** is `up` when the last good answer or ping is at most 10 minutes old, `idle` when nothing recent shows that the provider works, and `down` when the gateway will not use it. Hugging Face has no health URL, so it goes to `idle` when nobody sends it a request: the gateway does not spend tokens to check it.
-- **`healthy`** only means that the gateway would try the provider, so it stays true while the state is `idle`. After a provider dies it can still be true for about 10 s, or 14 s when the provider hangs, because two pings in a row have to fail.
+- **`state`** is `up` when the last good answer or ping is at most 10 minutes old, `idle` when it is older, and `down` when the gateway will not use the provider. Hugging Face has no health URL, so it is `idle` when nobody sent it a request for a while.
+- **`healthy`** only means that the gateway would try the provider. After one dies it can still be true for about 10 s, or 14 s when the provider hangs, because two pings in a row have to fail.
 
 ## Public (no auth)
 
-What the public page reads, and its two buttons.
+What the public page reads, and its two buttons. All of it comes from one gateway key (`DEMO_KEY`) and two simulated providers. Real traffic, key names, IP addresses and request ids are never sent to the page.
 
 | Method | Path | What |
 |---|---|---|
-| GET | `/public/page` | everything on the page: the example run with its requests, the simulated providers, the limits |
-| POST | `/public/demo` | start a run of 45 example requests, or join the one that is going |
-| POST | `/public/try` | send one request and see the whole answer |
+| GET | `/public/page` | everything on the page in one answer: the run that is going or the last finished one with its requests, the simulated providers and their breakers, the limits. Kept for 20 s, or 2 s during a run |
+| POST | `/public/demo` | no body; starts a run, or joins the one that is going |
+| POST | `/public/try` | `{"case": "answer"}`, or `failover`, `unknown_model` or `wrong_key`; sends one request through the gateway and returns the status, headers and body a caller would get, with the time spent in the gateway and at the providers |
 
-- **Only example data.** Every number comes from the key in `DEMO_KEY`, whose requests are served by two simulated providers. Real traffic is never included, and key names, hashes, IP addresses and request ids are not sent to the page.
-- **Cleanup.** Rows of the example key go after 30 minutes, except those of the last finished run. They stay until a newer run has finished. The cleanup runs when somebody opens the page or presses a button, at most once a minute.
+- **A run** is 45 requests over about 25 s from four made-up apps. One of them sends 10 close together as one user, so a limit per user shows up as refusals.
+- **Limits.** One run a minute per address and 50 a day; joining a run does not count. Single requests: 10 a minute per address, and 60 for all visitors together. Over a limit the answer is 429 `demo_limited`.
+- **Errors.** 503 `demo_disabled` without a working `DEMO_KEY`, 503 `demo_unavailable` when Redis cannot count, 503 `stats_unavailable` when Postgres cannot be read.
+- **Cleanup.** Rows of the example key go after 30 minutes, except those of the last finished run.
 
-### GET /public/page
-
-| Field | What is in it |
-|---|---|
-| `generated_at` | when the answer was made |
-| `run` | the run that is going, or else the last one that finished; null when there is none or no example key |
-| `providers` | `sim-a` and `sim-b`: `name` and `breaker`, the state of the circuit breaker right now |
-| `events` | their last 5 events: `provider`, `event`, `created_at` |
-| `limits` | the example key's own limits: `rpm`, `tpm`, `daily_tokens` and `user_rpm` |
-| `try_limits` | `per_address_rpm` and `all_visitors_rpm` of `/public/try` |
-
-`run` has `live`, `started_at`, `finished_at`, `total` (45), `refused_at` and `requests`, newest first. Each request has its number, app, alias, provider, model, status, tokens, failovers and times. The page adds up all its figures and charts from this list. A refused request leaves no row, so `refused_at` only has its time, in seconds after the start.
-
-The rows are cached in memory for 20 s, or for 2 s while a run is going. If Postgres cannot be read the answer is 503 `stats_unavailable`.
-
-### POST /public/demo
-
-No body. It starts a run in the background and returns at once with the `run` fields above, without `requests`.
-
-- **The run** spreads 45 requests over about 25 s, at most 3 at a time, from four made-up apps. One of them, `chat-app`, sends 10 close together as one user, so a per-user limit on the example key shows up as refusals.
-- **One at a time.** While a run is going, every visitor who asks gets that run, and it does not count as their own.
-- **429 `demo_limited`** (with `Retry-After`) after one run in the last minute from the same address or 50 runs in a UTC day.
-- **503** `demo_disabled` when `DEMO_KEY` is empty or not a key in the gateway, `demo_unavailable` when Redis cannot be read.
-
-### POST /public/try
-
-Body: `{"case": "answer"}`, or `failover`, `unknown_model` or `wrong_key`. It sends that one request through the gateway with the demo key (or a wrong one) and returns `{request, status, took_ms, headers, body, gateway_ms, provider_ms}`.
-
-- **`status`, `headers` and `body`** are what a caller would get, except that an error lists only the `demo-` models.
-- **`gateway_ms` and `provider_ms`** come from the usage row of that request: the time the gateway added, and the time spent waiting for providers. Both are null when no provider was asked. `took_ms` is a little more than their sum, because it also covers the key check and the local connection.
-- **Limits:** 10 a minute per address and 60 a minute for all visitors together (429 `demo_limited`). `demo_unavailable` is a 503 when Redis cannot count them and a 502 when the request got no answer.
-
-### The simulated providers
-
-`sim-a` and `sim-b` are the mock provider, mounted inside the gateway at `/sim` when `DEMO_KEY` is set. It answers after 150 to 900 ms and fails about 8% of the calls, so failover shows. The alias `demo-failover` asks `sim-a` for a model that always fails, so `sim-b` answers. After 5 failures in 30 s the breaker opens and `sim-a` is skipped, as with a real provider.
-
-`/sim` answers 404 to callers from another machine.
+`sim-a` and `sim-b` are the mock provider, mounted inside the gateway at `/sim`. They answer after 150 to 900 ms and fail about 8% of the calls. The alias `demo-failover` asks `sim-a` for a model that always fails, so `sim-b` answers, and after 5 failures in 30 s `sim-a` is skipped, as with a real provider. Callers from another machine get a 404 from `/sim`.
 
 ## Admin (header `X-Admin-Key`)
 
-- **Off without a key.** If `ADMIN_KEY` is empty or shorter than 32 characters every admin request gets 503 `admin_disabled`. A missing or wrong key is 401 `invalid_api_key`.
-- **Limited per address.** After 10 failed attempts from one address (one more is allowed each minute) every admin request from it gets 429 `admin_login_limited` with `Retry-After`, even with the right key. Which address counts behind a proxy is in [DEPLOYMENT.md](DEPLOYMENT.md#dashboard-login-on-a-public-host).
-- **In a browser.** Admin answers carry `Cache-Control: no-store` and no CORS headers, so another site cannot read them. The dashboard loads scripts only from its own address and cannot be shown in a frame.
+- **Off without a key.** If `ADMIN_KEY` is empty or shorter than 32 characters, every admin request gets 503 `admin_disabled`. A missing or wrong key is 401 `invalid_api_key`.
+- **Limited per address.** After 10 failed attempts from one address (one more is allowed each minute) every admin request from it gets 429 `admin_login_limited`, even with the right key.
+- **In a browser.** Admin answers carry `Cache-Control: no-store` and no CORS headers, so another site cannot read them.
 
 | Method | Path | What |
 |---|---|---|
 | POST | `/admin/keys` | create a key; the full key is in the response once |
-| GET | `/admin/session` | `{"ok": true}` when the key is right. It does not need Postgres, so the login works while Postgres is down |
+| GET | `/admin/session` | `{"ok": true}` when the key is right; works while Postgres is down |
 | GET | `/admin/keys` | list keys with limits and `tokens_used_today` |
 | PATCH | `/admin/keys/{id}` | change limits or `active`; `active: false` revokes at once |
 | GET | `/admin/usage/summary?day=YYYY-MM-DD` | totals and refused requests of a UTC day (default today), and both per minute for the last 60 minutes |
@@ -163,9 +129,9 @@ A request that is refused before a provider is called writes no usage row. Five 
 
 ## A walk through it on a laptop
 
-The output is from my laptop; ids and times differ on every run. The alias `mock` goes to the two mock providers, so nothing here calls a model.
+The output is from my laptop, and ids and times differ on every run. The alias `mock` goes to the two mock providers, so nothing here calls a model.
 
-Make a key (`-T` keeps a terminal from adding a carriage return to it) and send one request. The headers say which provider answered, how many failed before it, and what is left of the limits:
+Make a key and send one request. The headers say which provider answered, how many failed before it, and what is left of the limits:
 
 ```console
 $ KEY=$(docker compose exec -T gateway python -m scripts.seed_key --name demo --rpm 60 --tpm 20000 --daily 300000 --user-rpm 3)
@@ -181,8 +147,6 @@ x-request-id: req_1b5f6f5d1bd6
 ...
 {"id":"mock-0b54c7c449134c51a86a8f7e6b751edf","object":"chat.completion",...,"usage":{"prompt_tokens":1,"completion_tokens":5,"total_tokens":6}}
 ```
-
-With `"model": "main"` and Sasta Ollama running, or an `HF_TOKEN`, the same request goes to a real model. With neither it gets 503 `no_provider_available`.
 
 Trip the per-user limit. The fourth request from `visitor-1` in a minute gets a 429 that says when to come back:
 
@@ -208,7 +172,7 @@ $ curl -s "localhost:8100/admin/refusals?status=user_rate_limited" -H "X-Admin-K
 {"data":[{"minute":"2026-12-15T00:28:00Z","key_id":"5ae2243b-...","status":"user_rate_limited","count":2}]}
 ```
 
-Stop the first provider. The next request fails over to `mock-b` before any byte reaches the client. Once the health check has marked `mock` down, requests skip it and there is no failover left to count:
+Stop the first provider. The next request fails over to `mock-b`. Once the health check has marked `mock` down, requests skip it and there is no failover left to count:
 
 ```console
 $ docker compose stop mock
@@ -226,4 +190,4 @@ x-gateway-failovers: 0
 $ docker compose start mock                 # healthy again on the next check
 ```
 
-Then open http://localhost:8100/dashboard/admin and log in with `ADMIN_KEY`. The requests above are on the overview and in the request log, the two refusals are in the Refused figure, and `mock` is back to up on the providers page.
+Then open http://localhost:8100/dashboard/admin and log in with `ADMIN_KEY`. The requests above are in the request log, and the two refusals in the Refused figure.
