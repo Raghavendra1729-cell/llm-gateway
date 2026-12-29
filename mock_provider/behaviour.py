@@ -30,8 +30,8 @@ class Behaviour(BaseModel):
     max_words: int = Field(64, ge=0)
     # Words to answer with, repeated as often as needed. Empty: tok0 tok1 tok2.
     text: str = ""
-    # Asking for one of these models always gets error_status.
-    broken_models: list[str] = []
+    # A model with an error rate of its own: 1 always fails, 0 never does.
+    model_error_rates: dict[str, float] = {}
 
     @classmethod
     def from_env(cls) -> "Behaviour":

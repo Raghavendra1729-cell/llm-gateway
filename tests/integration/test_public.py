@@ -429,7 +429,7 @@ async def with_sims(mock, make_gateway, tmp_path):
         "  demo-fast: [{provider: sim-a, model: sim-small}]\n"
         "  demo-failover: [{provider: sim-a, model: sim-broken}, {provider: sim-b, model: s}]\n"
     )
-    mock.set_behaviour(broken_models=["sim-broken"])
+    mock.set_behaviour(model_error_rates={"sim-broken": 1})
     gw = make_gateway(mock.url, providers_file=str(providers))
     gw.settings.demo_key = (await create_key(gw, name="demo"))["key"]
     gw.settings.demo_base_url = gw.url
@@ -531,10 +531,15 @@ async def test_try_refuses_when_redis_cannot_check_the_limit(with_sims, monkeypa
     assert (r.status_code, r.json()["error"]["code"]) == (503, "demo_unavailable")
 
 
-async def test_the_public_error_names_only_example_models(with_sims):
-    with_sims.app.state.providers.aliases["main"] = []
-    message = (await try_case(with_sims, "unknown_model")).json()["body"]["error"]["message"]
-    assert message == "unknown model: gpt-4o. This gateway has: demo-failover, demo-fast"
+async def test_a_refused_try_shows_the_same_answer_as_the_printed_command(with_sims):
+    """The page prints the command next to the answer, so a visitor can compare the two."""
+    for case, key in (("unknown_model", with_sims.settings.demo_key), ("wrong_key", "gw_wrong")):
+        shown = (await try_case(with_sims, case)).json()
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+            headers = {"Authorization": f"Bearer {key}"}
+            url = f"{with_sims.url}/v1/chat/completions"
+            by_hand = await client.post(url, json=shown["request"], headers=headers)
+        assert (shown["status"], shown["body"]) == (by_hand.status_code, by_hand.json())
 
 
 async def test_repeating_the_broken_provider_opens_its_breaker_and_then_skips_it(with_sims):

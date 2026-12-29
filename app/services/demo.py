@@ -4,7 +4,7 @@ import math
 import random
 import secrets
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -18,7 +18,6 @@ from app.clients.db import DB_ERRORS
 from app.errors import GatewayError
 from app.repositories import demo_runs
 from app.repositories.demo_runs import DemoRun, request_ids
-from app.services.router import alias_list
 
 RUNS_PER_DAY = 50
 REQUESTS_PER_RUN = 45
@@ -90,7 +89,7 @@ MODEL_FOR: dict[Case, str] = {
 }
 # The other cases are refused before a provider is chosen, so they leave no usage row.
 CASES_WITH_A_ROW = {"answer", "failover"}
-WRONG_KEY = "gw_" + "x" * 32
+WRONG_KEY = "gw_wrong"
 SHOWN_HEADERS = ("x-gateway-", "x-ratelimit-", "x-request-id", "retry-after")
 
 
@@ -207,9 +206,7 @@ async def send(
     )
 
 
-async def try_case(
-    client: httpx.AsyncClient, base_url: str, key: str, case: Case, aliases: Iterable[str]
-) -> dict:
+async def try_case(client: httpx.AsyncClient, base_url: str, key: str, case: Case) -> dict:
     body = {
         "model": MODEL_FOR[case],
         "messages": [{"role": "user", "content": "Say hello."}],
@@ -222,11 +219,6 @@ async def try_case(
         answer = r.json()
     except (httpx.HTTPError, ValueError) as exc:
         raise GatewayError(502, "demo_unavailable", "the request got no answer") from exc
-    error = answer.get("error")
-    if error:
-        # The public page names only the example models.
-        examples = alias_list(a for a in aliases if a.startswith("demo-"))
-        error["message"] = error["message"].replace(alias_list(aliases), examples)
     shown = {k: v for k, v in r.headers.items() if k.startswith(SHOWN_HEADERS)}
     return {
         "request": body,
