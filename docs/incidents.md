@@ -60,7 +60,7 @@ Real problems I hit while building the gateway. Each one says what I saw, why it
 ## A stream that broke in the middle was recorded as ok
 
 - **Seen:** While reading the relay code I asked what happens when a provider sends `{"error": ...}` as an event after some text. A test showed that the event went to the caller with the provider's own text.
-- **Cause:** Only the first event of a stream was checked for an error.
+- **Cause:** Only the first event of a stream was checked for an error, so the rest was passed on and counted as a good stream.
 - **Fix:** Every event is checked, also one that carries text or usage next to the error. The caller gets the gateway's own error event and `[DONE]`, and the row says `stream_error`.
 
 ## A bad number in one request opened the breaker for everyone

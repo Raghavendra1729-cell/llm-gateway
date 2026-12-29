@@ -30,7 +30,7 @@ flowchart TB
 
 The arrows follow the data. Numbers and logs take separate ways and meet in Grafana. Prometheus scrapes every 15 seconds.
 
-- **Nothing here is public except [one dashboard](#the-public-overview).** Prometheus, Grafana and Alertmanager listen on `127.0.0.1` only, and the others publish no port at all.
+- **Nothing here is public except [one dashboard](#the-public-overview).** The ports are in [ARCHITECTURE.md](ARCHITECTURE.md#where-it-runs).
 - **Rights.** On the server every container has a [memory limit](OPERATIONS.md#memory-limits). The exporters, Loki and Alloy have a read-only disk and no Linux capabilities. Only cAdvisor runs as root, because it reads Docker and the kernel log.
 - **Tokens.** Prometheus reads the bearer tokens of both apps from `monitoring/metrics_token` and `monitoring/diablo_token`. Each app's deploy writes its own file, and neither is in git.
 - **Diablo is optional.** `docker-compose.monitoring.diablo.yml` adds its metrics, alert rules and dashboard, and `deploy.sh` uses that file only when Diablo is installed.
