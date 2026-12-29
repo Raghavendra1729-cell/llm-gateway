@@ -182,11 +182,7 @@ Each entry says what I chose, what I rejected, why, and what it costs. How the p
 ## D26. One admin key, with failed logins limited per address
 
 - **Choice:** The dashboard and the admin API use one `ADMIN_KEY` of at least 32 characters, sent in a header, never in a URL, and compared in constant time. Each address has 10 attempts, and one comes back every minute. A call first takes an attempt, in one step in Redis, and a right key gives it back.
-- **Rejected:**
-  - User accounts or a session cookie (one person uses this, and a cookie brings CSRF and a session store).
-  - `localStorage` for the key (any script on the page could read it). The page keeps it in memory, so a reload logs me out.
-  - Checking first and charging later (parallel wrong keys all passed the check).
-  - Letting the right key in while the address is limited (then every guess is still tested, and the limit stops nothing).
+- **Rejected:** User accounts or a session cookie (one person uses this, and a cookie brings CSRF and a session store). `localStorage` for the key (any script on the page could read it, so now a reload logs me out). Checking first and charging later (parallel wrong keys all passed the check). Letting the right key in while the address is limited (then every guess is still tested, and the limit stops nothing).
 - **Why:** The real protection is the key: 32 random characters are about 190 bits, which nobody guesses over HTTP. The limit is a second layer for a weaker key. When Redis fails I count in memory, because refusing everyone would lock me out when I need the dashboard most.
 - **Cost:** People behind one address share its attempts, so wrong keys from there lock the dashboard until one comes back.
 

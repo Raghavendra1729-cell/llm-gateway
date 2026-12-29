@@ -1,8 +1,8 @@
 # Operations
 
-What to do when something is wrong, how the data is backed up, and how to run the gateway on a laptop. How a version gets onto the server is in [DEPLOYMENT.md](DEPLOYMENT.md); metrics, dashboards and alerts are in [OBSERVABILITY.md](OBSERVABILITY.md).
+What to do when something is wrong, how the data is backed up, and how to run the gateway on a laptop. How a version gets onto the server is in [DEPLOYMENT.md](DEPLOYMENT.md), metrics, dashboards and alerts are in [OBSERVABILITY.md](OBSERVABILITY.md).
 
-On the server every command below runs in `/srv/gateway`. `COMPOSE_FILE` in its `.env` names the production files, so a plain `docker compose` means the production stack.
+On the server every command below runs in `/srv/gateway`, where a plain `docker compose` means the production stack.
 
 ## Health and status
 
@@ -138,13 +138,12 @@ For a finding in a base image I update the digest in the `Dockerfile`, for a pac
 
 ## Admin dashboard
 
-The public page is at `/dashboard/`, the admin pages are at `/dashboard/admin` and ask for the `ADMIN_KEY`. What to look at when something seems wrong:
+The public page is at `/dashboard/`, the admin pages are at `/dashboard/admin` and ask for the `ADMIN_KEY`.
 
 - **The dot in the top bar.** "Reconnecting" means that the dashboard cannot reach the gateway.
-- **The provider rows on the overview.** "Down" means that the health check fails, "Breaker open" that there were too many errors, and "Probing" that one request is let through as a test. Hugging Face has no health check, so it says "Up" when it answered in the last 10 minutes, or "No recent traffic".
-- **The filter on the requests page** takes a client's `X-Request-Id`.
+- **The provider rows on the overview.** "Down" means that the health check fails, "Breaker open" that there were too many errors, and "Probing" that one request is let through as a test. Hugging Face has no health check, so it says "Up" only when it answered in the last 10 minutes.
 
-For development, with the gateway running on 8100: `cd admin-ui && npm ci && npm run dev`, then open http://localhost:5174/dashboard/. The image holds a built copy, so build it again after a change.
+For development, with the gateway running on 8100: `cd admin-ui && npm ci && npm run dev`, then open http://localhost:5174/dashboard/.
 
 ## Running it on a laptop
 
