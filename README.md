@@ -7,7 +7,7 @@ One service in front of every model call my projects make. It checks the caller'
 **Live: https://gateway-raghav.duckdns.org**
 
 <p>
-  <img src="docs/images/page.png" width="74%" alt="The top of the public page: what the gateway does, and four measured results, 12,001 of 12,001 requests answered at 400 a second, 2.0 ms added at the median, 1,501 of 1,501 answered while a provider was killed, 21 seconds until a broken release was rolled back">
+  <img src="docs/images/page.png" width="74%" alt="The top of the public page: what the gateway does, and four measured results, 12,001 of 12,001 requests answered at 400 a second, 2.0 ms added to a typical request, 1,501 of 1,501 answered while a provider was killed, 21 seconds until a broken release was rolled back">
   <img src="docs/images/phone.png" width="23%" alt="The public page on a phone, with the button that starts 45 example requests and the result of the last run">
 </p>
 
@@ -40,6 +40,7 @@ The blue line is one request through my gateway and back, and grey shows what ea
 
 - One Lua script in Redis checks all limits, so a request takes from every bucket or from none.
 - Failover stops at the first byte. After that, a second provider would mix text from two models.
+- On the server, Hugging Face is the only real provider, so there you see failover only with the simulated ones. On my laptop [Sasta Ollama](https://github.com/Raghavendra1729-cell/sasta-ollama) is the second one.
 - A circuit breaker and health checks skip a failing provider, and each provider has its own connections, so one that hangs cannot block the others.
 - A request reserves its place in the usage queue before the provider is called. When the queue is full it gets a 503 instead of running uncounted.
 - Keys are stored as hashes. Prompts and answers are never stored or logged.
@@ -58,7 +59,7 @@ curl localhost:8100/v1/chat/completions -H "Authorization: Bearer $KEY" -H "Cont
   -d '{"model": "mock", "messages": [{"role": "user", "content": "hi"}]}'
 ```
 
-Any OpenAI client works the same way: set the base URL to `http://localhost:8100/v1` and the API key to the `gw_` key. The public page is at http://localhost:8100 and the admin pages at http://localhost:8100/dashboard/admin. [docs/API.md](docs/API.md#a-walk-through-it-on-a-laptop) shows a rate limit and a failover with real output, and [docs/OPERATIONS.md](docs/OPERATIONS.md#running-it-on-a-laptop) connects it to Hugging Face, Diablo and [Sasta Ollama](https://github.com/Raghavendra1729-cell/sasta-ollama), my local model server.
+Any OpenAI client works the same way: set the base URL to `http://localhost:8100/v1` and the API key to the `gw_` key. The public page is at http://localhost:8100 and the admin pages at http://localhost:8100/dashboard/admin. The buttons on the public page are off until they have a key of their own ([how](docs/OPERATIONS.md#running-it-on-a-laptop)). [docs/API.md](docs/API.md#a-walk-through-it-on-a-laptop) shows a rate limit and a failover with real output, and [docs/OPERATIONS.md](docs/OPERATIONS.md#running-it-on-a-laptop) connects it to Hugging Face, Diablo and Sasta Ollama, my local model server.
 
 ## Tests and deployment
 

@@ -155,7 +155,11 @@ For development, with the gateway running on 8100: `cd admin-ui && npm ci && npm
 
 ## Running it on a laptop
 
-The [README](../README.md#run-it) has the quick start. For the example button, make a key with `POST /admin/keys` and put it after `DEMO_KEY=` in `.env`.
+The [README](../README.md#run-it) has the quick start. The buttons on the public page need a key of their own. This makes one with the limits of the live page. Put it after `DEMO_KEY=` in `.env` and run `docker compose up -d` again:
+
+```bash
+docker compose exec -T gateway python -m scripts.seed_key --name example --rpm 200 --tpm 200000 --daily 500000 --user-rpm 6
+```
 
 Ports, all on 127.0.0.1: gateway 8100, Postgres 5433, Redis 6380, mocks 9100 and 9101. `.env.example` has the settings that change them. The tests need Python 3.13 and Node 24, the load tests need k6. `docker compose down -v` deletes the database volume.
 
