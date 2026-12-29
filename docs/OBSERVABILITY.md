@@ -30,11 +30,11 @@ flowchart TB
 
 The arrows follow the data. Numbers and logs take separate ways and meet in Grafana. Prometheus scrapes every 15 seconds.
 
-- **Nothing here is public except [one dashboard](#the-public-overview).** Prometheus, Grafana and Alertmanager listen on `127.0.0.1` only, and the exporters, Loki and Alloy publish no port at all.
-- **Limits.** Every container has a [memory limit](OPERATIONS.md#memory-limits). The exporters, Loki and Alloy have a read-only disk and no Linux capabilities. cAdvisor is the exception: it runs as root, because it reads Docker and the kernel log.
+- **Nothing here is public except [one dashboard](#the-public-overview).** Prometheus, Grafana and Alertmanager listen on `127.0.0.1` only, and the others publish no port at all.
+- **Rights.** On the server every container has a [memory limit](OPERATIONS.md#memory-limits). The exporters, Loki and Alloy have a read-only disk and no Linux capabilities. Only cAdvisor runs as root, because it reads Docker and the kernel log.
 - **Tokens.** Prometheus reads the bearer tokens of both apps from `monitoring/metrics_token` and `monitoring/diablo_token`. Each app's deploy writes its own file, and neither is in git.
-- **Diablo is optional.** `docker-compose.monitoring.diablo.yml` adds its scrape target, public URL, alert rules and dashboard. `deploy.sh` uses that file only when Diablo is installed.
-- **Diablo can read Prometheus,** because it shares a network with it and Prometheus has no login. I accept that: there are only numbers in it.
+- **Diablo is optional.** `docker-compose.monitoring.diablo.yml` adds its metrics, alert rules and dashboard, and `deploy.sh` uses that file only when Diablo is installed.
+- **Diablo can read Prometheus,** because they share a network and Prometheus has no login. I accept that: there are only numbers in it.
 
 ## Gateway metrics
 
@@ -93,7 +93,7 @@ The rules are in `monitoring/rules/`. On the server, Prometheus also loads Diabl
 
 `SiteDown` waits 2 minutes, so a short gap does not fire it. `ContainerRestarting` counts restarts of the same container, and a deploy makes a new one, so a crash loop fires it and a deploy does not.
 
-Alertmanager groups alerts that start together, and repeats one that stays every 4 hours, or every hour when it is critical. When the cause is firing, it mutes the symptoms: `GatewayDown` mutes `ProviderDown`, `BreakerOpen`, `ErrorRate` and `RefusalRate`, `PostgresDown` mutes `PostgresConnectionsHigh` and `UsageBacklog`, `RedisDown` mutes `RedisMemoryHigh` and `RedisErrors`, and `HostDiskAlmostFull` mutes `HostDiskFilling`.
+Alertmanager groups alerts that start together, and repeats one that stays every 4 hours, or every hour when it is critical. When the cause is firing, it mutes the symptoms. For example `GatewayDown` mutes `ProviderDown`, `BreakerOpen`, `ErrorRate` and `RefusalRate`. `PostgresDown`, `RedisDown` and `HostDiskAlmostFull` do the same for theirs.
 
 Alerts show on the Alertmanager and Prometheus pages. To send them to a webhook as well, set `ALERT_WEBHOOK_URL` in `.env` and change the root receiver from `none` to `webhook` in `monitoring/alertmanager/alertmanager.yml`.
 
@@ -105,22 +105,22 @@ Alerts show on the Alertmanager and Prometheus pages. To send them to a webhook 
 - **One request across both apps.** Diablo sends its request id to the gateway in `X-Request-Id`, and both log it. On the **Logs** dashboard I paste the id and see the lines of both in order.
 - **Only what helps to find a problem.** All lines of the two apps, but only warnings and errors of the databases, Caddy and the monitoring itself.
 - **Limits.** Loki deletes after 3 days. It has no limit in bytes, so I also cap what it accepts at 1 MB per second.
-- **The Docker socket.** Alloy needs it to find the containers and read their logs. Whoever controls Alloy could start a container through it, which is as good as root on the server. I accept that, because Alloy publishes no port and its version is pinned. The alternative is a proxy that lets only read calls through.
+- **The Docker socket.** Alloy needs it to find the containers and read their logs. Whoever controls Alloy could start a container through it, which is as good as root on the server. I accept that, because Alloy publishes no port and its version is pinned.
 
 ## The public overview
 
-https://gateway-raghav.duckdns.org/grafana opens one Grafana dashboard for everybody: whether the sites are up, 7 day availability, requests, failovers, errors, the time the gateway adds, CPU, memory and disk of the server, container memory against its limit, and backup age. Request numbers include my tests and the example traffic, and the page says so.
+https://gateway-raghav.duckdns.org/grafana opens one Grafana dashboard for everybody: whether the sites are up, 7 day availability, requests, failovers, errors, the time the gateway adds, the load of the server and its containers, and the backup age. Request numbers include my tests and the example traffic, and the page says so.
 
 - **Why not anonymous login.** Anonymous visitors in Grafana can send any query to any data source, logs included. A shared dashboard only runs the queries stored in it: the visitor sends a panel number, not a query.
 - **What Caddy lets through.** That one page, its scripts and its stored queries. Everything else under `/grafana` is 404, the login included. Caddy also removes `Authorization` and `Cookie`, so a stolen admin password is useless from outside.
-- **Load.** Prometheus runs at most 4 queries at once and stops one after 20 s or 5 million samples. Prometheus and Grafana may each use half a CPU of the two, so a flood makes this page slow, while the gateway keeps its own CPU and memory.
-- **Repeatable.** The dashboard is `monitoring/grafana/public/overview.json`, and after each deploy `scripts/public_dashboard.py` puts it into Grafana and shares it under a fixed address. To take it offline, remove the `/grafana` part of the `Caddyfile` and deploy.
+- **Load.** Prometheus runs at most 4 queries at once and stops one after 20 s or 5 million samples. Prometheus and Grafana may each use half a CPU of the two, so a flood makes this page slow and not the gateway.
+- **From git.** The dashboard is `monitoring/grafana/public/overview.json`, and each deploy puts it into Grafana again (`scripts/public_dashboard.py`). To take it offline, remove the `/grafana` part of the `Caddyfile` and deploy.
 
 ## Dashboards
 
 Four dashboards are JSON files in `monitoring/grafana/dashboards/`, plus Diablo's from its own repo. They cannot be edited in Grafana; changes go through git.
 
-- **LLM gateway:** requests and errors by alias and provider, added latency, time to first token, tokens, refusals, failovers, breakers, the usage queue.
+- **LLM gateway:** the metrics above, by alias and provider.
 - **Logs:** lines by level and by service, recent warnings and errors, and the search for one request id.
 - **Host and containers:** whether the server, a container, a database or Caddy is under pressure.
 - **Availability and latency (SLO):** 7 day availability of the public sites, how much of the error budget for a 99.5% target is left, the share of requests with less than 100 ms added, and the days left on each certificate.
@@ -139,6 +139,6 @@ ssh -L 3001:localhost:3001 -L 9090:localhost:9090 -L 9093:localhost:9093 <user>@
 
 ## How it is checked
 
-- **In CI**, on each push, every config is validated ([DEPLOYMENT.md](DEPLOYMENT.md#from-push-to-live)). The rule unit tests (`monitoring/rules/tests/`) feed made-up numbers, such as a disk at 10% free or a crashing container, into the real alert rules, and check that the alert fires after its waiting time and not before.
-- **On my laptop**, `tests/monitoring/run.sh` starts the real Caddy, Grafana, Prometheus, Loki and Alloy. It checks that the public page and every panel answer through Caddy, that the other Grafana paths it tries are 404 there, also with the admin login, and that a log line arrives in Loki with only the three labels. It downloads several large images, so it does not run in CI.
-- **On the server**, after the deploy that added this stack (2026-12-22), I checked that every Prometheus target was up and every rule group loaded, that both probes answered, that cAdvisor named every container of both apps, that a backup run showed up as a metric 20 seconds later, and that from my laptop the ports 9090, 9093, 3001, 9180, 9100 and 8080 did not answer.
+- **In CI**, on each push, every config file is validated. The rule tests (`monitoring/rules/tests/`) feed made-up numbers, such as a disk at 10% free or a crashing container, into the real alert rules, and check that the alert fires after its waiting time and not before.
+- **On my laptop**, `tests/monitoring/run.sh` starts the real Caddy, Grafana, Prometheus, Loki and Alloy. It checks that the public page and every panel answer through Caddy, that other Grafana paths are 404 there, also with the admin login, and that a log line arrives in Loki with only the three labels. It downloads several large images, so it does not run in CI.
+- **On the server**, after the deploy that added this stack (2026-12-22), I checked that every Prometheus target was up, that both probes answered, that a backup run showed up as a metric 20 seconds later, and that from my laptop the ports 9090, 9093, 3001, 9180, 9100 and 8080 did not answer.
