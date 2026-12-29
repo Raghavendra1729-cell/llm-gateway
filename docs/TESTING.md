@@ -32,10 +32,8 @@ Hugging Face and Sasta Ollama are local stand-ins, so the tests cost nothing. CI
 
 - **Exact under concurrency.** 200 parallel requests against a key limit of 20 and a per-user limit of 5. Exactly the limit passes, plus at most what refilled during the burst.
 - **All or nothing.** A request that one limit refuses takes nothing from the others, and every 429 names its limit.
-- **Redis refuses:** the buckets in the gateway's memory take over. **Redis never answers:** 503, and the next request is refused at once instead of waiting again.
-- **Redis paused for 2.5 s** with `CLIENT PAUSE` during a burst: no more than the limit passes.
-- **Refused or timed out** is decided against real sockets: a refused port, an unknown host, a server that never answers, one that closes after the command.
-- **Daily budget:** it is rebuilt from Postgres after Redis loses its data, and starts again at UTC midnight.
+- **Redis goes away.** When it refuses, the buckets in memory take over. When it never answers, the request gets 503 and the next one is refused at once. When it is paused for 2.5 s during a burst, no more than the limit passes.
+- **Daily budget.** It is rebuilt from Postgres after Redis loses its data, and starts again at UTC midnight.
 
 ### Admin login and metrics
 
@@ -66,8 +64,7 @@ Hugging Face and Sasta Ollama are local stand-ins, so the tests cost nothing. CI
 - **Moves on and counts for the breaker:** a 500, a refused connection, a stream that ends before any content, a 200 that carries a `server_error`.
 - **Moves on without counting:** a 401, a 429, a provider 400, and a 200 whose error the request caused. Six of these from one key leave the breaker closed for the others.
 - **A slow provider** gives 504 when nothing else is left, also one that keeps sending single bytes.
-- **A failure in the middle of a stream** ends with an error event.
-- **The breaker** opens, half-opens and closes on a fake clock, and an outcome from before a change is ignored.
+- **The breaker** opens, half-opens and closes on a fake clock.
 - **Bad credentials.** After a 401, 402 or 403 a good ping does not bring the provider back. Enabling it does.
 - **`tools` and `response_format`** skip a provider that does not support them, and give a 400 when none does.
 
@@ -84,8 +81,7 @@ Hugging Face and Sasta Ollama are local stand-ins, so the tests cost nothing. CI
 `test_chat.py`, `test_upstream.py`, `test_hf_path.py`, `test_connected_mode.py`
 
 - **The official `openai` Python client** works against the gateway, plain and streaming, and `X-Request-Id` reaches the provider.
-- **Hugging Face:** the real `providers.yaml` with `HF_URL` pointed at a stand-in: the token, the model ids, `response_format`, streaming with usage in the last chunk, and what 401, 402, 404, 429 and 503 do.
-- **Sasta Ollama:** requests go to a stand-in with the shared secret when it is healthy, and get 503 `no_provider_available` when it is not.
+- **Hugging Face and Sasta Ollama** are tested with the real `providers.yaml`, pointed at stand-ins: the token or shared secret, the model ids, streaming with usage in the last chunk, and what 401, 402, 404, 429 and 503 do.
 
 ### The public example
 
