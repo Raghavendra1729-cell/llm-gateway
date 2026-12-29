@@ -7,7 +7,7 @@ it("shows each measured figure with a link to its test", () => {
   const figures = within(screen.getByRole("list", { name: "Figures" })).getAllByRole("listitem");
   expect(figures.map((figure) => figure.textContent)).toEqual([
     "12,001 of 12,001requests answered at 400 a second",
-    "+2.0 msadded by the gateway at the median",
+    "+2.0 msadded to a typical request",
     "1,501 of 1,501requests answered while a provider was killed",
     "21 suntil the server rolled back a broken release",
   ]);
