@@ -18,7 +18,7 @@ export function Button({ variant = "primary", className = "", paused = false, on
       type="button"
       aria-disabled={paused || undefined}
       onClick={paused ? undefined : onClick}
-      className={`inline-flex h-8 max-md:h-10 items-center justify-center whitespace-nowrap rounded-sm font-medium disabled:opacity-40 aria-disabled:pointer-events-none aria-disabled:opacity-40 ${variants[variant]} ${className}`}
+      className={`inline-flex h-8 max-md:h-10 items-center justify-center whitespace-nowrap select-none rounded-sm font-medium disabled:opacity-40 aria-disabled:pointer-events-none aria-disabled:opacity-40 ${variants[variant]} ${className}`}
       {...props}
     />
   );

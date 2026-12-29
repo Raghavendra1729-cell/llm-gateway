@@ -76,7 +76,7 @@ export function Measured() {
         <Figure value={share(fastest)} meaning={`requests answered at ${fastest.rate} a second`} href={LOAD_TEST_URL} />
         <Figure
           value={`+${(fastest.gateway_p50_ms - fastest.direct_p50_ms).toFixed(1)} ms`}
-          meaning="added by the gateway at the median"
+          meaning="added to a typical request"
           href={LOAD_TEST_URL}
         />
         <Figure value={share(killed)} meaning="requests answered while a provider was killed" href={FAILURE_TEST_URL} />
