@@ -4,77 +4,68 @@ What the gateway has to do, and the targets I test against.
 
 ## 1. Problem
 
-My apps need LLM answers. I cannot pay to host a model. I have a Hugging Face token with a small monthly credit and a free local model (Sasta Ollama) that is only available when my Mac is on. Without a layer in between, every app has to know about both, nothing protects the credit, and nothing records usage.
+My apps need LLM answers, and I cannot pay to host a model. I have a Hugging Face token with a small monthly credit, and a free local model (Sasta Ollama) that is only there when my Mac is on. Without a layer in between, every app has to know about both, nothing protects the credit, and nothing records usage.
 
 ## 2. Users
 
-| User | What they want |
-|---|---|
-| Diablo (an app) | Send an OpenAI-style request and get an answer or a clear error |
-| Me as operator | See usage, set limits, see provider health, find one request by id |
-| Any OpenAI client | Work by changing only the base URL and key |
+- **Diablo, an app:** send an OpenAI-style request and get an answer or a clear error.
+- **Me as operator:** see usage and provider health, set limits, find one request by its id.
+- **Any OpenAI client:** work by changing only the base URL and the key.
 
 ## 3. Functional requirements
 
 | ID | Requirement |
 |---|---|
-| F1 | Accept `POST /v1/chat/completions` in OpenAI format, streaming and non-streaming |
-| F2 | Authenticate each request with a gateway key |
-| F3 | Enforce per-key requests per minute |
-| F4 | Enforce per-key tokens per minute |
-| F5 | Enforce per-key tokens per day |
-| F5a | Enforce an optional per-user requests per minute inside a key, keyed on the OpenAI `user` field |
-| F6 | Map a model alias to an ordered list of providers |
-| F7 | Check provider health in the background and skip unhealthy ones |
-| F8 | Fail over to the next provider when one fails before the first chunk is sent to the client |
-| F9 | Rest a provider that keeps failing (circuit breaker) |
-| F10 | Record one usage row per request |
-| F11 | Cancel the upstream call when the client disconnects |
-| F12 | Admin API and a small React dashboard: keys, usage, provider health, request log, counts of refused requests |
-| F13 | Public status endpoint with provider health |
-| F14 | Metrics endpoint for Prometheus |
-| F15 | Carry `X-Request-Id` from client to provider and into logs |
-
-The dashboard is small on purpose: keys, usage (with refused counts), provider health and the request log.
+| F1 | Accept `POST /v1/chat/completions` in OpenAI format, streaming and non-streaming, with a gateway key |
+| F2 | Limit each key by requests per minute, tokens per minute and tokens per day |
+| F3 | Limit each user inside a key by requests per minute (the OpenAI `user` field), when the key asks for it |
+| F4 | Map a model alias to an ordered list of providers |
+| F5 | Check provider health in the background and skip a provider that is down |
+| F6 | Move to the next provider when one fails before the first chunk reached the client |
+| F7 | Rest a provider that keeps failing (circuit breaker) |
+| F8 | Record one usage row per request |
+| F9 | Cancel the provider call when the client disconnects |
+| F10 | An admin API and a small dashboard: keys, usage, refused requests, provider health, request log |
+| F11 | A public status endpoint, and metrics for Prometheus |
+| F12 | Carry `X-Request-Id` from the client to the provider and into the logs |
 
 ## 4. Non-functional requirements (targets)
 
 | ID | Requirement | Target |
 |---|---|---|
-| N1 | Added latency before the first upstream byte, mock provider | p50 under 5 ms, p99 under 25 ms |
-| N2 | Throughput with the mock | at least 200 requests/sec within N1 |
-| N3 | Rate limit correctness under concurrency | Never more than the bucket allows: the limit, plus what refills while the burst runs (one request per 3 s at 20 per minute). While Redis is down, the same per process |
-| N4 | Usage accuracy | Usage rows equal provider-reported tokens exactly |
+| N1 | Time the gateway adds, with the mock provider | p50 under 5 ms, p99 under 25 ms |
+| N2 | Throughput with the mock | at least 200 requests per second within N1 |
+| N3 | Rate limit under parallel requests | never more than the limit plus what refills meanwhile |
+| N4 | Usage accuracy | usage rows equal the tokens the provider reports |
 | N5 | Time to stop using a dead provider | under 10 seconds |
-| N6 | Client errors caused only by one provider being down while another is usable | 0 |
-| N7 | Availability | Restarts by itself after a crash or a reboot |
-| N8 | Security | Keys hashed, no prompt text in logs, Trivy image scan in CI clean of high and critical |
-| N9 | Cost | Tests, CI jobs and load tests cost nothing: they use stand-ins |
+| N6 | Client errors when one provider is down and another works | 0 |
+| N7 | Availability | restarts by itself after a crash or a reboot |
+| N8 | Security | keys hashed, no prompt text in logs, no high or critical finding that has a fix in the CI scan |
+| N9 | Cost | tests, CI jobs and load tests cost nothing |
 
 How it does against these targets:
 
-- **N1, N2.** On my laptop, at 300 requests per second every request succeeded and the gateway's own time was at most 1 ms at p99; at 400, every request succeeded with 0 ms at p50 and 3 ms at p99. The step at 200 missed the target with 29 ms at p99. It ran first, and the run straight at the mock before it had a long tail too. [load-test.md](load-test.md) has every run.
+- **N1, N2.** On my laptop, at 300 requests per second every request succeeded and the gateway's own time was at most 1 ms at p99. At 400 it was 3 ms. The step at 200 missed the target with 29 ms at p99. It ran first, and the run straight at the mock before it had a long tail too ([load-test.md](load-test.md#load-15-december-2026)).
 - **N3.** 50 runs of each concurrency test in a row passed ([TESTING.md](TESTING.md)).
-- **N5.** A failed call moves to the next provider within that request. After 5 failures in 30 s the breaker opens, and two failed health pings, 5 s apart, mark a provider down. That takes about 10 s when it refuses connections and up to 14 s when it hangs, unless the breaker opens first. A provider that hangs costs each waiting request its own timeout (`timeout_s`).
+- **N5.** One failed call moves to the next provider at once. Until all requests skip a dead provider it takes 5 failures in 30 s (the breaker), or two failed health pings: about 10 s when it refuses connections, up to 14 s when it hangs.
 - **N6.** In the failure runs every request got an answer when one provider was killed.
 
 ## 5. Scope
 
-Chat completions only. One operator, me, with a handful of keys. Billing, user accounts, other model endpoints, prompt templates, routing by cost and several regions are outside it. There is no response cache, for the reasons in [D19](DECISIONS.md#d19-i-removed-the-response-cache).
+Chat completions only, and one operator, me, with a handful of keys. Billing, user accounts, other model endpoints, routing by cost and several regions are outside it. There is no response cache, for the reasons in [D19](DECISIONS.md#d19-i-removed-the-response-cache).
 
 ## 6. Constraints
 
-- I do not host a model. The providers are the Hugging Face router, Sasta Ollama on my Mac, and a mock for tests and demos.
+- I do not host a model. The providers are the Hugging Face router, Sasta Ollama on my Mac, and mocks for tests and demos.
 - Python 3.13 and FastAPI, so all three projects share one stack.
 - Only free resources: it runs on one free Oracle VM next to Diablo ([DEPLOYMENT.md](DEPLOYMENT.md)).
-- Real traffic is tens of requests per minute at most. The load test goes far beyond that on the mock.
+- Real traffic is tens of requests per minute at most.
 
 ## 7. Accepted when
 
-1. The `openai` client works through the gateway for the mock provider, and for Sasta when I run it locally.
-2. With a token set, stopping Sasta moves `small` to Hugging Face with no client error. The `mock` alias fails over from mock to mock-b.
-3. The concurrency test passes 50 runs in a row.
-4. Usage totals match the mock's count after the failure runs.
+1. The `openai` client works through the gateway, with the mock provider and with Sasta Ollama on my Mac.
+2. With a token set, stopping Sasta Ollama moves `small` to Hugging Face with no client error.
+3. The concurrency test passes 50 runs in a row, also for the limit per user: one user who sends 200 parallel requests does not use up the limit of another one on the same key.
+4. Usage totals match the mock's count.
 5. The load and failure tests are written up with the numbers from my runs.
-6. Diablo's traffic is visible in the request log.
-7. A per-user limit holds under concurrency: one user sending 200 parallel requests with a limit of 5 gets exactly 5, and a second user on the same key is unaffected.
+6. Diablo's requests are in the request log.
