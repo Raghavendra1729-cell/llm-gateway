@@ -70,7 +70,7 @@ Before the first chunk, every failure of a provider moves the request to the nex
 
 - **It never answers.** The attempt fails at `timeout_s`, for a stream at `first_token_timeout_s`.
 - **It fails after the first chunk.** The client gets an error event, then `[DONE]`. The partial usage is recorded with the status `stream_error`. There is no retry.
-- **All of them fail.** The last failure decides: 504 for a timeout, 429 for rate limiting, `upstream_rejected` with the provider's status when it refused the request itself (a 400 for example), and 502 for everything else.
+- **All of them fail.** The last failure decides: 504 for a timeout, 429 for rate limiting, 503 when all its connections were in use, `upstream_rejected` with the provider's status when it refused the request itself (a 400 for example), and 502 for everything else.
 - **None is usable.** 503 `no_provider_available`, no quota spent.
 
 #### Something else
