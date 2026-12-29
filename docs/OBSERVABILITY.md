@@ -12,7 +12,7 @@ How I watch the gateway, the server, the databases and the public sites. What to
 | Databases | `postgres_exporter`, `redis_exporter` | Up, connections, size, memory, commands per second |
 | Proxy | Caddy | Requests by status code and duration per site |
 | Public sites | `blackbox_exporter` | Fetches both public `/ready` URLs over HTTPS and reads when the certificates expire |
-| Outside | `.github/workflows/uptime.yml` | Every 30 minutes GitHub asks `/health` and `/ready` of both sites and checks that the certificates are good for 14 more days. A failed run emails me |
+| Outside | `.github/workflows/uptime.yml` | Several times a day GitHub asks `/health` and `/ready` of both sites and checks that the certificates are good for 14 more days. A failed run emails me |
 | Logs | Alloy and Loki | The lines of both apps, and warnings and errors of the rest, for 3 days |
 
 ## How it is wired

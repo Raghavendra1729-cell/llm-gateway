@@ -1,6 +1,7 @@
 name: uptime
 
-# An outside check of the two public hosts, every 30 minutes. It needs no secrets and no checkout:
+# An outside check of the two public hosts. The schedule says every 30 minutes, but GitHub starts
+# it only a few times a day. It needs no secrets and no checkout:
 # it only calls public URLs and reads the TLS certificates.
 on:
   schedule:

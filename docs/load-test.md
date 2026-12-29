@@ -61,7 +61,7 @@ Two full comparisons, `loadtest/compare.sh gateway:e71d334 gateway:final "400 60
 
 The last two rows add up to less than the 4,800 requests of a step. I think the others were still open 5 s after the end, when k6 cuts them off without counting them.
 
-- In the calm comparison (234844) a request at 400 per second costs the gateway about 1.55 ms of CPU instead of 1.8, around 15% less.
+- In the calm comparison (234844) a request at 400 per second costs the gateway about 1.55 ms of CPU instead of 1.8, around 15% less. The new build also has a connection pool for each provider, so the 15% is for both changes together.
 - 600 per second is too much for one process in both builds. Over its four steps at 600 the new one answered 15,096 requests against 9,916, and refused 1,029 against 5,728.
 - In 233423 other work was running on the laptop, and the later turns are worse for both builds.
 

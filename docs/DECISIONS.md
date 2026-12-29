@@ -123,7 +123,7 @@ Each entry says what I chose, what I rejected, why, and what it costs. How the p
 
 ## D17. One cleanup path
 
-- **Choice:** `Call.close` ends every request, however it ended: it writes the row and settles the limits, or gives the place back. The middleware runs it in a `finally`.
+- **Choice:** `Call.close` ends every request, however it ended: it writes the row and settles the limits, or gives the place back. The middleware runs it in a `finally`. Only an answer without streaming is settled a moment earlier, because its headers say what is left of the limit.
 - **Rejected:** Cleanup in the streaming response or in a background task (a request cancelled before the response started kept its place in the queue).
 - **Why:** There is one place to look at.
 
@@ -204,7 +204,7 @@ How a commit reaches the server is in [DEPLOYMENT.md](DEPLOYMENT.md). These are 
 - **Replace in place, behind a health gate.** The new container has to be healthy and report the new version, or `deploy.sh` puts the old one back.
   - *Rejected:* Two copies side by side and a switch between them. They need more memory, and a script that knows which copy is live.
   - *Cost:* Nothing answers for a few seconds while the container is replaced. The next point covers that.
-- **Caddy holds requests while the app is replaced.** It keeps a request and tries to connect again every 250 ms, for up to 15 seconds. That is enough for the old version to finish its answers (10 s at most) and for the new one to start.
+- **Caddy holds requests while the app is replaced.** It keeps a request and tries to connect again every 250 ms, for up to 15 seconds. That is enough for the new version to start. When a long answer is running, the old version finishes it first, for up to 10 seconds. On my server that and the start together can be more than 15, so then a few requests can still fail.
   - *Cost:* When the app is really down, a visitor waits 15 seconds for the error.
 - **Caddy closes an idle connection before the app does** (`keepalive 1s`). The app closes one after 5 seconds. A POST that Caddy sent in just that moment was lost, and the visitor got a 502.
   - *Measured:* 29 December 2026 on my laptop, 280 POSTs aimed at that moment. Before, 43 failed. After, none.
