@@ -86,7 +86,7 @@ What moves a request to the next provider, and which error is left when all of t
 
 ## Public (no auth)
 
-What the public page reads, and its two buttons. All of it comes from one gateway key (`DEMO_KEY`) and two simulated providers. Real traffic, key names, IP addresses and request ids are never sent to the page.
+What the public page reads, and its two buttons. All of it comes from one gateway key (`DEMO_KEY`) and two simulated providers. Real traffic, keys and IP addresses are never sent to the page.
 
 | Method | Path | What |
 |---|---|---|
