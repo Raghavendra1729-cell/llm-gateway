@@ -22,6 +22,7 @@ from app.repositories import demo_runs, public_stats
 from app.repositories.demo_runs import DemoRun
 from app.schemas.public import TryBody
 from app.services import demo
+from app.services.breaker import HALF_OPEN, OPEN, Breaker
 
 # Seconds an answer is kept. The VM is small, so all visitors share one query per TTL.
 STATS_TTL_S = 20
@@ -98,9 +99,16 @@ async def shown_run(request: Request, key_id: str) -> dict | None:
     return {**public_run(run, live=run is going), "requests": requests}
 
 
+def shown_state(breaker: Breaker) -> str:
+    """After its wait an open breaker lets one request try again, but it only changes when that
+    request comes. The page says half open from then on, and does not stay at open for hours."""
+    return HALF_OPEN if breaker.state == OPEN and breaker.allows() else breaker.state
+
+
 def simulated_providers(state) -> list[dict]:
     names = [n for n in public_stats.SIM_PROVIDERS if n in state.providers.providers]
-    return [{"name": n, "breaker": state.provider_status.snapshot(n)["breaker"]} for n in names]
+    breakers = state.provider_status.breakers
+    return [{"name": n, "breaker": shown_state(breakers[n])} for n in names]
 
 
 @router.get("/page")
